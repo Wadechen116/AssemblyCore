@@ -1,6 +1,6 @@
 # 讀取市售 I2C Sensor（Edge 端 Sensor）：可行性評估與實作方法
 
-建立日期：2026-12-07（同日新增第 10 節）・ 狀態：**評估文件，程式尚未修改** ・ 依據：MicroISA v31（`docs/MicroISA_v31_assembly_compiler_handoff.md`，以下寫成「ISA §n」）、`profiles/default.profile`（`planning-default`）、本專案現有的組譯器／模擬器原始碼
+建立日期：2026-12-07（同日新增第 10 節；10.11～10.12 轉送硬體與陀螺儀實例）・ 狀態：**評估文件，程式尚未修改** ・ 依據：MicroISA v31（`docs/MicroISA_v31_assembly_compiler_handoff.md`，以下寫成「ISA §n」）、`profiles/default.profile`（`planning-default`）、本專案現有的組譯器／模擬器原始碼
 
 > **一句話**：讀取溫度、陀螺儀等市售 I2C sensor **在目前的架構下就能做**：由 Peri 程式用 `EXEC_XFER` 讀，再用 `EXEC_PUB` 交給 Main 換算。這條路徑已經有可執行的範例（`sample/02_imu_gyro`）。
 > 但 ISA 有幾項**硬限制**，會讓部分 sensor 或部分用法做不到（第 3、5 節）。工具端也還缺 sensor 函式庫、比較像真實元件的模擬模型，以及依元件規格做的檢查（第 6、7 節）。
@@ -20,7 +20,7 @@
 - [7. 建議的工作項目（尚未實作）](#7-建議的工作項目尚未實作)
 - [8. 要請 RTL／規格負責人確認的問題](#8-要請-rtl規格負責人確認的問題)
 - [9. 要請使用者決定的事項](#9-要請使用者決定的事項)
-- [10. 裝置資料來源與即時轉送（COM port 交易轉送，W-9）](#10-裝置資料來源與即時轉送com-port-交易轉送w-9)
+- [10. 裝置資料來源與即時轉送（交易轉送，W-9）](#10-裝置資料來源與即時轉送交易轉送w-9)
 - [11. 參考](#11-參考)
 
 標記說明：
@@ -44,7 +44,7 @@
 | 主要的限制在哪裡？ | ① 寫入一次只能 1 個資料 byte；② Peri 沒有 ALU／MOV、不能數迴圈次數；③ Main 的 ALU 是 16-bit、沒有除法與浮點數；④ 每次讀取最多 32 bytes；⑤ 最多 8 個裝置；⑥ Peri 計時器一次最長約 4.85 ms（第 3 節） |
 | 工具端要補什麼？ | sensor 函式庫（`.inc`／`.achw`）、能模擬「寫入會改變狀態」的裝置模型、依元件規格的組譯器檢查、積木、範例與文件（第 7 節） |
 | 現在可以先做的 | 第 7 節的 P1（函式庫、模擬裝置模型、範例），都不需要 RTL 回覆 |
-| 能不能用真實 sensor 測試？ | 能：第 10 節「即時轉送」——Peri 的 `EXEC_XFER` 經 COM port 交給轉送板在真實 I2C bus 上執行（使用者 2026-12-07 決定採用，可同時設定多組裝置，尚未實作） |
+| 能不能用真實 sensor 測試？ | 能：第 10 節「即時轉送」——Peri 的 `EXEC_XFER` 交給轉送板在真實 I2C bus 上執行。轉送板可以是 USB to TTL（COM port）+ MCU，或 CH347／CH341 這類 USB 轉 I2C 晶片（10.11）。使用者 2026-12-07 決定採用，可同時設定多組裝置，尚未實作 |
 
 ---
 
@@ -379,7 +379,7 @@
 | W-4 | **依元件規格的組譯器檢查** | 函式庫宣告元件特性（例如「暫存器 0x00 是 16-bit」「這是命令式元件」），組譯器據此警告：對 16-bit 暫存器單 byte 寫入、讀取長度不符、命令被拆成 16A8D | 組譯器的檢查（`core/src/dataflow.cpp` 或新檔）；`docs/ASM_SYNTAX.md` 診斷表 |
 | W-5 | **積木** | 「初始化 sensor X」「讀取 sensor X → service」「換算（偏移、比例）」積木，產生 Peri 與 Main 的程式 | `core/src/blocks*.cpp`、IDE 的積木目錄；`docs/BLOCKS.md` |
 | W-6 | **硬體設計器範本** | 從函式庫選元件，自動填入 `[device]` 區段 | IDE 硬體設計器；`docs/HARDWARE.md` |
-| W-9 | **裝置資料來源與即時轉送**（第 10 節，2026-12-07 使用者決定採用） | 每個裝置選模型／重播／COM port 即時轉送；多條連線、多組裝置；錄製與重播。不需要 RTL；細項 W-9a～W-9f 與順序見 10.10 | core（重播裝置）、`.achw`、IDE（Qt serialport）、範例韌體 |
+| W-9 | **裝置資料來源與即時轉送**（第 10 節，2026-12-07 使用者決定採用） | 每個裝置選模型／重播／即時轉送（COM port 或 CH347／CH341）；多條連線、多組裝置；錄製與重播。不需要 RTL；細項 W-9a～W-9g 與順序見 10.10 | core（重播裝置）、`.achw`、IDE（Qt serialport、CH34x DLL）、範例韌體 |
 
 ### P3：要 RTL 回覆之後
 
@@ -414,11 +414,11 @@
 | D3 | 模擬器的資料來源要支援哪些？ | 固定值、斜坡、雜訊、從 CSV 依時間讀（W-2） |
 | D4 | P1 的順序 | 建議 W-2（模擬模型）→ W-1（函式庫）→ W-3（範例），因為範例要靠模型才能驗證 |
 | D5 | 第 8 節的問題由誰、何時詢問 RTL？ | — |
-| D6~D9 | 即時轉送的硬體、設定頁位置、協定、失敗行為 | 見 10.11 |
+| D6~D9 | 即時轉送的硬體、設定頁位置、協定、失敗行為 | 見 10.13（硬體選項的分析見 10.11） |
 
 ---
 
-## 10. 裝置資料來源與即時轉送（COM port 交易轉送，W-9）
+## 10. 裝置資料來源與即時轉送（交易轉送，W-9）
 
 新增日期：2026-12-07 ・ 狀態：**設計方向已由使用者決定，程式尚未修改**
 
@@ -451,13 +451,14 @@
 
 設定分成兩層，**連線**和**裝置**分開：
 
-**第一層：連線清單（轉送板）**——一個轉送板 = 一條連線 = 一個 COM port，可以有多條。
+**第一層：連線清單（轉送板）**——一個轉送板 = 一條連線，可以有多條。轉送板可以是 COM port 型（USB to TTL／USB CDC + MCU 或 SC18IM70x），也可以是 CH347／CH341 這類 USB 轉 I2C 晶片（10.11），所以每條連線要記錄「連線類型」。
 
 | 欄位 | 說明 | 存在哪裡 |
 |---|---|---|
 | 連線名稱 | 邏輯名稱，例如 `bench_a` | 專案（硬體描述 `.achw`） |
-| COM port | 例如 `COM5`、`/dev/ttyACM0` | **本機使用者設定**（換電腦編號不同，不寫進專案） |
-| 鮑率等參數 | 依轉送板韌體；預設值由協定決定 | 本機使用者設定 |
+| 連線類型 | `serial`（COM port + 10.5 協定，MCU 韌體）、`sc18im`（COM port + SC18IM70x 命令）、`ch347`、`ch341`（廠商 DLL）；決定 PC 端用哪一個「連線驅動」（10.11.3） | 專案 |
+| 連接埠 | `serial`／`sc18im`：COM port，例如 `COM5`、`/dev/ttyACM0`；`ch347`／`ch341`：裝置 index 或序號 | **本機使用者設定**（換電腦編號不同，不寫進專案） |
+| 鮑率、I2C 速度等參數 | 依連線類型：COM port 型的鮑率；CH341 可選 20／100／400／750 kHz，CH347 目前參考程式用 100／400 kHz | 本機使用者設定 |
 | 轉送板資訊 | 交握時回報的韌體版本、bus 數、單次最大長度 | 執行時取得，不儲存 |
 
 **第二層：裝置 → 資料來源**——DeviceMap 的每一項各一列，最多 8 列（`device_map_depth = 8`）。
@@ -487,9 +488,10 @@
 
 ```text
 ┌ 連線（轉送板） ───────────────────────────────────────────────┐
-│ 名稱        COM port      狀態                   [偵測] [新增] │
-│ bench_a     COM5          已連線 fw 1.0, bus 1                 │
-│ bench_b     COM7          未連線                               │
+│ 名稱      類型     連接埠   狀態                   [偵測] [新增] │
+│ bench_a   serial   COM5     已連線 fw 1.0, bus 1                 │
+│ bench_b   ch347    #0       已連線 400 kHz                       │
+│ bench_c   ch341    #1       已連線 ⚠ 無法偵測 NACK               │
 └───────────────────────────────────────────────────────────────┘
 ┌ 裝置 → 資料來源 ──────────────────────────────────────────────┐
 │ 裝置            來源        連線/檔案       實體位址  錄製      │
@@ -505,9 +507,9 @@
 
 | 步驟 | 動作 | 做法 | 失敗時 |
 |---|---|---|---|
-| 1 | 列出 COM port | IDE 層用 Qt `QSerialPortInfo::availablePorts()`（需新增 Qt `serialport` 模組，Windows／Linux／macOS 都支援） | 沒有 port：提示檢查 USB 與驅動程式 |
-| 2 | 辨識哪些是轉送板 | 對每個 port 送交握命令（10.5 的 `?`），在逾時內回覆正確識別字串的才算轉送板 | 不回應：列為「未知裝置」，不使用 |
-| 3 | 掃描轉送板上的 I2C 位址 | 送掃描命令（10.5 的 `S`），列出 ACK 的 7-bit 位址 | 沒有任何 ACK：提示檢查 sensor 接線與電源 |
+| 1 | 列出 COM port 與 USB 轉 I2C 轉接器 | COM port：IDE 層用 Qt `QSerialPortInfo::availablePorts()`（需新增 Qt `serialport` 模組，Windows／Linux／macOS 都支援；可讀到 VID/PID，但看不出 USB to TTL 後面接的是什麼）。CH347／CH341：用各自的 DLL 列舉（10.11.2） | 沒有 port 或轉接器：提示檢查 USB 與驅動程式 |
+| 2 | 辨識哪些是轉送板 | `serial`：對每個 port 送交握命令（10.5 的 `?`），在逾時內回覆正確識別字串的才算；`sc18im`：讀晶片內部暫存器辨識；`ch347`／`ch341`：列舉時就知道類型，不用交握 | 不回應：列為「未知裝置」，不使用 |
+| 3 | 掃描轉送板上的 I2C 位址 | 送掃描命令（10.5 的 `S`）或用轉接器 API，列出 ACK 的 7-bit 位址。**CH341 不回報 NACK**，不能用 ACK 掃描，要改用讀內容判斷，並提示結果可能不準（R-13） | 沒有任何 ACK：提示檢查 sensor 接線與電源 |
 | 4 | 建議對應 | 用掃描到的位址比對專案的 `.devmap`（與函式庫的元件預設位址），預先填好「裝置 → 連線」 | 對不上：保留空白，由使用者選 |
 | 5 | 使用者確認 | 使用者確認或修改後儲存（COM port 存本機設定） | — |
 
@@ -528,6 +530,7 @@
 - **只提供 ISA 允許的交易**：沒有多 byte 寫入命令（NO-1），寫入的資料只有 1 byte。模擬器只會把 Peri 合法的 `EXEC_XFER` 轉送出去，所以轉送板永遠不會收到晶片做不到的交易。
 - 讀取時位址與資料之間用 repeated START 還是 STOP，由轉送板決定，**和晶片不一定相同**（第 8 節 Q2）。
 - 轉送板韌體：建議先提供 Arduino 類（USB CDC serial）的範例韌體與說明。
+- **本協定只用於連線類型 `serial`**（我們自己寫韌體的 MCU）。`sc18im` 使用 SC18IM70x 晶片規定的命令，`ch347`／`ch341` 呼叫廠商 DLL 的 `StreamI2C`；三者由 PC 端各自的連線驅動轉成同一個介面（10.11.3）。
 
 ### 10.6 一筆交易的流程
 
@@ -536,6 +539,7 @@ Peri 執行 EXEC_XFER READ dev=DEV_TMP102, addr=0x00, addrlen=1, ptr=0
   1. 模擬器照原本的規則計算這條指令的時間（bus 時序參數、與 EEPROM 共用 bus 的仲裁）——不受 USB 延遲影響
   2. 查 DEV_TMP102 的資料來源 = 即時轉送，連線 bench_a，實體位址 0x48
   3. 送出 "R 0 48 1 00 1"，等待回覆（逾時：見 10.8）
+     （連線類型 ch347／ch341 時改呼叫 StreamI2C(寫 90 00, 讀 1)；CH341 不會回 NACK，見 R-13）
   4. 回覆 "OK 1A" → PERI_RX_BUF[0] = 0x1A；回覆 "NACK" → 照現有規則：交易以 NACK 結束、設 peri.error、RX_BUF 不變
   5. 錄製：寫一筆 {模擬 cycle, 裝置, 命令, 回覆, PC 時間}
 ```
@@ -571,12 +575,18 @@ Peri 執行 EXEC_XFER READ dev=DEV_TMP102, addr=0x00, addrlen=1, ptr=0
 | R-3 | 結果不可重現 | ⚠️ | 倒轉、回歸測試 | 錄製＋重播（10.7） |
 | R-4 | 轉送板斷線、拔掉 | ⚠️ | 模擬中途資料中斷 | 該連線的裝置改用備用來源並明顯標示；或暫停模擬詢問使用者 |
 | R-5 | 轉送板的 I2C 行為和晶片不同 | ⚠️ | 「轉送板上能跑」≠「晶片上能跑」（repeated START、clock stretching、時脈） | 文件與畫面註明；晶片行為仍以第 8 節 Q2～Q4 為準 |
-| R-6 | 很多 USB 轉 I2C 板不是 COM port | ⚠️ | CH341、FT260、MCP2221、CP2112 走 HID 或廠商 DLL | 第一版只支援 COM port + 本協定；之後可加「連線種類」，例如重用 E2pRom_Generator 已有的 adapter（Windows 專用） |
+| R-6 | 很多 USB 轉 I2C 板不是 COM port | ⚠️ | CH341、CH347、FT260、MCP2221、CP2112 走 HID 或廠商 DLL | CH347／CH341 已列為連線類型（10.11.2）；FT260、MCP2221、CP2112 之後再評估，可參考 E2pRom_Generator 已有的 adapter（Windows 專用、未上實機） |
 | R-7 | 只有 IDE 能用 | ⚠️ | 命令列不能連實體 sensor | 命令列用重播 |
 | R-8 | 核心不碰平台 API | ✅ | — | COM port 程式放 IDE 層（Qt），用 `Extensions::registerDevice` 註冊成裝置；core 只多一個「重播」裝置（純 C++，讀檔由呼叫端提供內容） |
 | R-9 | 對真實 sensor 寫入 | ⚠️ | 程式錯誤可能把 sensor 設成奇怪的模式 | 一般 sensor 重新上電即恢復；文件提醒不要接會被寫壞的元件（例如 EEPROM）在轉送板上 |
 | R-10 | COM 偵測會碰到其他 serial 設備 | ⚠️ | 送出交握命令 | 只送短查詢；提供「只偵測選定的 port」 |
 | R-11 | 換電腦 | ✅ | COM 編號不同 | COM port 存本機設定；專案只存連線名稱；找不到時 M-6 |
+| R-12 | 只有 USB to TTL 讀不到 I2C | ❌ | USB to TTL 只有 UART 的 TX/RX，沒有 SDA/SCL、START、ACK；直接接 sensor 不會有回應 | 中間加 I2C master：MCU 韌體或 SC18IM70x（10.11.1） |
+| R-13 | CH341 不回報 NACK | ⚠️ | 實測（AutoDetectDevice `src/adapters/CH341/CH341Adapter.cpp:83-95`）：`CH341StreamI2C` 對每個位址都回成功，只反映 USB 傳輸失敗。不存在的裝置會「成功」讀到 0xFF；ACK 掃描會變成全部都有裝置；Peri 的 NACK 路徑模擬不到 | 掃描改用讀內容判斷（`presentByContent`）；畫面標示「此連線無法偵測 NACK」；接線後先讀 WHO_AM_I 之類的識別暫存器（10.12）。CH347 能不能回報 NACK 還沒驗證（DLL 有 `CH347StreamI2C_RetACK`，參考程式沒用） |
+| R-14 | clock stretching | ⚠️ | CH341 一般認為不支援；CH347 待確認。用 stretching 的 sensor（例如 BNO055、HTU21D hold 模式）可能讀錯 | 選不需要 stretching 的 sensor 或模式；需要時改用 MCU 型轉送板 |
+| R-15 | 電壓準位 | ⚠️ | 很多 CH341A 模組的 I/O 預設 5 V；USB to TTL 模組常有 5 V／3.3 V 跳線；USB 轉 RS-232（DB9）是 ±12 V，會燒壞元件 | I2C 側一律 3.3 V（或依 sensor 規格），必要時加準位轉換；只用 TTL 準位模組 |
+| R-16 | 廠商 DLL 與平台 | ⚠️ | CH347／CH341 要安裝沁恆驅動與 `CH347DLLA64.DLL`／`CH341DLLA64.DLL`，參考程式只有 Windows；Linux 要另外用 libusb 或第三方 kernel driver | 第一版只在 Windows 支援 CH34x；IDE 的安裝說明列出驅動與 DLL；Linux 先用 `serial` 型 |
+| R-17 | UART 輸出型 sensor 模組（例如 WitMotion JY61、JY901） | ❌ 交易轉送 | 模組上的 MCU 主動推送換算好的封包，不接受暫存器讀取，資料格式也和產品板上的 I2C 晶片不同 | 不列入即時轉送；要用的話只能解封包後當成模型資料來源（10.2 ①） |
 
 ### 10.10 工作分解（W-9，尚未實作）
 
@@ -585,19 +595,142 @@ Peri 執行 EXEC_XFER READ dev=DEV_TMP102, addr=0x00, addrlen=1, ptr=0
 | W-9a | 錄製檔格式與「重播」裝置 | core（純 C++） | `core/src/sim/builtin.cpp` 或新檔；`docs/SIM.md` | 單元測試：錄好的檔案重播結果一致 |
 | W-9b | 裝置資料來源設定（連線清單、裝置 → 來源、本機設定） | 服務層＋`.achw` 格式 | `.achw` 新區段；`docs/HARDWARE.md` | `asmhw check` 驗證 M-4 等規則 |
 | W-9c | 轉送協定與範例韌體 | 文件＋韌體 | `docs/` 新增協定說明；範例韌體資料夾 | 用 serial 終端機手動測試 |
-| W-9d | COM port 連線裝置（即時轉送 + 同時錄製） | IDE 層（Qt serialport） | `AssemblyCoreIDE/`；`.pro`／`CMakeLists.txt` 加 serialport 模組 | 接一塊轉送板 + 一顆 sensor 實測 |
+| W-9d | COM port 連線驅動（`serial`，之後 `sc18im`；即時轉送 + 同時錄製） | IDE 層（Qt serialport） | `AssemblyCoreIDE/`；`.pro`／`CMakeLists.txt` 加 serialport 模組 | 接一塊轉送板 + 一顆 sensor 實測 |
 | W-9e | 自動偵測與設定畫面 | IDE 層 | 硬體設計器或模擬器設定的新頁面；「讀取 sensor X」積木的捷徑按鈕（W-5） | 手動操作 |
 | W-9f | 倒轉時改用錄製資料 | IDE＋模擬器 | 模擬器的倒轉流程 | 即時轉送中倒轉，確認不重送 |
+| W-9g | CH347／CH341 連線驅動（`StreamI2C`；CH341 標示無法偵測 NACK） | IDE 層（第一版 Windows） | `AssemblyCoreIDE/`；參考 AutoDetectDevice `src/adapters/CH341`、`CH347`（含 `DeviceIndexRegistry`） | 接 CH347 + MPU6050 實測 `sample/02_imu_gyro`（10.12）；另測 NACK 與 clock stretching |
 
-建議順序：W-9a → W-9b → W-9c → W-9d → W-9e → W-9f。W-9a、W-9b 和 W-2（`regmap`）可以一起規劃，因為三種來源共用「裝置資料來源」的設定。
+建議順序：W-9a → W-9b →（依 D6：CH347／CH341 先做 W-9g；MCU 先做 W-9c → W-9d）→ W-9e → W-9f。所有連線驅動實作同一個介面（10.11.3），所以 W-9a、W-9b、W-9e、W-9f 不受 D6 影響，可以先做。W-9a、W-9b 和 W-2（`regmap`）可以一起規劃，因為三種來源共用「裝置資料來源」的設定。
 
-### 10.11 要請使用者決定（W-9）
+### 10.11 轉送硬體選項（D6 的分析）
+
+新增日期：2026-12-07 ・ 依據：元件規格與本機已有的 adapter 程式碼；**以下組合都還沒有用 AssemblyCore 實機測過**
+
+PC 本身沒有 I2C bus，所以 PC 和 sensor 之間一定要有一個 **I2C master**：它負責送 SCL、START／STOP、位址、讀 ACK。轉送板的選擇會決定 PC 端看到什麼介面、用什麼協定、怎麼偵測，以及要寫哪些程式。
+
+| # | 接法 | PC 看到 | 能做交易轉送 B？ | 要寫韌體？ | 說明 |
+|---|---|---|---|---|---|
+| H-1 | 只有 USB to TTL（CH340、CP2102、FT232、PL2303） | COM port | ❌ | — | 只有 UART 的 TX/RX，不會 I2C（R-12） |
+| H-2 | USB to TTL + MCU（Arduino Pro Mini、STM32、ESP32…） | COM port | ✅ | 要 | MCU 用 UART 收 10.5 的命令，在 I2C 上執行。Arduino Nano／Uno 板上本來就有一顆 USB to TTL，所以「Arduino 直接插 USB」也是這一種 |
+| H-3 | USB to TTL + SC18IM704／SC18IM700（UART 轉 I2C master 晶片） | COM port | ✅ | 不用 | 使用晶片規定的命令（S＝START、P＝STOP，接位址、長度、資料），可做「寫位址 → repeated START → 讀 N byte」。SC18IM700 預設 9600 baud，要先調高；3.3 V 選 SC18IM704 |
+| H-4 | USB to TTL 直接接 UART 輸出型 sensor 模組（WitMotion JY61、JY901…） | COM port | ❌ | — | 模組自己推送換算好的封包，不接受暫存器讀取（R-17） |
+| H-5 | CH347（USB 2.0 高速轉 I2C／SPI／UART） | 廠商介面（`CH347DLL`），不是 I2C 的 COM port | ✅ | 不用 | 見 10.11.2 |
+| H-6 | CH341（USB 全速轉 I2C／SPI／UART） | I2C 模式下是廠商介面（`CH341DLL`） | ⚠️ | 不用 | 可以讀寫，但**不回報 NACK**（R-13） |
+
+#### 10.11.1 USB to TTL（H-2、H-3）要注意的地方
+
+| 項目 | 說明 | 處理方式 |
+|---|---|---|
+| UART 和 I2C 不同 | UART：TX/RX 各自單向、沒有時脈、push-pull、只傳 byte；I2C：SDA 雙向 + SCL 時脈、open-drain、要上拉電阻、有 START／位址／ACK／repeated START／STOP | TX/RX 不能直接接 SDA/SCL，中間一定要有 MCU 或 SC18IM70x |
+| 電壓準位 | 模組常有 5 V／3.3 V 跳線；多數 sensor 是 3.3 V | TTL 準位和 MCU／橋接晶片一致，sensor 側 3.3 V，必要時加準位轉換（R-15） |
+| 不能接 RS-232 | USB 轉 RS-232（DB9）是 ±12 V | 只用 TTL 準位模組 |
+| 接線 | TX↔RX 交叉、GND 共地；I2C 側要有上拉電阻（很多 sensor 模組已內建） | 寫進接線說明 |
+| 速度 | 115200 baud 約 11.5 KB/s；讀 6 byte 用 10.5 協定一來一回約 35 byte，約 3 ms | 模擬等待時時間凍結（10.6），只影響畫面更新速度 |
+| USB 延遲 | FTDI 預設 latency timer 16 ms，每筆交易可能多 16 ms；CH340、CP2102 約 1～2 ms | FTDI 在驅動把 latency 改成 1 ms；100 ms 逾時（10.8）仍夠 |
+| DTR 重置 | Arduino 開 COM port 時 DTR 會讓板子重置，要等 1～2 秒 | 分開的 USB to TTL 不接 DTR；有接時交握前先等待 |
+| 自動偵測 | `QSerialPortInfo` 可讀 VID/PID（例如 CH340 1A86:7523、CP2102 10C4:EA60、FT232 0403:6001、PL2303 067B:2303），但看不出後面接的是什麼 | 仍要交握：H-2 用 `?`，H-3 讀晶片內部暫存器 |
+| 驅動 | CH340、PL2303 在部分 Windows 要另外裝驅動；CP2102、FT232 多數內建 | 寫進安裝說明 |
+
+#### 10.11.2 CH347／CH341（H-5、H-6）
+
+**接法**：`PC ─USB─ [CH347／CH341] ─SDA/SCL─ sensor×N`，中間不用 MCU、不用韌體。
+
+**和 COM port 的關係**：
+
+- **CH341**：工作模式由腳位或模組跳線決定。串口模式會出現 COM port，但只有 UART（等於 H-1）。I2C／SPI 模式（VID/PID 1A86:5512）不是 COM port，要用 `CH341DLLA64.DLL`。**要讀 I2C 必須設在 I2C 模式。**
+- **CH347**：支援 I2C 的工作模式下，通常同時出現一個 COM port（UART）和一個廠商介面（I2C／SPI，用 `CH347DLLA64.DLL`）；有的模式是免驅動的 HID 介面。**那個 COM port 只能走 UART，不能讀 I2C。** 各型號（CH347T／CH347F）與模式的組合，實作前要照 datasheet 確認。
+- 所以這兩種的連線類型是 `ch347`／`ch341`，偵測用各自的 DLL 列舉，不經過 `QSerialPortInfo`（10.4）。
+
+**交易對應**：DLL 的 `StreamI2C(寫 N byte, 讀 M byte)` 一次完成「START → 寫位址與暫存器位址 → repeated START → 讀 M byte → STOP」，剛好對應 `EXEC_XFER`：
+
+| `EXEC_XFER` | `StreamI2C` |
+|---|---|
+| OneByte READ（alen = 0～2） | 寫 `[addr7<<1, 暫存器位址 0～2 byte]`，讀 1 byte |
+| OneByte WRITE | 寫 `[addr7<<1, 暫存器位址 0～2 byte, 資料 1 byte]`，讀 0 |
+| MultiByte READ（1～32 byte） | 寫 `[addr7<<1, inline 位址 bytes]`，讀 N byte |
+
+**本機已有的參考程式**（還沒移植到 AssemblyCore）：
+
+- `D:\swork\AutoDetectDevice\AutoDetectDevice\src\adapters\CH341\`、`CH347\`：Enumerator、Adapter、Api（`LoadLibraryW` 動態載入 DLL）。`DeviceIndexRegistry` 處理過「列舉時 Open／Close 打斷使用中的 CH341 handle」的問題。
+- `D:\swork\E2pRom_Generator\E2pRom_Compiler\Core\Hardware\CH341Adapter.*`、`CH347Adapter.*`：同一套 adapter 的移植版。
+- 速度：CH341 程式支援 20／100／400／750 kHz；CH347 程式目前只用 100／400 kHz。
+
+**限制**：
+
+| 項目 | CH341 | CH347 | 對 AssemblyCore 的影響 |
+|---|---|---|---|
+| NACK 回報 | **不回報**（R-13，已實測） | 參考程式直接相信回傳值，**未驗證**；DLL 有 `CH347StreamI2C_RetACK` | CH341 讀不存在的裝置會得到 0xFF 並顯示成功；ACK 掃描失效；Peri 的 NACK 路徑模擬不到 |
+| repeated START | `StreamI2C` 的寫後讀自動做 | 同左 | 符合 OneByte 與 MultiByte 的讀取 |
+| clock stretching | 一般認為不支援 | 待確認 | R-14 |
+| 單筆長度 | 夠用 | 夠用 | ISA 最多 32 byte |
+| 電壓 | 很多 CH341A 模組 I/O 預設 5 V | 模組多為 3.3 V | R-15 |
+| 速度、延遲 | USB 全速，每筆約 1～2 ms | USB 2.0 高速，更快 | 模擬等待時時間凍結，不影響結果 |
+| 驅動、平台 | 沁恆驅動 + DLL；參考程式只有 Windows | 同左 | R-16 |
+| 多塊 | 用 index 區分 | 同左 | 對應 M-3 多條連線 |
+
+#### 10.11.3 對第 10 節設計的影響
+
+| 項目 | 原設計 | 調整 |
+|---|---|---|
+| 連線清單（10.3） | 一條連線 = 一個 COM port | 加「連線類型」欄：`serial`、`sc18im`、`ch347`、`ch341` |
+| PC 端程式 | 一個 COM port 裝置 | 一個「**連線驅動**」介面：`open`、`close`、`scan`、`xfer(addr7, 寫入 bytes, 讀取長度) → 資料／NACK／錯誤`、`capabilities()`（能不能回報 NACK、支援的速度）。每種類型一個實作，模擬器端只看到這個介面 |
+| 協定（10.5） | 所有轉送板共用 | 只給 `serial` 用；`sc18im` 用晶片命令，`ch347`／`ch341` 用 DLL |
+| 自動偵測（10.4） | 只列 COM port | COM port 與 CH34x 一起列；依類型決定交握方式 |
+| 畫面 | — | 連線能力不足時（例如 CH341 沒有 NACK）在連線列與模擬 log 標示 |
+
+#### 10.11.4 建議
+
+- **CH347 優先**：不用韌體、速度快、已有參考程式。上線前先在硬體上驗證 NACK 回報與 clock stretching。
+- **CH341 可以用，但要標示限制**：掃描改用讀內容判斷，畫面提示「此連線無法偵測 NACK」。
+- **USB to TTL + MCU 當備選**：需要行為完全照 ISA（NACK、可控的 repeated START、stretching）時使用；10.5 的協定就是為它設計的。
+- **SC18IM704** 是「要 COM port 但不想寫韌體」時的選擇。
+- **不採用** UART 輸出型 sensor 模組做交易轉送。
+
+### 10.12 實例：用 CH347／CH341 讀陀螺儀
+
+新增日期：2026-12-07 ・ **依元件規格與現有程式分析，尚未實機測試**
+
+陀螺儀 sensor 大多是一般的 I2C 暫存器式裝置，`StreamI2C` 能做的「寫暫存器」「寫位址後讀 N byte」就夠用。
+
+**MPU6050（`sample/02_imu_gyro` 用的元件，7-bit 位址 0x68）的對應：**
+
+| 步驟 | Peri 指令 | I2C 交易 | `StreamI2C` |
+|---|---|---|---|
+| 喚醒 | OneByte WRITE | 0x68 ← 寫暫存器 0x6B（PWR_MGMT_1）= 0x00 | 寫 `D0 6B 00`，讀 0 |
+| 查詢資料是否就緒 | OneByte READ + Poll | 0x68：寫 0x3A（INT_STATUS），repeated START，讀 1 byte | 寫 `D0 3A`，讀 1 |
+| 讀陀螺儀 X/Y/Z | MultiByte READ 6 byte | 0x68：寫 0x43，repeated START，讀 6 byte | 寫 `D0 43`，讀 6 |
+
+- 6 byte 在同一筆交易讀完，高低 byte 來自同一次取樣。
+- MPU6050 不用 clock stretching，400 kHz 可用。
+- Peri 用 poll，不需要接 INT 腳（INT 本來就不支援，NO-5）。
+
+**常見陀螺儀相容性：**
+
+| Sensor | 可以嗎 | 注意事項 |
+|---|---|---|
+| MPU6050／MPU6500／MPU9250 | ✅ | 最單純，建議第一個驗證；WHO_AM_I（0x75）MPU6050 回 0x68 |
+| ICM-20602／ICM-42688 | ✅（I2C 模式） | 也支援 SPI，模組要接成 I2C |
+| LSM6DS3／LSM6DSO（ST） | ✅ | 連續讀需要位址自動遞增（通常預設已開） |
+| L3GD20（ST） | ✅ | 連續讀時暫存器位址 bit7 要設 1（讀 0x28 要送 0xA8） |
+| BMI160 | ✅ | — |
+| BMI270 | ⚠️ | 開機要寫入約 8 KB 設定檔；轉送板沒問題，但 Peri 每次只能寫 1 byte，晶片端難以實作（NO-1） |
+| BNO055（內建融合運算） | ⚠️ | 會用 clock stretching：CH341 有風險，CH347 待確認（R-14） |
+| 只有 SPI 的陀螺儀 | ❌ | Peri 只支援 I2C（NO-3），與轉送板無關 |
+
+**注意事項：**
+
+1. **CH341 不會回報 NACK**：位址設錯或 sensor 沒接好時會讀到 0xFF 而不是錯誤，換算後陀螺儀顯示 -1 之類的固定值，看起來像「有資料」。第一次接線先讀 WHO_AM_I 確認（R-13）。
+2. **電壓**：GY-521（MPU6050）模組有穩壓器，VCC 可接 3.3 V 或 5 V；但 CH341A 模組的 I/O 最好用跳線切到 3.3 V（R-15）。
+3. **速度**：陀螺儀每秒可取樣上千次，CH341 每筆交易約 1～2 ms，模擬又比晶片慢 27,000 倍（10.8）。每次讀到的是 sensor「當下」的值，不是連續的每一筆取樣；可以驗證讀取流程與 Main 換算，不能驗證高速取樣的時序。
+4. **位址衝突**：同一條連線接兩顆 MPU6050 時，要把其中一顆的 AD0 拉高改成 0x69（M-4）。
+
+### 10.13 要請使用者決定（W-9）
 
 | # | 決定 | 選項／建議 |
 |---|---|---|
-| D6 | 轉送板用什麼硬體？ | 建議第一版：Arduino 類 USB CDC serial（例如 Arduino Uno／Nano、RP2040），PC 端不需要額外驅動 |
+| D6 | 轉送板用什麼硬體？ | 建議（2026-12-07 依 10.11 更新，原建議 Arduino 類 USB CDC）：**CH347 優先**（不用韌體、已有參考程式；先驗證 NACK 與 clock stretching）；**CH341 可用但標示限制**（R-13、R-14、R-15）；**USB to TTL + MCU 為備選**（行為可完全照 ISA）；SC18IM70x 為不想寫韌體的 COM port 方案。可以多種並存（連線類型） |
 | D7 | 「裝置資料來源」設定頁放在哪裡？ | 硬體設計器（和 `.achw` 一起）或模擬器設定頁；積木只放捷徑 |
-| D8 | 協定草案（10.5）是否採用？文字格式或二進位？ | 建議文字格式（好除錯），之後要更快再改 |
+| D8 | 協定草案（10.5）是否採用？文字格式或二進位？ | PC 端用「連線驅動介面 + 各類型實作」（10.11.3）；10.5 的協定只給 `serial`（MCU）型用，建議文字格式（好除錯），之後要更快再改 |
 | D9 | 連線失敗時的預設行為 | 改用模型並標示（M-6），或暫停詢問 |
 
 ---
@@ -617,3 +750,5 @@ Peri 執行 EXEC_XFER READ dev=DEV_TMP102, addr=0x00, addrlen=1, ptr=0
 | `core/include/asmcore/sim.h:87` | `I2cDevice` 介面、`Extensions::registerDevice` |
 | `core/src/sim/builtin.cpp` | `scripted` 裝置（寫入被忽略：第 105 行） |
 | `sample/02_imu_gyro` | 現有的 sensor 讀取範例 |
+| `D:\swork\AutoDetectDevice\AutoDetectDevice\src\adapters\CH341\`、`CH347\` | CH341／CH347 的列舉、adapter、DLL 載入；`CH341Adapter.cpp:83-95` 記錄 CH341 不回報 NACK 的實測 |
+| `D:\swork\E2pRom_Generator\E2pRom_Compiler\Core\Hardware\CH341Adapter.*`、`CH347Adapter.*` | 同一套 adapter 的移植版（另有 FTDI、FT4222、MCP2221、CP2112，均未上實機） |
