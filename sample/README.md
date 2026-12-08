@@ -31,6 +31,9 @@ ctest -R sample_projects                         # 在 CMake 建置目錄中（�
 | `15_eeprom_images` | 測試用的 EEPROM 燒錄檔（範例 14 的正確與故意寫壞的版本）：反組譯檢查、驗證燒錄檔 | （沒有專案） |
 | `16_error_showcase` | **故意出錯，一次呈現各類問題**：建置警告、解碼 A／B（附改壞的燒錄檔，`debug_eeprom` 指定）、執行錯誤 B／C，在問題面板、編輯器、Decoder 面板同時看到 | 成功（有 4 個警告），除錯時有解碼問題與執行錯誤 |
 | `17_alu_busy` | **ALU 一直在忙**：不會結束的迴圈，每圈 9 次 ALU 運算（INC／ADD／SUB／MUL／XOR／AND／SHR／SHL／CMP），其餘幾乎都是進出 ALU 的 MOV；附 `.simparams`，在「模擬器」頁的架構圖上看 ALU 被頻繁使用 | 成功，零警告 |
+| `18_tmp102_temperature` | **溫度 sensor（TMP102）**，樣式 P-A：Peri 定期讀資料暫存器；Main 交換位元組、`SHR 4 signed` 換成 0.0625 °C 一格；裝置是用 sensor 定義做成的**虛擬 I2C 模組**，數值固定以便手算 | 成功，零警告 |
+| `19_hdc1080_humidity` | **濕度 sensor（HDC1080）**，樣式 P-C：寫指標觸發量測、計時器分 4 段等 15 ms（一段最長約 4.85 ms）、`addrlen=0` 的寫入與 `ext=[]` 的讀取 | 成功，零警告 |
+| `20_multi_sensor` | **三顆 sensor 同一條 bus**（MPU6050、TMP102、HDC1080）：三個 service id、Main 依 id 分派、結果槽只有一筆時 Peri 怎麼避免掉資料（`slot.overrun`） | 成功，零警告 |
 
 `common/defs.inc` 是共用的定義檔（CSR 位址是**範例值**，規格只給名稱，不給編號），各專案用 `include_dir = ../common` 引入。
 
@@ -66,6 +69,8 @@ ctest -R sample_projects                         # 在 CMake 建置目錄中（�
 | 從燒錄檔除錯（除錯 →「從 EEPROM 映像除錯…」，或專案 `debug_eeprom =`） | `16`、`15` | `16` 開啟專案就自動載入改壞的燒錄檔 |
 | 失控保護（週期／牆上時間上限） | `01` | 把 `done: JMP done` 改成真的無窮迴圈（例如 `JMP start` 且不碰 halt） |
 | 硬體設計器（元件樹、屬性表單、問題清單、產生檔預覽、Adopt） | `11` | 見該專案 README |
+| Sensor 定義、虛擬 I2C 模組（`kind = virtual`、`sensor =`、裝置覆蓋定義的產生器） | `18`、`19`、`20` | 設計器的 **Sensor definitions** 與 I2C 裝置；改 `gen` 後重跑情境 |
+| 多個 service 的分派、W510／W517、結果槽掉資料（`slot.overrun`） | `20` | 見該專案 README「試試看」 |
 | 中英文介面切換（View → Language） | 任一 | 切換後專案與中斷點保留 |
 | 事件（Peri／Main handler）的單步與 `main.in_handler` 訊號 | `05` | 在 `on_frame` 設中斷點，Debug 時注入事件 |
 

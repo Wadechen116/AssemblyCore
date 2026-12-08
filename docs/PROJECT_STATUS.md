@@ -282,6 +282,18 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 
 測試：硬體描述 `t_sensors`（45 項，含三份範例的讀寫、產生、組譯、模擬器端到端讀識別暫存器）、服務層 `t_sensor_library`（7 項）、介面 `aSensorDefinitionFillsAVirtualDeviceAndGoesToTheLibrary`。
 
+### 2.25 Sensor 範例 18–20（2026-12-08，`docs/EDGE_SENSORS.md` W-3）
+
+三個新範例，都用硬體設計器的 `board.achw`，裝置是用 `lib/sensors` 的 sensor 定義做成的虛擬 I2C 模組；裝置把產生器覆蓋成固定值，情境檔檢查手算的值。
+
+* `18_tmp102_temperature`（樣式 P-A）：讀溫度暫存器，Main 交換位元組並 `SHR 4 signed`，25 °C → 400（0.0625 °C 一格）。
+* `19_hdc1080_humidity`（樣式 P-C）：寫指標觸發量測、計時器分 4 段等 15 ms（L-5、L-6）、讀 4 bytes；Main 寫原始值（換算交給主機，L-7）。
+* `20_multi_sensor`：MPU6050、TMP102、HDC1080 三顆、三個 service id，Main 依 id 分派；Peri 每次發佈後休息一個計時器週期，避免結果槽「留舊丟新」掉資料（情境檢查 `slot.overrun == 0`）。
+* 原規劃的 SHT31（資料帶 CRC）改成 HDC1080：虛擬 I2C 模組產生不了正確的 CRC（使用者決定）。
+* 範例 README 的「試試看」都實際跑過：少等時讀到 0、拿掉休息時掉資料、W510、W517、−10 °C 的負數換算。
+
+`check_samples.py` 沒有改：它自動掃到新專案（每個 8 項：描述有效、產生檔最新、建置、反組譯、EEPROM、情境）。
+
 ## 3. 後續計畫與未完成項目
 
 ### 3.1 等硬體答覆（阻塞模擬結果的可信度）
@@ -394,7 +406,7 @@ Windows 建置在 `/mnt/d/WSL/acbuild_msvc`（`build.bat`、`uitest.bat`），�
 | `docs/HW_FAULT_DETECTION.md` | 給硬體團隊的錯誤偵測對照表（由 `gen_hw_fault_table.py` 產生） |
 | `docs/V31_MIGRATION.md`、`docs/SPEC_V24_VS_V31.md` | v31 遷移檢查清單、v24 與 v31 的差異 |
 | `docs/EXTENDING.md`、`docs/LANG_SERVICE.md` | 規格變動時改哪裡、語言服務層 |
-| `sample/README.md` | 範例專案（01–17） |
+| `sample/README.md` | 範例專案（01–20） |
 
 ---
 

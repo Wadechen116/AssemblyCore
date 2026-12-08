@@ -1,0 +1,13 @@
+; Scenario for 19_hdc1080_humidity: the hand-computed values of hdc1080.asm
+run until slot.valid max 40000000
+expect slot.service_id == 1 :: the result is SID_HUM_RAW
+expect now > 405000 :: published only after the 15 ms measurement (405000 cycles)
+expect slot[0] == 0x64 && slot[1] == 0xD9 :: 25 degC: round(65 / 165 x 65536) = 25817 = 0x64D9, high byte first
+expect slot[2] == 0x80 && slot[3] == 0x00 :: 50 %RH: 50 / 100 x 65536 = 32768 = 0x8000
+run until csr[0x143] == 0x80 max 40000000
+expect csr[0x140] == 0xD9 && csr[0x141] == 0x64 :: temperature raw committed little-endian
+expect csr[0x142] == 0x00 && csr[0x143] == 0x80 :: humidity raw committed little-endian
+expect peri.error == 0
+run until slot.valid max 80000000
+expect slot[0] == 0x64 && slot[1] == 0xD9 && slot[2] == 0x80 :: the next measurement: the same values
+expect slot.overrun == 0

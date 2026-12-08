@@ -355,7 +355,7 @@
 | 模擬器 bus 時序 | `i2ch.overhead`、`i2c.ack_delay`、`i2c.stretch`、`i2c.turnaround`（`docs/SIM_PARAMS.md`「I2C path」）、與 EEPROM 共用 bus 的仲裁 | 參數值都是規劃值，要用 FPGA 量測 | ❓ |
 | 硬體設計器（`.achw`） | `[device]` 區段：位址、DeviceMap 項目、名稱、`reg`／`block`（`docs/HARDWARE.md`） | 沒有元件範本，每顆 sensor 都要手動輸入 | 🔧 |
 | 積木編輯器 | Hardware 抽屜有 Devices、Services | 沒有「讀取 sensor X」這種高階積木 | 🔧 |
-| 範例 | `sample/02_imu_gyro`（MPU 系列陀螺儀：poll + 6 bytes + 減 bias） | 沒有溫度、命令式（SHT31）、多顆 sensor 同時讀的範例 | 🔧 |
+| 範例 | `sample/02_imu_gyro`（MPU 系列陀螺儀：poll + 6 bytes + 減 bias）；2026-12-08 起另有 `18_tmp102_temperature`（溫度，P-A）、`19_hdc1080_humidity`（濕度，P-C：觸發、分段等待、讀）、`20_multi_sensor`（三顆 sensor、三個 service） | （W-3 已補）SHT31 這類帶 CRC 的元件沒有範例：虛擬 I2C 模組產生不了正確 CRC | ✅ |
 | 文件 | 本文件 | sensor 函式庫使用說明（做了之後補） | 🔧 |
 
 ---
@@ -370,7 +370,7 @@
 |---|---|---|---|---|
 | W-1 | **sensor 定義與函式庫**（2026-12-08 依 U-13 調整：sensor 由使用者自訂，10.2.2；以下函式庫改為「範例定義」，不是內建支援清單）— **✅ 已實作（2026-12-08，分支 `feature/sensor-definitions`）**：`.achw` 的 `[sensor]` 與裝置的 `sensor =`（`docs/HARDWARE.md`「Sensor 定義」）；範例 MPU6050、TMP102、HDC1080。實作與原計畫的差異：`.inc` 只有暫存器名稱與預設位址（`.devmap` 與 `.service` 屬於板子，由硬體描述產生，不放在 sensor 檔）；datasheet 出處與限制寫在定義的說明與 `lib/sensors/README.md` | 每顆元件一個 `.inc`：暫存器名稱（`.equ`）、建議的 `.devmap` 寫法、`.service` 定義（長度、位元組序）、datasheet 出處、該元件撞到的限制（引用第 3 節編號）。另附一份 `.achw` 片段，讓硬體設計器可以匯入 | 新資料夾 `lib/sensors/`（D2 已決定，U-15）；`docs/` 新增使用說明 | 每個 `.inc` 能被組譯；`asmhw check` 通過 |
 | W-2 | **虛擬 I2C 模組**（原名 `regmap` 裝置；2026-12-08 使用者命名，U-6）— **✅ 已實作（2026-12-08，分支 `feature/virtual-i2c-module`）**：`kind = virtual`，語法見 `docs/SIM.md` 第 4b 節；CSV 檔讀取改用 `table`，讀檔留到 W-9a；元件範本屬於 W-1 | 新的內建裝置種類（10.2.1）：暫存器檔（寫入會更新）、暫存器指標（addr_len = 0 的讀取從指標接著讀）、自動遞增、唯讀／寫 1 清除的遮罩、寫入效果、「寫某個命令後 N cycles 資料才備妥」、資料產生器（固定值、斜坡、正弦、雜訊、**亂數**、從 CSV 依時間讀）、錯誤注入、元件範本 | 實際：`core/src/sim/virtual_device.{h,cpp}`（新）、`builtin.cpp` 註冊、`core/src/hardware.cpp` 檢查、`AssemblyCoreIDE/ui/hardware_designer.cpp` 列類型；`docs/SIM.md` 第 4b 節 | 模擬器測試 +27、硬體描述測試 +5、介面測試 +1；既有測試結果不變（`scripted` 不動） |
-| W-3 | **範例** | 至少三個：TMP102（P-A，最簡單）、SHT31（P-C，命令 + 等待 + 帶 CRC 的 6 bytes）、多顆 sensor 同時讀（兩顆以上、不同 service id 分派） | `sample/18_*`… 與 `sample/README.md`、`check_samples.py` | `check_samples.py` 全部通過；模擬結果與手算一致 |
+| W-3 | **範例** — **✅ 已實作（2026-12-08，分支 `feature/sensor-samples`）**：`sample/18_tmp102_temperature`、`19_hdc1080_humidity`、`20_multi_sensor`（三顆）。SHT31 改成 HDC1080（帶 CRC，虛擬模組做不出；使用者決定），數值在裝置上固定以便手算（使用者決定） | 至少三個：TMP102（P-A，最簡單）、SHT31（P-C，命令 + 等待 + 帶 CRC 的 6 bytes）、多顆 sensor 同時讀（兩顆以上、不同 service id 分派） | `sample/18_*`… 與 `sample/README.md`、`check_samples.py` | `check_samples.py` 全部通過；模擬結果與手算一致 |
 
 **P1 執行順序（D4 已決定，U-14）**：W-2 → W-1 → W-3。理由：W-1 的定義要能在虛擬模組上驗證，W-3 的範例要靠虛擬模組才能在沒有硬體時跑出結果。每一項開始前仍先列出確切的修改範圍，經使用者確認後才動工。
 

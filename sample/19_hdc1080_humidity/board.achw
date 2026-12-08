@@ -1,0 +1,106 @@
+; AssemblyCore hardware description. Edited with the Hardware Designer (or by hand); `asmhw` generates the .inc and the environment file from it.
+
+[hardware]
+name = hdc1080_board
+description = HDC1080 humidity and temperature (pattern P-C: start the measurement, wait, read)
+
+[equ POLL_CLEAR_W1P]
+value = 0x01
+
+[equ POLL_ARM_W1P]
+value = 0x02
+
+[equ PERI_DONE]
+value = 0x01
+
+[equ PERI_ERROR_SET]
+value = 0x02
+
+[equ PERI_TIMER_START]
+value = 0x08
+
+[equ PERI_RESET]
+value = 0x04
+description = clear poll / error / done latches at the start of a service (spec 13.2)
+
+[csr POLL_MASK]
+addr = 0x300
+kind = value
+bind = poll_mask
+
+[csr POLL_CTRL]
+addr = 0x301
+kind = action
+bit0 = poll_clear
+bit1 = poll_arm
+role0 = poll_clear
+role1 = poll_arm
+
+[csr PERI_CTRL]
+addr = 0x302
+kind = action
+bit0 = done_set
+bit1 = error_set
+bit2 = service_reset
+bit3 = timer_start
+role3 = timer_start
+
+[csr PERI_TPER]
+description = timer period, 2 bytes (low, high)
+addr = 0x310
+kind = value
+bind = timer_period
+bytes = 2
+
+[csr PERI_TPER_H]
+addr = 0x311
+simulated = false
+kind = ram
+
+[csr HDC_TEMP_RAW_L]
+description = HDC1080 raw temperature (low byte)
+addr = 0x140
+kind = ram
+
+[csr HDC_TEMP_RAW_H]
+addr = 0x141
+kind = ram
+
+[csr HDC_HUM_RAW_L]
+description = HDC1080 raw humidity (low byte)
+addr = 0x142
+kind = ram
+
+[csr HDC_HUM_RAW_H]
+addr = 0x143
+kind = ram
+
+[device hdc1080]
+description = virtual I2C module made from the sensor definition HDC1080
+addr = 0x40
+index = 0
+kind = virtual
+sensor = HDC1080
+gen temp = fixed value=25
+gen hum = fixed value=50
+
+[sensor HDC1080]
+description = TI HDC1080 humidity and temperature: write pointer 0x00 to start both conversions, wait, read 4 bytes (temperature then humidity). The virtual module addresses bytes, so the 4 bytes sit at 0x00..0x03
+type = 濕度
+unit = %RH
+addr = 0x40
+id = 0xFE:0x54
+field hum = 0x02 u16be scale=0.00152587890625
+field temp = 0x00 u16be scale=0.0025177001953125 offset=-40 unit=degC
+gen hum = sine center=50 amp=10 period=13500000 + noise amp=0.3
+gen temp = sine center=25 amp=3 period=27000000 + noise amp=0.05
+measure = on_write 0x00 delay=405000
+
+[service SID_HUM_RAW]
+id = 1
+len = 4
+wire = big
+description = HDC1080: temp_hi temp_lo hum_hi hum_lo
+
+[sim]
+tie_order = main peri
