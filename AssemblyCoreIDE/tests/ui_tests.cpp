@@ -659,6 +659,47 @@ private slots:
         d->removeCurrent();
         QCOMPARE((int)d->model().devices.size(), 0);
     }
+    void aVirtualDeviceGetsItsOwnRowTypesAndKeepsThem() {
+        Fixture f;
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(w.newHardware("/w/board.achw"));
+        HardwareDesigner* d = w.currentDesigner();
+        d->addComponent("device");
+        auto* kind = d->findChild<QComboBox*>("hwDKind");
+        auto* regs = d->findChild<QTableWidget*>("hwRegs");
+        QVERIFY(kind && regs && kind->findText("virtual") >= 0);
+        kind->setCurrentText("virtual");
+        QCOMPARE(QString::fromStdString(d->model().devices[0].kind), QString("virtual"));
+        QVERIFY(d->findChild<QLabel*>("hwVirtualHelp")->isVisibleTo(d));
+        d->findChild<QPushButton*>("hwRegAdd")->click();
+        auto* type = qobject_cast<QComboBox*>(regs->cellWidget(0, 0));
+        QVERIFY(type && type->findText("gen") >= 0 && type->findText("field") >= 0 && type->findText("regseq") < 0);
+        type->setCurrentText("field");
+        regs->item(0, 1)->setText("gx");
+        regs->item(0, 2)->setText("0x43 s16be scale=0.5");
+        d->findChild<QPushButton*>("hwRegAdd")->click();
+        qobject_cast<QComboBox*>(regs->cellWidget(1, 0))->setCurrentText("gen");
+        regs->item(1, 1)->setText("gx");
+        regs->item(1, 2)->setText("sine amp=100 period=27000");
+        d->flush();
+        const auto& keys = d->model().devices[0].keys;
+        QVERIFY(keys.size() == 2 && keys[0].first == "field gx" && keys[1].first == "gen gx" && keys[1].second == "sine amp=100 period=27000");
+        QVERIFY(d->problems().empty() || d->problems()[0].message.find("field") == std::string::npos);
+        QVERIFY(d->findChild<QPlainTextEdit*>("hwEnv")->toPlainText().contains("gen gx = sine amp=100 period=27000"));
+        // shown again: the rows come back as they were (no type is changed to one of the scripted list)
+        d->addComponent("service");
+        QVERIFY(d->select("device", "new_device"));
+        QCOMPARE(regs->rowCount(), 2);
+        QCOMPARE(qobject_cast<QComboBox*>(regs->cellWidget(1, 0))->currentText(), QString("gen"));
+        QCOMPARE(regs->item(1, 1)->text(), QString("gx"));
+        std::string err, text;
+        QVERIFY(f.ws.saveAll(err));
+        QVERIFY(f.fs->read("/w/board.achw", text) && text.find("kind = virtual") != std::string::npos && text.find("gen gx = sine amp=100 period=27000") != std::string::npos);
+    }
     void problemRowSelectsTheComponent() {
         Fixture f;
         PanelRegistry panels;

@@ -45,7 +45,7 @@
 | 分支條件變了、新增條件 | 環境檔 `[condition main\|peri N]`；預設表在 `buildDefaultConditions()` |
 | CSR 的行為、位元對應 | 環境檔 `[csr ...]`；要新的「kind」就加在 `csrRead8`／`csrWrite`（`impl.cpp`） |
 | 新的 CSR 位元動作 | `Extensions::registerAction(name, fn)`（不需改核心），或 `builtin.cpp` 的 `Extensions::defaults()` |
-| 新的 I2C 裝置行為 | `Extensions::registerDevice(kind, factory)`，實作 `I2cDevice`；狀態放在 `state` 向量裡（才會進快照） |
+| 新的 I2C 裝置行為 | `Extensions::registerDevice(kind, factory)`，實作 `I2cDevice`；狀態放在 `state` 向量裡（才會進快照）。內建兩種：`scripted`（`core/src/sim/builtin.cpp`）與 `virtual` 虛擬 I2C 模組（`core/src/sim/virtual_device.cpp`，`docs/SIM.md` 4b）；`virtual` 的 key 由同一個解析程式在 `core/src/hardware.cpp` 檢查，硬體設計器的列類型在 `AssemblyCoreIDE/ui/hardware_designer.cpp` `devKeyTypes` |
 | 新的匯流排類型（SPI） | **尚未實作**（非 I2C 的 bus_type 目前回報 `xfer_fault_reserved_bus_type`）。`ImageView` 已讀出 DeviceMap 的 bus_type；在 `peri_core.cpp` 的 `opPeriXfer`／`xferComplete` 依 bus_type 分派，並新增對應的裝置介面 |
 | 新的訊號 | 環境檔 `[signal NAME]`（儲存型），或 `buildSignals()` 的 `defComputed`（由其他狀態算出） |
 | 新的追蹤或輸出格式 | 實作 `EventSink` 並 `addSink`（不需改核心） |

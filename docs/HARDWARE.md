@@ -33,7 +33,7 @@ board.achw ──asmhw gen / 設計器──►  board.gen.inc      （組譯器
 | 板子 | 名稱、說明、產生檔的檔名 | — |
 | 常數 | `.equ` 具名數值、`.const`（1 或 2 位元組） | `.equ`、`.const` |
 | CSR 暫存器 | 名稱、位址、種類（ram／value／action／status／const）、重置值、訊號綁定、**每個位元**的模擬動作與組譯器角色 | `.csr`、`.csrbit`、`[csr]` |
-| I2C 裝置 | 名稱、7 位元位址、DeviceMap 項目、暫存器內容表 | `.devmap`、`[device]` |
+| I2C 裝置 | 名稱、7 位元位址、DeviceMap 項目、種類（`scripted` 或虛擬 I2C 模組 `virtual`）、暫存器內容表（列的類型跟著種類：`virtual` 是 init／readonly／w1c／field／gen／measure／fault…） | `.devmap`、`[device]` |
 | 服務 | 名稱、id、資料位元組數、線上位元組序 | `.service … , len=, big/little` |
 | 模擬器環境 | `[sim]` `[timing]` `[latency]` `[inject]`…（一行一個 `key = value`） | 環境檔對應區段 |
 | 組譯器行 | 設計器不認得的行（例如 `.include`） | 原封不動寫進定義檔 |
@@ -92,6 +92,13 @@ reg 0x3a = 0x00, 0x00, 0x01      ; 其餘鍵同環境檔（docs/SIM.md 第 4 節
 block 0x43 = 0x00 0x0A 0x00 0x14
 ; simulated = false              ; 只有 DeviceMap 項目，環境檔不產生（模擬器回 NACK）
 
+[device env]                     ; 虛擬 I2C 模組：kind = virtual，鍵見 docs/SIM.md 第 4b 節
+addr = 0x44
+index = 1
+kind = virtual
+field temp = 0x00 s16be scale=0.01 unit=C
+gen temp = ramp from=20 to=30 time=2700000 + noise amp=0.05
+
 [service SID_IMU_GYRO_RAW]
 id = 1
 len = 6
@@ -119,7 +126,7 @@ asmhw import --inc defs.inc [--env env.cfg] -o board.achw     由既有檔案建
 |---|---|
 | 名稱 | CSR、服務、常數、`.equ`、DeviceMap 名稱共用組譯器的**同一個**名稱空間；必須是識別字且不重複 |
 | CSR | 位址 0x000..0xFFF 且不重複（`value` 種類佔 `bytes` 個位址）；種類正確；`value` 要有 `bind`、bytes 1..4；`const` 與重置值要能放進一個位元組；動作名稱存在；角色是四種之一；角色與模擬動作不一致會警告 |
-| 裝置 | I2C 位址 7 位元且不重複；DeviceMap 項目 0..7 且不重複；種類存在；暫存器位址與值是數字、值 0..255；`nack` 等只能 true／false；沒有 DeviceMap 項目會警告 |
+| 裝置 | I2C 位址 7 位元且不重複；DeviceMap 項目 0..7 且不重複；種類存在；暫存器位址與值是數字、值 0..255；`nack` 等只能 true／false；沒有 DeviceMap 項目會警告。`kind = virtual`：由模擬器同一個解析程式檢查所有鍵（欄位、產生器、量測、錯誤注入），產生器可能超出欄位格式時警告（數值會被截斷） |
 | 服務 | id 1..15 且不重複；長度 1..32；沒宣告長度或多位元組卻沒宣告位元組序會警告（組譯器就無法檢查 W517／W514） |
 | 常數 | 至少一個值；值放得進寬度；總量不超過 256 位元組 |
 

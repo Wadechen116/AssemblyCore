@@ -1,7 +1,8 @@
-// Built-in actions (the effects a CSR bit can have) and the built-in "scripted" I2C device.
+// Built-in actions (the effects a CSR bit can have) and the built-in "scripted" I2C device (the "virtual" one is in virtual_device.cpp).
 #include <algorithm>
 
 #include "impl.h"
+#include "virtual_device.h"
 
 namespace asmcore {
 namespace sim {
@@ -167,6 +168,7 @@ Extensions Extensions::defaults() {
     x.registerAction("set", [](ActionContext& c, const std::string& a) { c.setSignal(a, 1); });
     x.registerAction("clr", [](ActionContext& c, const std::string& a) { c.setSignal(a, 0); });
     x.registerDevice("scripted", makeScripted);
+    x.registerDevice("virtual", makeVirtualDevice);
     return x;
 }
 

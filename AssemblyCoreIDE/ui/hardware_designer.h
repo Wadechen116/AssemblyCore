@@ -127,6 +127,7 @@ private:
     // device
     QLineEdit *dName_ = nullptr, *dSymbol_ = nullptr, *dAddr_ = nullptr, *dDesc_ = nullptr;
     QComboBox *dIndex_ = nullptr, *dKind_ = nullptr;
+    QLabel *dHelp_ = nullptr, *dVirtualHelp_ = nullptr;    // the help above the table: scripted or virtual keys
     QCheckBox* dSim_ = nullptr;
     QTableWidget* dRegs_ = nullptr;
     std::function<void(const QString&, const QString&, const QString&)> addRowFn_;

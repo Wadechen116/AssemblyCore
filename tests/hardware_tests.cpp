@@ -245,6 +245,22 @@ static void t_validate() {
         std::vector<HwProblem> v = validateHardware(hw);
         check(hasProblem(v, true, "not a byte value") && hasProblem(v, true, "unknown device key 'frobnicate'") && hasProblem(v, true, "true or false"), "bad register values, keys and flags of a device");
     }
+    {   // kind = virtual: checked by the device's own parser (the one the simulator uses)
+        Hardware hw = board();
+        hw.devices[0].kind = "virtual";
+        hw.devices[0].keys = {{"init 0x75", "0x68"}, {"field gyro_x", "0x43 s16be scale=0.5 unit=dps"}, {"gen gyro_x", "sine amp=100 period=27000 + noise amp=2"},
+                              {"measure", "continuous period=2700 ready=0x3A:0"}, {"fault stuck", "gyro_x after=100000"}};
+        std::vector<HwProblem> v = validateHardware(hw);
+        check(errorsIn(v) == 0, "a virtual device with fields, generators, measurement and a fault is valid", v.empty() ? "" : v[0].message);
+        check(errorsIn(checkHardwareWithTools(hw)) == 0, "...and the simulator accepts the generated environment");
+        check(generateEnv(hw).find("kind = virtual") != std::string::npos && generateEnv(hw).find("gen gyro_x = sine amp=100") != std::string::npos, "...its keys are written to the environment file");
+        hw.devices[0].keys.push_back({"gen nosuch", "fixed value=1"});
+        check(hasProblem(validateHardware(hw), true, "no field 'nosuch'"), "a generator for a field that does not exist is an error");
+        hw.devices[0].keys.pop_back();
+        hw.devices[0].keys.push_back({"field big", "0x50 u8"});
+        hw.devices[0].keys.push_back({"gen big", "fixed value=1000"});
+        check(hasProblem(validateHardware(hw), false, "clamped"), "a generator that leaves the field's range is a warning");
+    }
     {
         Hardware hw = board();
         hw.consts[0].values = {"70000"};

@@ -10,6 +10,7 @@
 #include "asmcore/asmcore.h"
 #include "asmcore/sim.h"
 #include "sim/ini.h"
+#include "sim/virtual_device.h"
 #include "util.h"
 
 namespace asmcore {
@@ -619,6 +620,15 @@ std::vector<HwProblem> validateHardware(const Hardware& hw) {
                     if (t != "true" && t != "false") err(w, "'" + k + "' must be true or false");
                 } else err(w, "unknown device key '" + k + "'");
             }
+        else if (d.kind == "virtual") {                  // the device's own parser says what is wrong (the same one the simulator uses)
+            sim::DeviceSpec ds;
+            ds.name = d.name;
+            ds.addr = d.addr;
+            for (auto& kv : d.keys) ds.keys[lower(trim(kv.first))].push_back(trim(kv.second));
+            std::string e;
+            if (!sim::makeVirtualDevice(ds, e)) err(w, e);
+            else for (const std::string& x : sim::virtualDeviceWarnings(ds)) warn(w, x);
+        }
     }
 
     // services

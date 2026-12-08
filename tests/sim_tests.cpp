@@ -13,6 +13,7 @@
 #include "asmcore/eeprom.h"
 #include "asmcore/sram.h"
 #include "sim/impl.h"
+#include "sim/virtual_device.h"
 
 using namespace asmcore;
 using namespace asmcore::sim;
@@ -1825,6 +1826,149 @@ static void t_params() {
     }
 }
 
+// ---- the virtual I2C module (kind = virtual, docs/SIM.md 4b) --------------------------------------------------------------------------
+static std::unique_ptr<I2cDevice> vdev(const std::string& env, std::string* error = nullptr) {
+    DeviceSpec ds;
+    ds.name = "v";
+    ds.addr = 0x68;
+    std::string e;
+    std::vector<std::string> iniErrors;
+    for (const IniSection& s : parseIni("[device v]\n" + env, iniErrors))
+        for (auto& kv : s.kv) ds.keys[kv.first].push_back(kv.second);
+    std::unique_ptr<I2cDevice> d = Extensions::defaults().devices().at("virtual")(ds, e);
+    if (error) *error = e;
+    else if (!d) std::printf("        virtual device error: %s\n", e.c_str());
+    return d;
+}
+static int rd(I2cDevice& d, std::vector<int64_t>& st, uint32_t reg, Cycle now, int addrLen = 1) {
+    I2cReply r = d.read(reg, addrLen, 1, st, now);
+    return r.ack && r.data.size() == 1 ? r.data[0] : -1;
+}
+static std::vector<int> rdn(I2cDevice& d, std::vector<int64_t>& st, uint32_t reg, int len, Cycle now) {
+    I2cReply r = d.read(reg, 1, len, st, now);
+    std::vector<int> v;
+    for (uint8_t b : r.data) v.push_back(b);
+    return v;
+}
+static bool wr(I2cDevice& d, std::vector<int64_t>& st, uint32_t reg, uint8_t v, Cycle now, int addrLen = 1) { return d.write(reg, addrLen, {v}, st, now).ack; }
+static int s16(const std::vector<int>& b) { return (int16_t)(uint16_t)((b[0] << 8) | b[1]); }
+
+static void t_virtual_device() {
+    section("virtual I2C module (kind = virtual): registers, pointer, generators, measurement, faults");
+    {
+        auto d = vdev("init 0x10 = 0x11 0x12 0x13\ndefault = 0x5A\n");
+        std::vector<int64_t> st; d->init(st);
+        check(rd(*d, st, 0x10, 0) == 0x11 && rd(*d, st, 0x12, 0) == 0x13 && rd(*d, st, 0x99, 0) == 0x5A, "init gives consecutive registers, default the rest");
+        check(wr(*d, st, 0x20, 0x55, 0) && rd(*d, st, 0x20, 0) == 0x55 && wr(*d, st, 0x10, 0x01, 0) && rd(*d, st, 0x10, 0) == 0x01, "a write is read back (scripted ignores writes; virtual does not)");
+        check(rdn(*d, st, 0x10, 3, 0) == std::vector<int>({0x01, 0x12, 0x13}), "a multi-byte read walks consecutive registers (autoinc)");
+        check(wr(*d, st, 0, 0x11, 0, 0) && rd(*d, st, 0, 0, 0) == 0x12 && rd(*d, st, 0, 0, 0) == 0x13, "a write without register address sets the pointer; reads without one continue from it");
+        auto n = vdev("init 0x10 = 1 2 3\nautoinc = false\n");
+        std::vector<int64_t> s2; n->init(s2);
+        check(rdn(*n, s2, 0x10, 3, 0) == std::vector<int>({1, 1, 1}), "autoinc = false: every byte of a read comes from the same register");
+    }
+    {
+        auto d = vdev("init 0x40 = 0xF0 0x03\nreadonly 0x40 = 0xF0\nw1c 0x41 = 0x01\nreadonly 0x41 = 0xFE\n");   // a status register: bit 0 w1c, the rest read-only
+        std::vector<int64_t> st; d->init(st);
+        wr(*d, st, 0x40, 0x0F, 0);
+        wr(*d, st, 0x41, 0x01, 0);
+        check(rd(*d, st, 0x40, 0) == 0xFF && rd(*d, st, 0x41, 0) == 0x02, "readonly bits keep their value; a 1 written to a w1c bit clears it",
+              std::to_string(rd(*d, st, 0x40, 0)) + " " + std::to_string(rd(*d, st, 0x41, 0)));
+    }
+    {
+        auto d = vdev("field t = 0x50 s16be scale=0.5 unit=C\ngen t = fixed value=10\nfield r = 0x60 u8\ngen r = ramp from=0 to=200 time=1000\n"
+                      "field s = 0x61 u8\ngen s = sine center=100 amp=50 period=400\nfield tb = 0x62 u8\ngen tb = table 0:10, 100:20\n"
+                      "field ts = 0x63 u8\ngen ts = table 0:10, 100:20 step\nfield rr = 0x64 u8\ngen rr = ramp from=0 to=100 time=100 repeat\n");
+        std::vector<int64_t> st; d->init(st);
+        check(rdn(*d, st, 0x50, 2, 0) == std::vector<int>({0x00, 0x14}), "fixed 10 with scale 0.5 is raw 20, high byte first (s16be)");
+        check(rd(*d, st, 0x60, 500) == 100 && rd(*d, st, 0x60, 5000) == 200, "ramp: half way at half the time, then holds the end value");
+        check(rd(*d, st, 0x61, 100) == 150 && rd(*d, st, 0x61, 300) == 50, "sine: a quarter period is the top, three quarters the bottom");
+        check(rd(*d, st, 0x62, 50) == 15 && rd(*d, st, 0x62, 500) == 20 && rd(*d, st, 0x63, 50) == 10, "table: linear between points, last value after the end, step holds");
+        check(rd(*d, st, 0x64, 150) == 50, "ramp repeat starts over");
+    }
+    {
+        const std::string env = "field n = 0x10 u8\ngen n = fixed value=100 + noise amp=5\nfield q = 0x11 u8\ngen q = random min=40 max=60 every=read\n";
+        auto a = vdev(env + "seed = 7\n"), b = vdev(env + "seed = 7\n"), c = vdev(env + "seed = 8\n");
+        std::vector<int64_t> sa, sb, sc; a->init(sa); b->init(sb); c->init(sc);
+        bool inRange = true, same = true, differs = false, varies = false;
+        int first = -1, prevQ = -1, qChanges = 0;
+        for (Cycle t = 0; t < 200; t++) {
+            const int x = rd(*a, sa, 0x10, t), y = rd(*b, sb, 0x10, t), z = rd(*c, sc, 0x10, t);
+            const int q = rd(*a, sa, 0x11, 5), q2 = rd(*b, sb, 0x11, 5);
+            inRange = inRange && x >= 95 && x <= 105 && q >= 40 && q <= 60;
+            same = same && x == y && q == q2;
+            differs = differs || x != z;
+            if (first < 0) first = x; else varies = varies || x != first;
+            if (prevQ >= 0 && q != prevQ) qChanges++;
+            prevQ = q;
+        }
+        check(inRange, "noise stays within +-amp; random stays within min..max");
+        check(same, "the same seed gives the same values (a run is repeatable)");
+        check(differs && varies, "another seed gives other values; noise changes from sample to sample");
+        check(qChanges > 50, "random every=read gives a new value at each read even at the same time", std::to_string(qChanges));
+    }
+    {
+        auto d = vdev("field v = 0x10 u8\ngen v = fixed value=42\nmeasure = on_write 0x2C delay=1000 ready=0x00:7\n");
+        std::vector<int64_t> st; d->init(st);
+        check(rd(*d, st, 0x10, 0) == 0 && rd(*d, st, 0x00, 0) == 0, "on_write: before the first command there is no sample and ready is 0");
+        wr(*d, st, 0x2C, 0x06, 100);
+        check(rd(*d, st, 0x00, 500) == 0 && rd(*d, st, 0x10, 500) == 0, "while measuring: ready 0, no value yet");
+        check(rd(*d, st, 0x00, 1200) == 0x80 && rd(*d, st, 0x10, 1200) == 42, "after the delay: ready bit 7 set and the value is there");
+        wr(*d, st, 0x2C, 0x06, 2000);
+        check(rd(*d, st, 0x00, 2100) == 0 && rd(*d, st, 0x10, 2100) == 42, "a new command clears ready; the previous value stays readable");
+        auto c = vdev("field v = 0x10 u8\ngen v = fixed value=1\nmeasure = continuous period=100 ready=0x3A:0\n");
+        std::vector<int64_t> s2; c->init(s2);
+        check(rd(*c, s2, 0x3A, 50) == 1 && rd(*c, s2, 0x3A, 60) == 0 && rd(*c, s2, 0x3A, 150) == 1, "continuous: ready is set by each new sample and cleared by reading it");
+    }
+    {
+        auto d = vdev("init 0 = 7\nfault nack_every = 3\n");
+        std::vector<int64_t> st; d->init(st);
+        const int a = rd(*d, st, 0, 0), b = rd(*d, st, 0, 0), c = rd(*d, st, 0, 0), e = rd(*d, st, 0, 0);
+        check(a == 7 && b == 7 && c == -1 && e == 7, "fault nack_every = 3: every third transaction is not acknowledged");
+        auto s = vdev("field v = 0x10 u16be\ngen v = ramp from=0 to=1000 time=1000\nfault stuck = v after=100\nfault jump = v at=200 value=85 for=50\n");
+        std::vector<int64_t> s2; s->init(s2);
+        check(s16(rdn(*s, s2, 0x10, 2, 50)) == 50 && s16(rdn(*s, s2, 0x10, 2, 500)) == 100, "fault stuck: the value freezes at its value of the given cycle");
+        check(s16(rdn(*s, s2, 0x10, 2, 220)) == 85 && s16(rdn(*s, s2, 0x10, 2, 260)) == 100, "fault jump: the given value for the given cycles");
+    }
+    {
+        auto d = vdev("field v = 0x10 u8\ngen v = fixed value=300\n");
+        std::vector<int64_t> st; d->init(st);
+        check(rd(*d, st, 0x10, 0) == 255, "a value outside the format is clamped");
+        DeviceSpec ds;
+        ds.keys["field v"] = {"0x10 u8"};
+        ds.keys["gen v"] = {"fixed value=300"};
+        check(virtualDeviceWarnings(ds).size() == 1, "...and the description gets a warning for it");
+    }
+    {
+        const char* bad[][2] = {{"bogus = 1\n", "unknown key"}, {"gen x = fixed value=1\n", "no field 'x'"}, {"field a = 0x10 f32\n", "unknown format"},
+                                {"field a = 0x10 u16be\nfield b = 0x11 u8\n", "overlaps"}, {"measure = sometimes\n", "continuous or on_write"},
+                                {"field a = 0 u8\ngen a = sine amp=1 period=0\n", "period must be > 0"}, {"field a = 0 u8\ngen a = random min=5 max=1\n", "min must not be above max"},
+                                {"field a = 0 u8\ngen a = wobble\n", "unknown generator"}, {"fault stuck = nosuch after=1\n", "field name"}};
+        bool all = true;
+        for (auto& b : bad) {
+            std::string e;
+            auto d = vdev(b[0], &e);
+            if (d || e.find(b[1]) == std::string::npos) { all = false; std::printf("        '%s' -> '%s'\n", b[0], e.c_str()); }
+        }
+        check(all, "mistakes in the description are refused with a message that names them");
+    }
+    {   // end to end: Peri reads a generated field; a rewind replays the same values
+        const std::string env = std::string(kEnvCsr) + "[device g]\nkind = virtual\naddr = 0x68\nfield gx = 0x43 s16be\ngen gx = sine center=0 amp=1000 period=50000 + noise amp=20\n"
+                                "field h = 0x45 u8\ngen h = random min=40 max=60 every=read\nseed = 3\n";
+        Fx f(".peri\nl: EXEC_XFER READ dev=0, len=3, ptr=0, ext=[0x43]\n JMP l\n", env);
+        if (!f.good()) { check(false, "virtual device in an environment file"); return; }
+        RunLimits l; l.maxCycles = 30000; l.stopOnIdle = false;
+        f.sim->run(l);
+        const Snapshot snap = f.sim->snapshot();
+        l.maxCycles = 40000;
+        f.sim->run(l);
+        const int64_t a = ev(*f.sim, "rx[0..2]");
+        f.sim->restore(snap);
+        f.sim->run(l);
+        const int64_t b = ev(*f.sim, "rx[0..2]");
+        check(a == b && a != 0, "Peri reads the generated values; after a restore the same run gives the same bytes (the state is in the snapshot)", std::to_string(a) + " / " + std::to_string(b));
+    }
+}
+
 int main() {
     std::printf("AssemblyCore simulator tests\n");
     t_alu();
@@ -1848,6 +1992,7 @@ int main() {
     t_region_size();
     t_inject_now();
     t_extensions();
+    t_virtual_device();
     t_scenario();
     t_params();
     std::printf("\n%s  %d passed, %d failed\n", g_fail ? "FAILED" : "OK    ", g_pass, g_fail);

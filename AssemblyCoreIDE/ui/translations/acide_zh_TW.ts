@@ -4398,10 +4398,6 @@ default、nack、write_nack、extra_cycles：整個裝置的行為</translation>
         <translation>類型</translation>
     </message>
     <message>
-        <source>Register</source>
-        <translation>暫存器</translation>
-    </message>
-    <message>
         <source>Add row</source>
         <translation>新增一列</translation>
     </message>
@@ -4578,6 +4574,24 @@ sim：tie_order、unmapped_csr、fault_stops    timing：frame_cycles、vblank_s
     <message>
         <source>Hardware: %1</source>
         <translation>硬體: %1</translation>
+    </message>
+    <message>
+        <source>Virtual I2C module (made-up values; docs/SIM.md section 4b):
+init A = b0 b1 ...  register contents; readonly A / w1c A = bit mask
+field NAME = A s16be scale=0.01 unit=C  where a value sits and how it is coded
+gen NAME = fixed | ramp | sine | noise | random | table ... (terms joined with +)
+measure = continuous period=N | on_write A delay=N, with ready=A:bit
+fault nack_every / stuck / jump; seed, autoinc, default, extra_cycles</source>
+        <translation>虛擬 I2C 模組（模擬的假資料；docs/SIM.md 第 4b 節）：
+init A = b0 b1 ...  暫存器內容；readonly A／w1c A = 位元遮罩
+field 名稱 = A s16be scale=0.01 unit=C  數值放在哪裡、怎麼編碼
+gen 名稱 = fixed | ramp | sine | noise | random | table ...（多個項目用 + 相加）
+measure = continuous period=N | on_write A delay=N，可加 ready=A:bit
+fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</translation>
+    </message>
+    <message>
+        <source>Register / name</source>
+        <translation>暫存器／名稱</translation>
     </message>
 </context>
 <context>

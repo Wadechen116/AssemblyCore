@@ -64,8 +64,20 @@ QStringList deviceKinds() {
 }
 
 const char* const kRoleNames[] = {"", "timer_start", "timer_clear", "poll_arm", "poll_clear"};
+// The row types of a device's table, per kind (docs/SIM.md section 4 scripted, 4b virtual). Other kinds get the scripted list; a type a
+// list does not have is still shown (and kept) as it is.
 const char* const kDevKeyTypes[] = {"reg", "regseq", "block", "default", "nack", "write_nack", "extra_cycles"};
-bool keyHasAddress(const QString& type) { return type == "reg" || type == "regseq" || type == "block"; }
+const char* const kVirtualKeyTypes[] = {"init", "readonly", "w1c", "default", "autoinc", "field", "gen", "seed", "measure", "fault", "extra_cycles"};
+QStringList devKeyTypes(const std::string& kind) {
+    QStringList l;
+    if (kind == "virtual") for (const char* k : kVirtualKeyTypes) l << k;
+    else for (const char* k : kDevKeyTypes) l << k;
+    return l;
+}
+// The types whose key carries a second word (the "Register / name" column): an address, a field name or a fault kind.
+bool keyHasAddress(const QString& type) {
+    return type == "reg" || type == "regseq" || type == "block" || type == "init" || type == "readonly" || type == "w1c" || type == "field" || type == "gen" || type == "fault";
+}
 
 }  // namespace
 
@@ -408,6 +420,7 @@ QWidget* HardwareDesigner::buildDevice() {
     dIndex_->addItem(tr("(not in the DeviceMap)"), -1);
     for (int i = 0; i < 8; i++) dIndex_->addItem(tr("DeviceMap entry %1").arg(i), i);
     dKind_ = new QComboBox;
+    dKind_->setObjectName("hwDKind");
     dKind_->addItems(deviceKinds());
     dSim_ = new QCheckBox(tr("Simulate this device (untick: the DeviceMap entry exists for the assembler, the simulator answers NACK)"));
     dDesc_ = new QLineEdit;
@@ -425,9 +438,20 @@ QWidget* HardwareDesigner::buildDevice() {
                                "default, nack, write_nack, extra_cycles: whole-device behaviour"));
     help->setWordWrap(true);
     v->addWidget(help);
+    auto* vhelp = new QLabel(tr("Virtual I2C module (made-up values; docs/SIM.md section 4b):\n"
+                                "init A = b0 b1 ...  register contents; readonly A / w1c A = bit mask\n"
+                                "field NAME = A s16be scale=0.01 unit=C  where a value sits and how it is coded\n"
+                                "gen NAME = fixed | ramp | sine | noise | random | table ... (terms joined with +)\n"
+                                "measure = continuous period=N | on_write A delay=N, with ready=A:bit\n"
+                                "fault nack_every / stuck / jump; seed, autoinc, default, extra_cycles"));
+    vhelp->setObjectName("hwVirtualHelp");
+    vhelp->setWordWrap(true);
+    v->addWidget(vhelp);
+    dHelp_ = help;
+    dVirtualHelp_ = vhelp;
     dRegs_ = new QTableWidget(0, 3);
     dRegs_->setObjectName("hwRegs");
-    dRegs_->setHorizontalHeaderLabels({tr("Type"), tr("Register"), tr("Values")});
+    dRegs_->setHorizontalHeaderLabels({tr("Type"), tr("Register / name"), tr("Values")});
     dRegs_->horizontalHeader()->setStretchLastSection(true);
     dRegs_->setColumnWidth(0, 130);
     dRegs_->setColumnWidth(1, 90);
@@ -456,11 +480,12 @@ QWidget* HardwareDesigner::buildDevice() {
         }
         edited();
     };
-    auto addRow = [this, store](const QString& type, const QString& addr, const QString& values) {
+    auto addRow = [this, store, cur](const QString& type, const QString& addr, const QString& values) {
         const int r = dRegs_->rowCount();
         dRegs_->insertRow(r);
         auto* c = new QComboBox;
-        for (const char* k : kDevKeyTypes) c->addItem(k);
+        c->addItems(devKeyTypes(cur() ? cur()->kind : std::string("scripted")));
+        if (c->findText(type) < 0) c->addItem(type);    // not a type of this kind: kept as it is, never silently changed
         c->setCurrentText(type);
         dRegs_->setCellWidget(r, 0, c);
         auto* a = new QTableWidgetItem(addr);
@@ -475,14 +500,24 @@ QWidget* HardwareDesigner::buildDevice() {
         });
     };
     connect(dRegs_, &QTableWidget::itemChanged, this, [store](QTableWidgetItem*) { store(); });
-    connect(addReg, &QPushButton::clicked, this, [this, addRow, store] { if (loading_) return; addRow("reg", "0x00", "0x00"); store(); });
+    connect(addReg, &QPushButton::clicked, this, [this, addRow, store, cur] {
+        if (loading_) return;
+        if (cur() && cur()->kind == "virtual") addRow("init", "0x00", "0x00");
+        else addRow("reg", "0x00", "0x00");
+        store();
+    });
     connect(delReg, &QPushButton::clicked, this, [this, store] { if (loading_) return; int r = dRegs_->currentRow(); if (r >= 0) { dRegs_->removeRow(r); store(); } });
     connect(dName_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->name = s(t.trimmed()); edited(); });
     connect(dSymbol_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->symbol = s(t.trimmed()); edited(); });
     connect(dDesc_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->description = s(t); edited(); });
     connect(dAddr_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; long long a; cur()->addr = parseNumber(t, a) ? (int)a : -1; edited(); });
     connect(dIndex_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, cur](int) { if (loading_ || !cur()) return; cur()->index = dIndex_->currentData().toInt(); edited(); });
-    connect(dKind_, &QComboBox::currentTextChanged, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->kind = s(t); edited(); });
+    connect(dKind_, &QComboBox::currentTextChanged, this, [this, cur](const QString& t) {
+        if (loading_ || !cur()) return;
+        cur()->kind = s(t);
+        edited();
+        load(current());                                  // the row types and the help follow the kind
+    });
     connect(dSim_, &QCheckBox::toggled, this, [this, cur](bool on) { if (loading_ || !cur()) return; cur()->simulated = on; edited(); });
     addRowFn_ = addRow;                                  // load() fills the table with it
     return w;
@@ -952,6 +987,8 @@ void HardwareDesigner::load(const Sel& c) {
                 addRowFn_(type, sp < 0 ? QString() : key.mid(sp + 1), q(kv.second));
             }
             dRegs_->blockSignals(false);
+            dHelp_->setVisible(d.kind != "virtual");
+            dVirtualHelp_->setVisible(d.kind == "virtual");
             pages_->setCurrentIndex(pageDevice_);
             break;
         }

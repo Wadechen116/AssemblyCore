@@ -43,6 +43,7 @@ add_library(asmcore STATIC
   core/src/sim/impl.cpp
   core/src/sim/env.cpp
   core/src/sim/builtin.cpp
+  core/src/sim/virtual_device.cpp
   core/src/sim/run.cpp
   core/src/sim/main_core.cpp
   core/src/sim/peri_core.cpp

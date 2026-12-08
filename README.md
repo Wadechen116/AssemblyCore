@@ -9,7 +9,7 @@ core/            核心函式庫（標準 C++17：不含平台 API、不讀寫�
   include/asmcore/  asmcore.h（組譯器）、sim.h（模擬器）、disasm.h（反組譯器）、lang.h／index.h（語言服務）、
                     hardware.h（硬體描述 .achw）、eeprom.h（EEPROM 映像）、sim_params.h（模擬器硬體參數）、latency.h（共用延遲模型）
   src/              codec.h 是指令與描述子位元欄位的唯一來源；image_view.* 解析映像版面（模擬器與反組譯器共用）；
-                    src/sim/ 是模擬器（含 decode.cpp 解碼器、frontend.cpp Frontend 七狀態模型）；blocks*.cpp 是積木模型
+                    src/sim/ 是模擬器（含 decode.cpp 解碼器、frontend.cpp Frontend 七狀態模型、virtual_device.cpp 虛擬 I2C 模組）；blocks*.cpp 是積木模型
 cli/             asmc（組譯）、asmsim（組譯並模擬）、asmdis（反組譯）、asmhw（硬體描述）、asmblk（積木檔轉換）、
                  gen_sim_params_doc（產生 docs/SIM_PARAMS.md）；只有這裡碰檔案系統
 tests/           核心測試：組譯器、模擬器、反組譯器、解碼交叉比對、硬體描述、積木
