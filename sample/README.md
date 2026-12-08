@@ -34,6 +34,7 @@ ctest -R sample_projects                         # 在 CMake 建置目錄中（�
 | `18_tmp102_temperature` | **溫度 sensor（TMP102）**，樣式 P-A：Peri 定期讀資料暫存器；Main 交換位元組、`SHR 4 signed` 換成 0.0625 °C 一格；裝置是用 sensor 定義做成的**虛擬 I2C 模組**，數值固定以便手算 | 成功，零警告 |
 | `19_hdc1080_humidity` | **濕度 sensor（HDC1080）**，樣式 P-C：寫指標觸發量測、計時器分 4 段等 15 ms（一段最長約 4.85 ms）、`addrlen=0` 的寫入與 `ext=[]` 的讀取 | 成功，零警告 |
 | `20_multi_sensor` | **三顆 sensor 同一條 bus**（MPU6050、TMP102、HDC1080）：三個 service id、Main 依 id 分派、結果槽只有一筆時 Peri 怎麼避免掉資料（`slot.overrun`） | 成功，零警告 |
+| `21_sensor_watch` | **看得到 sensor 在動**：範例 20 的程式，產生器改成正弦、斜坡、雜訊，專案預設模擬速度每秒 100,000 週期（`.simparams`）；按 F5 在 ISA Top 看三張裝置卡片的數值變化與連線閃爍；情境檢查順序與數值範圍 | 成功，零警告 |
 
 `common/defs.inc` 是共用的定義檔（CSR 位址是**範例值**，規格只給名稱，不給編號），各專案用 `include_dir = ../common` 引入。
 

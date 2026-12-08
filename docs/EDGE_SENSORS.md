@@ -355,7 +355,7 @@
 | 模擬器 bus 時序 | `i2ch.overhead`、`i2c.ack_delay`、`i2c.stretch`、`i2c.turnaround`（`docs/SIM_PARAMS.md`「I2C path」）、與 EEPROM 共用 bus 的仲裁 | 參數值都是規劃值，要用 FPGA 量測 | ❓ |
 | 硬體設計器（`.achw`） | `[device]` 區段：位址、DeviceMap 項目、名稱、`reg`／`block`（`docs/HARDWARE.md`） | 沒有元件範本，每顆 sensor 都要手動輸入 | 🔧 |
 | 積木編輯器 | Hardware 抽屜有 Devices、Services | 沒有「讀取 sensor X」這種高階積木 | 🔧 |
-| 範例 | `sample/02_imu_gyro`（MPU 系列陀螺儀：poll + 6 bytes + 減 bias）；2026-12-08 起另有 `18_tmp102_temperature`（溫度，P-A）、`19_hdc1080_humidity`（濕度，P-C：觸發、分段等待、讀）、`20_multi_sensor`（三顆 sensor、三個 service） | （W-3 已補）SHT31 這類帶 CRC 的元件沒有範例：虛擬 I2C 模組產生不了正確 CRC | ✅ |
+| 範例 | `sample/02_imu_gyro`（MPU 系列陀螺儀：poll + 6 bytes + 減 bias）；2026-12-08 起另有 `18_tmp102_temperature`（溫度，P-A）、`19_hdc1080_humidity`（濕度，P-C：觸發、分段等待、讀）、`20_multi_sensor`（三顆 sensor、三個 service）、`21_sensor_watch`（同樣三顆，產生器會變化、預設較快的模擬速度，用來看 ISA Top 裝置卡片） | （W-3 已補）SHT31 這類帶 CRC 的元件沒有範例：虛擬 I2C 模組產生不了正確 CRC | ✅ |
 | 文件 | 本文件 | sensor 函式庫使用說明（做了之後補） | 🔧 |
 
 ---

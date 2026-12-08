@@ -1,0 +1,30 @@
+; Scenario for 21_sensor_watch: the generators change, so no exact value is checked - the order of the services, that every raw value lies
+; inside what its generator can produce (README "Ranges"), and that nothing was dropped. The values are checked in the result slot while it
+; holds them (big-endian, as the sensors send them); two rounds, then what Main wrote to the CSRs.
+run until slot.valid max 40000000
+expect slot.service_id == 1 :: first the gyroscope (SID_GYRO_RAW)
+expect (slot[0] * 256 + slot[1]) <= 13106 || (slot[0] * 256 + slot[1]) >= 52430 :: gyro X within +-100 dps = +-13106 counts (two's complement)
+expect (slot[2] * 256 + slot[3]) <= 6553 || (slot[2] * 256 + slot[3]) >= 58983 :: gyro Y within +-50 dps = +-6553 counts
+run until !slot.valid max 1000000
+run until slot.valid max 40000000
+expect slot.service_id == 2 :: then the temperature (SID_TEMP_RAW)
+expect (slot[0] * 256 + slot[1]) >= 5120 && (slot[0] * 256 + slot[1]) <= 8960 :: TMP102 20..35 degC = 5120..8960 counts of 0.00390625 degC
+run until !slot.valid max 1000000
+run until slot.valid max 80000000
+expect slot.service_id == 3 :: then the humidity sensor (SID_HUM_RAW)
+expect (slot[0] * 256 + slot[1]) >= 23831 && (slot[0] * 256 + slot[1]) <= 27803 :: HDC1080 temp 20..30 degC = 23831..27803 counts
+expect (slot[2] * 256 + slot[3]) >= 19005 && (slot[2] * 256 + slot[3]) <= 46531 :: HDC1080 hum 29..71 %RH (sine 30..70 + noise 1) = 19005..46531 counts
+run until !slot.valid max 1000000
+run until slot.valid max 80000000
+expect slot.service_id == 1 :: and round again, starting with the gyroscope
+expect (slot[0] * 256 + slot[1]) <= 13106 || (slot[0] * 256 + slot[1]) >= 52430 :: gyro X still within +-100 dps
+run until !slot.valid max 1000000
+run until slot.valid max 40000000
+expect slot.service_id == 2
+expect (slot[0] * 256 + slot[1]) >= 5120 && (slot[0] * 256 + slot[1]) <= 8960 :: TMP102 still within 20..35 degC
+run until !slot.valid max 1000000
+run 150000
+expect (csr[0x131] * 256 + csr[0x130]) >= 320 && (csr[0x131] * 256 + csr[0x130]) <= 560 :: Main wrote it in 0.0625 degC steps: 20..35 degC = 320..560
+expect (csr[0x143] * 256 + csr[0x142]) >= 19005 && (csr[0x143] * 256 + csr[0x142]) <= 46531 :: and the humidity of the first round, little-endian
+expect slot.overrun == 0 :: no result was dropped: Peri rests long enough after each publish
+expect peri.error == 0 :: the gyroscope's ready bit came before the timeout
