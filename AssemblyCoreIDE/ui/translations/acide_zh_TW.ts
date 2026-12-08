@@ -1952,6 +1952,14 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <source>Click: show it in the Hardware Designer</source>
         <translation>點一下：在硬體設計器中顯示</translation>
     </message>
+    <message>
+        <source>(hardware changed: restart to apply)</source>
+        <translation>（硬體已變更：重新開始 Debug 才會套用）</translation>
+    </message>
+    <message>
+        <source>start debugging (F5) for values</source>
+        <translation>開始 Debug（F5）後顯示數值</translation>
+    </message>
 </context>
 <context>
     <name>ListingPanel</name>

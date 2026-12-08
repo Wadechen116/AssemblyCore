@@ -217,7 +217,8 @@ IsaLayout parseIsaLayout(const std::string& text) {
             bool ok = true;
             for (size_t i = 5; i < w.size(); i++) {
                 double c = 0;
-                if (w[i].compare(0, 5, "cols=") == 0) {
+                if (w[i].compare(0, 5, "from=") == 0) d.from = w[i].substr(5);
+                else if (w[i].compare(0, 5, "cols=") == 0) {
                     if (!number(w[i].substr(5), c) || c < 1 || c > IsaDevSlot::kMaxCards) { bad("devslot cols must be 1.." + std::to_string(IsaDevSlot::kMaxCards)); ok = false; break; }
                     d.cols = (int)c;
                 } else if (d.caption.empty()) d.caption = w[i];
@@ -236,6 +237,10 @@ IsaLayout parseIsaLayout(const std::string& text) {
             bad("unknown line '" + cmd + "'");
         }
     }
+    if (L.devslot.present && !L.devslot.from.empty() && !L.box(L.devslot.from)) {          // the cards' line starts at a box that exists
+        L.errors.push_back("devslot: unknown box '" + L.devslot.from + "'");
+        L.devslot.from.clear();
+    }
     for (int d = 0; d < 2; d++)                                   // a path may only name wires that exist
         for (const auto& p : L.paths[(size_t)d])
             for (const std::string& id : p.second)
@@ -245,6 +250,76 @@ IsaLayout parseIsaLayout(const std::string& text) {
             for (const std::string& id : p.second)
                 if (!L.box(id)) L.errors.push_back("touch " + std::string(d == 0 ? "main " : "peri ") + p.first + ": unknown box '" + id + "'");
     return L;
+}
+
+std::vector<asmcore::sim::DeviceStatus> environmentDevices(const std::string& envText) {
+    std::vector<asmcore::sim::DeviceStatus> out;
+    std::stringstream in(envText);
+    std::string line;
+    asmcore::sim::DeviceStatus* cur = nullptr;
+    bool addrOk = false;
+    std::map<std::string, std::string> gens;
+    auto close = [&] {
+        if (!cur) return;
+        if (!addrOk) out.pop_back();
+        else for (auto& f : cur->fields) { auto g = gens.find(f.name); f.generator = g == gens.end() ? std::string("registers") : g->second; }
+        cur = nullptr;
+        gens.clear();
+    };
+    auto trim = [](std::string s) {
+        const size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
+        return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+    };
+    auto lower = [](std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; };
+    while (std::getline(in, line)) {
+        const size_t cmt = line.find_first_of(";#");
+        if (cmt != std::string::npos) line = line.substr(0, cmt);
+        line = trim(line);
+        if (line.empty()) continue;
+        if (line[0] == '[') {
+            close();
+            const size_t e = line.find(']');
+            const std::string head = trim(line.substr(1, e == std::string::npos ? std::string::npos : e - 1));
+            if (lower(head.substr(0, 7)) == "device " && !trim(head.substr(7)).empty()) {
+                out.push_back(asmcore::sim::DeviceStatus());
+                cur = &out.back();
+                cur->name = trim(head.substr(7));
+                cur->kind = "scripted";
+                addrOk = false;
+            }
+            continue;
+        }
+        if (!cur) continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
+        const std::string lk = lower(key);
+        if (lk == "addr") {
+            char* end = nullptr;
+            const long v = std::strtol(value.c_str(), &end, 0);
+            addrOk = end && *end == 0 && v >= 0 && v <= 0x7F;
+            cur->addr = (int)v;
+        } else if (lk == "kind") cur->kind = lower(value);
+        else if (lk.compare(0, 6, "field ") == 0) {
+            asmcore::sim::DeviceFieldValue f;
+            f.name = trim(key.substr(6));
+            std::stringstream ws(value);
+            for (std::string w; ws >> w;) if (lower(w.substr(0, 5)) == "unit=") f.unit = w.substr(5);
+            cur->fields.push_back(f);
+        } else if (lk.compare(0, 4, "gen ") == 0) {
+            std::string kinds;                                                 // "sine center=.. + noise amp=.." -> "sine + noise"
+            std::stringstream ts(value);
+            bool next = true;
+            for (std::string w; ts >> w;) {
+                if (w == "+") { next = true; continue; }
+                if (next) { kinds += (kinds.empty() ? "" : " + ") + lower(w); next = false; }
+            }
+            gens[trim(key.substr(4))] = kinds;
+        }
+    }
+    close();
+    for (auto& d : out) if (d.kind != "virtual") d.fields.clear();
+    return out;
 }
 
 std::string isaValue(const IsaSource& s, const SimView* v, const std::function<std::string(int, uint32_t)>& instrAt) {
@@ -425,7 +500,7 @@ touch peri EXEC_XFER = xfer i2ch i2cm dev rx
 touch peri EXEC_PUB  = rx slot
 
 # ---- the device cards (docs/EDGE_SENSORS.md 10.13): one card per kind = virtual device of the environment, under the diagram (the canvas grows)
-devslot 20 770 280 150 cols=4 "I2C devices of the environment (virtual)"
+devslot 20 800 280 150 cols=4 from=i2cm "I2C devices of the environment (virtual)"
 touch peri EXEC_CSR  = arb csr
 touch peri BR        = poll
 )ISA";

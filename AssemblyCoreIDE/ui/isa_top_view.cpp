@@ -36,6 +36,7 @@ static const double kTopRoom = 16;
 namespace {
 
 const qint64 kLitMs = 700, kPulseMs = 500, kFlashMs = 800, kCardMs = 700;
+const QColor kNackColour("#ff3b3b");                                              // a transaction that was not acknowledged
 const double kWireWidth = 3.2, kLitWidth = 6.5;                                   // the connecting lines: thick, so that they can be followed at a glance
 
 QColor kindColour(const QString& kind, int domain) {
@@ -215,14 +216,21 @@ protected:
     void drawCards(QPainter& p, qint64 now, bool dark) {
         const IsaDevSlot& S = v_.layout_.devslot;
         if (!S.present || v_.cards_.empty()) return;
-        if (!S.caption.empty()) {
+        drawCardWires(p, now, dark);
+        {
             QFont cf = ui_;
             cf.setBold(true);
             p.setFont(cf);
-            p.setPen(dark ? QColor("#b4bdc9") : QColor("#4b5563"));
             QString cap = QString::fromUtf8(S.caption.c_str());
             if (v_.hiddenCards_ > 0) cap += QCoreApplication::translate("IsaTopView", "  (+%1 not shown)").arg(v_.hiddenCards_);
-            p.drawText(QRectF(S.x, S.y - 20, S.w * S.cols + IsaDevSlot::kGap * (S.cols - 1), 18), Qt::AlignLeft | Qt::AlignVCenter, cap);
+            const double capY = S.y - IsaDevSlot::kBusAbove - 20;                          // above the bus
+            p.setPen(dark ? QColor("#b4bdc9") : QColor("#4b5563"));
+            const double capW = QFontMetrics(cf).horizontalAdvance(cap) + 12;
+            if (!cap.isEmpty()) p.drawText(QRectF(S.x, capY, capW, 18), Qt::AlignLeft | Qt::AlignVCenter, cap);
+            if (v_.cardsStale_) {
+                p.setPen(QColor("#e0a000"));
+                p.drawText(QRectF(S.x + capW, capY, 600, 18), Qt::AlignLeft | Qt::AlignVCenter, QCoreApplication::translate("IsaTopView", "(hardware changed: restart to apply)"));
+            }
         }
         const QColor fill("#2f5d8a");                                                       // virtual (simulated) devices: blue
         for (size_t i = 0; i < v_.cards_.size(); i++) {
@@ -282,10 +290,10 @@ protected:
             p.setFont(ui_);
             p.setPen(QColor(255, 255, 255, 170));
             p.drawText(QRectF(r.x() + 8, y, r.width() - 16, lh), Qt::AlignLeft | Qt::AlignVCenter, QString::fromUtf8(c.stats.c_str()));
-            const auto fl = v_.cardFlash_.find(c.addr);                                     // an EXEC_XFER talked to it
-            if (fl != v_.cardFlash_.end() && now - fl->second < kCardMs) {
-                QColor k = domainColour(true);
-                k.setAlphaF(1.0 - (double)(now - fl->second) / kCardMs);
+            const auto fl = v_.cardFlash_.find(c.addr);                                     // an EXEC_XFER talked to it (red: not acknowledged)
+            if (fl != v_.cardFlash_.end() && now - fl->second.first < kCardMs) {
+                QColor k = fl->second.second ? kNackColour : domainColour(true);
+                k.setAlphaF(1.0 - (double)(now - fl->second.first) / kCardMs);
                 p.setPen(QPen(k, 4));
                 p.setBrush(Qt::NoBrush);
                 p.drawRoundedRect(r.adjusted(-2, -2, 2, 2), 8, 8);
@@ -295,6 +303,33 @@ protected:
                 p.setBrush(Qt::NoBrush);
                 p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), 7, 7);
             }
+        }
+    }
+    // the line from the devslot's box to the cards: trunk down to a bus above the cards, one branch per card (docs/EDGE_SENSORS.md 10.13.6)
+    void drawCardWires(QPainter& p, qint64 now, bool dark) {
+        const QColor wire = dark ? QColor("#8794a6") : QColor("#6b7686");
+        std::vector<std::vector<QPointF>> lines;
+        std::vector<std::pair<qint64, bool>> when;                                          // per line: lit at, NACK
+        if (!v_.cardLines(lines, when)) return;
+        for (size_t i = 0; i < lines.size(); i++) {
+            QPainterPath path;
+            path.moveTo(lines[i][0]);
+            for (size_t k = 1; k < lines[i].size(); k++) path.lineTo(lines[i][k]);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(wire, kWireWidth));
+            p.drawPath(path);
+            if (i >= 2) arrow(p, lines[i][lines[i].size() - 2], lines[i].back(), wire);   // (the branches end in an arrow at their card)
+            const qint64 age = now - when[i].first;
+            if (age >= kLitMs) continue;
+            QColor c = when[i].second ? kNackColour : domainColour(true);
+            c.setAlphaF(1.0 - (double)age / kLitMs);
+            QPen pen(c, kLitWidth);
+            pen.setStyle(Qt::CustomDashLine);
+            pen.setDashPattern({2.2, 1.4});
+            pen.setDashOffset(-(double)age / 60.0);
+            p.setPen(pen);
+            p.drawPath(path);
+            if (i >= 2) arrow(p, lines[i][lines[i].size() - 2], lines[i].back(), c);
         }
     }
     int cardAtPoint(const QPoint& pt) const { const double s = scale(); return v_.cardAt(pt.x() / s, pt.y() / s - kTopRoom); }
@@ -404,7 +439,10 @@ IsaTopView::IsaTopView(AppContext& ctx, QWidget* parent) : QScrollArea(parent), 
     connect(&timer_, &QTimer::timeout, this, [this] { tick(); });
     conns_.add(ctx.debugger.updated, [this](const SimUpdate& u) { feed(u); });
     conns_.add(ctx.debugger.focusChanged, [this](asmcore::Domain) { canvas_->update(); });
-    conns_.add(ctx.debugger.simParams().changed, [this] { canvas_->update(); });            // the gear of a box turns amber when one of its parameters is changed
+    conns_.add(ctx.debugger.simParams().changed, [this] { canvas_->update(); });
+    // the device cards follow the environment file while nothing is debugged (a device added or removed in the Hardware Designer shows at once)
+    conns_.add(ctx.workspace.documentChanged, [this](const std::string&) { refreshValues(); });
+    conns_.add(ctx.workspace.projectChanged, [this] { refreshValues(); });            // the gear of a box turns amber when one of its parameters is changed
     refreshValues();
     rescale();
 }
@@ -513,10 +551,12 @@ void IsaTopView::refreshValues() {
 void IsaTopView::feed(const SimUpdate& u) {
     const qint64 now = clock_.elapsed();
     if (u.eventsReset || u.state == SimState::Empty) { lit_.clear(); pulse_.clear(); cardFlash_.clear(); }
+    // the I2C transactions of the whole update (they are few, and at speed the last 300 events can be nothing but instructions): the card of that
+    // address and its branch flash (b = ack)
+    for (const asmcore::sim::Event& e : u.events) if (e.type == asmcore::sim::EventType::Bus) cardFlash_[(int)e.a] = {now, e.b == 0};
     const size_t from = u.events.size() > 300 ? u.events.size() - 300 : 0;
     for (size_t i = from; i < u.events.size(); i++) {
         const asmcore::sim::Event& e = u.events[i];
-        if (e.type == asmcore::sim::EventType::Bus) { cardFlash_[(int)e.a] = now; continue; }      // the device card of that address flashes
         if (e.type != asmcore::sim::EventType::Issue || (e.domain != 0 && e.domain != 1)) continue;
         for (const std::string& w : layout_.wiresFor(e.domain, e.what)) lit_[w] = {now, e.domain == 1};
         for (const IsaBox& b : layout_.boxes) if (b.kind == "decoder" && b.domain == e.domain) pulse_[b.id] = {now, e.domain == 1};
@@ -532,7 +572,7 @@ bool IsaTopView::animating() const {
     for (const auto& kv : lit_) if (now - kv.second.first < kLitMs) return true;
     for (const auto& kv : pulse_) if (now - kv.second.first < kPulseMs) return true;
     for (const auto& row : changedAt_) for (qint64 t : row) if (now - t < kFlashMs) return true;
-    for (const Card& c : cards_) { auto f = cardFlash_.find(c.addr); if (f != cardFlash_.end() && now - f->second < kCardMs) return true; }
+    for (const Card& c : cards_) { auto f = cardFlash_.find(c.addr); if (f != cardFlash_.end() && now - f->second.first < std::max(kCardMs, kLitMs)) return true; }
     return false;
 }
 
@@ -627,9 +667,8 @@ std::string IsaTopView::cardsText() const {
 
 // The sensor definition each device of the project's hardware description uses (read again after each build).
 void IsaTopView::loadSensorInfo() {
-    SnapshotPtr prog = ctx_.debugger.session().program();
-    if (prog.get() == sensorFor_) return;
-    sensorFor_ = prog.get();
+    if (ctx_.workspace.revision() == sensorFor_) return;
+    sensorFor_ = ctx_.workspace.revision();
     sensorOf_.clear();
     if (!ctx_.workspace.hasProject() || ctx_.workspace.project().hardware.empty()) return;
     asmcore::Hardware hw;
@@ -645,9 +684,43 @@ void IsaTopView::loadSensorInfo() {
 void IsaTopView::refreshCards(const SimView* view) {
     cards_.clear();
     hiddenCards_ = 0;
-    if (!view || !layout_.devslot.present) return;
+    cardsStale_ = false;
+    if (!layout_.devslot.present) return;
+    // the devices of the environment file now (the Hardware Designer writes it as soon as a device is added or removed)
+    if (envFor_ != ctx_.workspace.revision()) {                                           // (read again only when the workspace changed)
+        envFor_ = ctx_.workspace.revision();
+        envDevices_.clear();
+        if (ctx_.workspace.hasProject() && !ctx_.workspace.project().environment.empty()) {
+            const std::string path = ctx_.workspace.project().absolute(ctx_.workspace.project().environment);
+            std::string env;
+            if (Document* d = ctx_.workspace.find(path)) env = d->text;
+            else ctx_.workspace.fileSystem()->read(path, env);
+            envDevices_ = environmentDevices(env);
+        }
+    }
+    const std::vector<asmcore::sim::DeviceStatus>& fromEnv = envDevices_;
+    auto virtuals = [](const std::vector<asmcore::sim::DeviceStatus>& v) {
+        std::vector<std::pair<std::string, int>> out;
+        for (const auto& d : v) if (d.kind == "virtual") out.push_back({d.name, d.addr});
+        return out;
+    };
+    const bool live = view != nullptr;
+    const std::vector<asmcore::sim::DeviceStatus>& devices = live ? view->devices : fromEnv;   // debugging: what is simulated
+    if (live && ctx_.workspace.hasProject()) cardsStale_ = virtuals(fromEnv) != virtuals(view->devices);
     loadSensorInfo();
-    for (const asmcore::sim::DeviceStatus& d : view->devices) {
+    // a device whose transaction count rose since the view before had a transaction: its card and branch flash (red if a NACK came with it). (Events
+    // alone would miss some: at speed an update carries only the newest events.) A count that went down is a rewind or a restart: no flash.
+    if (live) {
+        const qint64 now = clock_.elapsed();
+        std::map<std::string, std::pair<uint64_t, uint64_t>> seen;
+        for (const asmcore::sim::DeviceStatus& d : devices) {
+            seen[d.name] = {d.xfers, d.nacks};
+            auto b = seenXfers_.find(d.name);
+            if (b != seenXfers_.end() && d.xfers > b->second.first) cardFlash_[d.addr] = {now, d.nacks > b->second.second};
+        }
+        seenXfers_.swap(seen);
+    } else seenXfers_.clear();
+    for (const asmcore::sim::DeviceStatus& d : devices) {
         if (d.kind != "virtual") continue;                                              // (U-10: scripted devices and the EEPROM have no card)
         if ((int)cards_.size() >= IsaDevSlot::kMaxCards) { hiddenCards_++; continue; }
         Card c;
@@ -656,7 +729,8 @@ void IsaTopView::refreshCards(const SimView* view) {
         c.title = d.name + "  " + hexOf((uint32_t)d.addr, 2);
         auto s = sensorOf_.find(d.name);
         c.sensor = s != sensorOf_.end() ? s->second : QCoreApplication::translate("IsaTopView", "no sensor definition").toStdString();
-        if (!d.last.valid) c.last = QCoreApplication::translate("IsaTopView", "no transaction yet").toStdString();
+        if (!live) c.last = "-";
+        else if (!d.last.valid) c.last = QCoreApplication::translate("IsaTopView", "no transaction yet").toStdString();
         else {
             c.last = d.last.read ? "R " : "W ";
             c.last += d.last.addrLen > 0 ? hexOf(d.last.reg, d.last.addrLen > 1 ? 4 : 2) : std::string("ptr");
@@ -671,16 +745,63 @@ void IsaTopView::refreshCards(const SimView* view) {
         c.tip = d.name + " @ " + hexOf((uint32_t)d.addr, 2) + "  [" + c.sensor + "]\n" +
                 QCoreApplication::translate("IsaTopView", "What a read in this cycle would give (before it becomes register bytes):").toStdString();
         for (const asmcore::sim::DeviceFieldValue& f : d.fields) {
-            std::string v = f.valid ? numberText(f.value) + (f.unit.empty() ? std::string() : " " + f.unit)
-                                    : QCoreApplication::translate("IsaTopView", "- (not measured yet)").toStdString();
+            std::string v = !live ? "- " + f.unit
+                            : f.valid ? numberText(f.value) + (f.unit.empty() ? std::string() : " " + f.unit)
+                                      : QCoreApplication::translate("IsaTopView", "- (not measured yet)").toStdString();
+            while (!v.empty() && v.back() == ' ') v.pop_back();
             c.fields.push_back({f.name, v});
             c.tip += "\n  " + f.name + " = " + v + "   (" + f.generator + ")";
         }
-        c.stats = QCoreApplication::translate("IsaTopView", "transactions %1   NACK %2").arg((qulonglong)d.xfers).arg((qulonglong)d.nacks).toStdString();
+        c.stats = live ? QCoreApplication::translate("IsaTopView", "transactions %1   NACK %2").arg((qulonglong)d.xfers).arg((qulonglong)d.nacks).toStdString()
+                       : QCoreApplication::translate("IsaTopView", "start debugging (F5) for values").toStdString();
         if (d.last.valid) c.stats += "   @" + std::to_string((unsigned long long)d.last.at);
         c.tip += "\n" + QCoreApplication::translate("IsaTopView", "Click: show it in the Hardware Designer").toStdString();
         cards_.push_back(c);
     }
+}
+
+// The cards' line: [0] trunk (from the bottom of the devslot's box down to the bus), [1] the bus, [2..] one branch per card; with when each was lit.
+bool IsaTopView::cardLines(std::vector<std::vector<QPointF>>& lines, std::vector<std::pair<qint64, bool>>& when) const {
+    const IsaDevSlot& S = layout_.devslot;
+    const IsaBox* from = S.present && !S.from.empty() ? layout_.box(S.from) : nullptr;
+    if (!from || cards_.empty()) return false;
+    const double busY = S.y - IsaDevSlot::kBusAbove, fx = from->x + from->w / 2;
+    double lo = fx, hi = fx;
+    std::pair<qint64, bool> any{-1000000, false};
+    std::vector<std::pair<qint64, bool>> branch;
+    for (size_t i = 0; i < cards_.size(); i++) {
+        const double cx = S.cardX((int)i) + S.w / 2;
+        lo = std::min(lo, cx);
+        hi = std::max(hi, cx);
+        auto f = cardFlash_.find(cards_[i].addr);
+        branch.push_back(f == cardFlash_.end() ? std::make_pair((qint64)-1000000, false) : f->second);
+        if (branch.back().first > any.first) any = branch.back();
+    }
+    lines.push_back({QPointF(fx, from->y + from->h), QPointF(fx, busY)});
+    lines.push_back({QPointF(lo, busY), QPointF(hi, busY)});
+    when.push_back(any);
+    when.push_back(any);
+    for (size_t i = 0; i < cards_.size(); i++) {
+        const double cx = S.cardX((int)i) + S.w / 2;
+        lines.push_back({QPointF(cx, busY), QPointF(cx, S.cardY((int)i))});
+        when.push_back(branch[i]);
+    }
+    return true;
+}
+
+std::vector<std::string> IsaTopView::litDeviceWires() const {
+    std::vector<std::string> v;
+    std::vector<std::vector<QPointF>> lines;
+    std::vector<std::pair<qint64, bool>> when;
+    if (!cardLines(lines, when)) return v;
+    const qint64 now = clock_.elapsed();
+    for (size_t i = 0; i < when.size(); i++) {
+        if (now - when[i].first >= kLitMs) continue;
+        std::string n = i == 0 ? "trunk" : i == 1 ? "bus" : "branch:" + cards_[i - 2].name;
+        if (when[i].second) n += " nack";
+        v.push_back(n);
+    }
+    return v;
 }
 
 int IsaTopView::cardAt(double x, double y) const {
@@ -710,7 +831,7 @@ std::string IsaTopView::cardText(const std::string& device) const {
 std::vector<std::string> IsaTopView::flashingCards() const {
     std::vector<std::string> v;
     const qint64 now = clock_.elapsed();
-    for (const Card& c : cards_) { auto f = cardFlash_.find(c.addr); if (f != cardFlash_.end() && now - f->second < kCardMs) v.push_back(c.name); }
+    for (const Card& c : cards_) { auto f = cardFlash_.find(c.addr); if (f != cardFlash_.end() && now - f->second.first < kCardMs) v.push_back(c.name); }
     return v;
 }
 QRect IsaTopView::cardRect(const std::string& device) const {

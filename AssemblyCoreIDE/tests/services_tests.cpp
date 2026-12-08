@@ -1636,6 +1636,19 @@ static void t_isa_layout() {
               "devslot X Y W H cols=N \"Caption\"", a.errors.empty() ? "" : a.errors[0]);
         IsaLayout b = parseIsaLayout("canvas 400 300\ndevslot 10 320 50 90\ndevslot 1 1 200 100 cols=9\ndevslot 1 1 200 100 x y\n");
         check(b.errors.size() == 3 && !b.devslot.present, "a card too small, cols out of range and extra words are errors");
+        check(D.from == "i2cm", "the built-in cards' line starts at i2cm_top");
+        IsaLayout f = parseIsaLayout("canvas 400 300\nbox a 0 0 100 50 data \"A\"\ndevslot 10 320 150 90 from=a\ndevslot 10 320 150 90 from=nobox\n");
+        check(f.devslot.from == "a" && f.errors.size() == 1, "devslot from=BOX; only the first devslot counts, the second is an error");
+        IsaLayout g = parseIsaLayout("canvas 400 300\ndevslot 10 320 150 90 from=nobox\n");
+        check(g.errors.size() == 1 && g.devslot.present && g.devslot.from.empty(), "from= an unknown box: an error, the cards stay without a line");
+        {
+            const auto ds = environmentDevices("; c\n[csr X]\naddr = 0x10\n[device imu]\naddr = 0x68\nkind = Virtual\nfield gx = 0x43 s16be scale=0.5 unit=dps\n"
+                                               "gen gx = sine center=0 amp=1 period=10 + noise amp=1\nfield id = 0x75 u8\n[device plain]\naddr = 80\nreg 1 = 2\n[device bad]\nkind = virtual\n");
+            check(ds.size() == 2 && ds[0].name == "imu" && ds[0].kind == "virtual" && ds[0].addr == 0x68 && ds[1].name == "plain" && ds[1].kind == "scripted" && ds[1].addr == 80,
+                  "environmentDevices: the [device] sections, their address and kind (one without addr is left out)");
+            check(ds.size() == 2 && ds[0].fields.size() == 2 && ds[0].fields[0].unit == "dps" && ds[0].fields[0].generator == "sine + noise" && ds[0].fields[1].generator == "registers" && ds[1].fields.empty(),
+                  "...and the fields of a virtual one with their unit and generator");
+        }
         IsaLayout c = parseIsaLayout("canvas 400 300\nbox a 0 0 100 50 data \"A\"\n");
         check(c.errors.empty() && !c.devslot.present, "a layout without devslot: no cards, no error");
     }

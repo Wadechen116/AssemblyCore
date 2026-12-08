@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <QElapsedTimer>
+#include <QPointF>
 #include <QScrollArea>
 #include <QTimer>
 
@@ -45,6 +46,9 @@ public:
     std::vector<std::string> flashingCards() const;           // device names whose card flashes now
     QRect cardRect(const std::string& device) const;          // in the coordinates of canvas()
     int hiddenCards() const { return hiddenCards_; }          // virtual devices beyond the most a layout shows
+    bool cardsStale() const { return cardsStale_; }           // debugging, and the environment's devices are no longer those being simulated
+    // the cards' line (devslot from=) lit now: "trunk", "bus", "branch:<device>"; " nack" appended when that transaction was not acknowledged
+    std::vector<std::string> litDeviceWires() const;
     double canvasHeight() const;                              // the layout's height, or more to hold the cards
     void activateCard(const std::string& device);             // what a click on a card does
     QWidget* canvas() const;
@@ -74,7 +78,8 @@ private:
         std::vector<std::pair<std::string, std::string>> fields;   // label, value with its unit
         std::string text() const;
     };
-    int cardAt(double x, double y) const;                     // canvas units (without the room above); -1 none
+    int cardAt(double x, double y) const;
+    bool cardLines(std::vector<std::vector<QPointF>>& lines, std::vector<std::pair<qint64, bool>>& when) const;                     // canvas units (without the room above); -1 none
 
     AppContext& ctx_;
     IsaLayout layout_;
@@ -92,9 +97,13 @@ private:
     std::map<std::pair<int, uint32_t>, std::string> instrs_;
     std::vector<Card> cards_;
     int hiddenCards_ = 0;
-    std::map<int, qint64> cardFlash_;                         // I2C address -> when a transaction with it finished
+    std::map<int, std::pair<qint64, bool>> cardFlash_;        // I2C address -> (when a transaction with it finished, NACK?)
+    bool cardsStale_ = false;
+    std::map<std::string, std::pair<uint64_t, uint64_t>> seenXfers_;   // device -> (transactions, NACKs) of the view before (a rise flashes its card)
+    std::vector<asmcore::sim::DeviceStatus> envDevices_;     // the environment file's devices, read at workspace revision envFor_
+    uint64_t envFor_ = ~0ull;
     std::map<std::string, std::string> sensorOf_;             // device -> "SENSOR (type)" of the project's hardware description
-    const void* sensorFor_ = nullptr;
+    uint64_t sensorFor_ = ~0ull;                              // the workspace revision sensorOf_ was read at
     const void* instrsFor_ = nullptr;
     ConnectionBag conns_;
 };

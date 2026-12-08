@@ -2499,7 +2499,20 @@ private slots:
         auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
         r.w->resize(1400, 900);
         QApplication::processEvents();
-        QVERIFY(view->deviceCards().empty());                                                // (nothing is debugged)
+        // nothing is debugged: the cards of the environment file, without values; adding / removing a device there adds / removes its card at once
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 3; }));
+        QVERIFY2(QString::fromStdString(view->cardText("tmp102")).contains("start debugging"), view->cardText("tmp102").c_str());
+        QVERIFY(QString::fromStdString(view->cardText("tmp102")).contains("temp - degC"));
+        const std::string envPath = "/w/s20/board.gen.env.cfg";
+        const std::string env0 = r.f.ws.find(envPath) ? r.f.ws.find(envPath)->text : slurp(dir + "board.gen.env.cfg");
+        r.f.ws.setText(envPath, env0 + "\n[device extra]\naddr = 0x77\nkind = virtual\nfield v = 0x00 u8 unit=V\n");
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 4; }));
+        QCOMPARE(view->deviceCards().back(), std::string("extra"));
+        r.f.ws.setText(envPath, env0 + "\n[device extra]\naddr = 0x77\nkind = scripted\n");
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 3; }));                  // (no longer virtual: no card)
+        r.f.ws.setText(envPath, env0);
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 3; }));
+        QVERIFY(view->litDeviceWires().empty());
         std::string err;
         r.f.dbg.simParams().set("sim.speed", "1", err);
         r.w->debugAction("start")->trigger();
@@ -2532,6 +2545,22 @@ private slots:
         u.events.push_back(e);
         view->feed(u);
         QCOMPARE(view->flashingCards(), std::vector<std::string>{"tmp102"});
+        // ... and the line from i2cm_top: the trunk, the bus and the branch of that card only
+        QCOMPARE(view->litDeviceWires(), (std::vector<std::string>{"trunk", "bus", "branch:tmp102"}));
+        QTest::qWait(900);
+        QVERIFY(view->litDeviceWires().empty());
+        u.events[0].a = 0x40;
+        u.events[0].b = 0;                                                                    // not acknowledged: red
+        view->feed(u);
+        QCOMPARE(view->litDeviceWires(), (std::vector<std::string>{"trunk nack", "bus nack", "branch:hdc1080 nack"}));
+        QTest::qWait(900);
+        // debugging, and a device is added to the environment: the cards stay those simulated, with a note to restart
+        QVERIFY(!view->cardsStale());
+        r.f.ws.setText(envPath, env0 + "\n[device extra]\naddr = 0x77\nkind = virtual\nfield v = 0x00 u8 unit=V\n");
+        QVERIFY(r.until([&] { return view->cardsStale(); }));
+        QCOMPARE(view->deviceCards().size(), (size_t)3);
+        r.f.ws.setText(envPath, env0);
+        QVERIFY(r.until([&] { return !view->cardsStale(); }));
         // a rewind: the cards of that moment
         // (sample 20 first talks to the MPU6050 near cycle 2400: at 1000 its card has no transaction yet)
         r.f.dbg.runToCycle(1000);
@@ -2544,6 +2573,18 @@ private slots:
         QVERIFY2(r.until([&] { return view->cardText("mpu6050") != before; }), (before + " / " + std::to_string(r.f.dbg.session().view()->cycle)).c_str());
         r.f.dbg.session().rewindTo(1000);
         QVERIFY2(r.until([&] { return view->cardText("mpu6050") == before; }, 15000), view->cardText("mpu6050").c_str());
+        {   // a real run: Peri reads the three sensors in turn, each branch lights up
+            std::set<std::string> seen;
+            r.f.dbg.simParams().set("sim.speed", "2000000", err);
+            r.f.dbg.runLive();
+            for (int i = 0; i < 800 && seen.size() < 3; i++) {
+                QTest::qWait(10);
+                for (const std::string& w : view->litDeviceWires()) if (w.compare(0, 7, "branch:") == 0) seen.insert(w);
+            }
+            r.f.dbg.pause();
+            QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+            QVERIFY2(seen.count("branch:mpu6050") && seen.count("branch:tmp102") && seen.count("branch:hdc1080"), std::to_string(seen.size()).c_str());
+        }
         view->setZoom(1.0);
         view->canvas()->grab().save(QDir::tempPath() + "/acide_isa_top_cards.png");
         // a click on a card: the device in the Hardware Designer

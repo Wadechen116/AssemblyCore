@@ -17,9 +17,11 @@
 //                     text "static text"
 //   wire    ID "Label" X,Y X,Y ...         (a polyline; the arrow is at the last point)
 //   path    main|peri MNEMONIC = WIRE...   (the wires lit while an instruction of that mnemonic runs; MNEMONIC is the start of the instruction text)
-//   devslot X Y W H [cols=N] ["Caption"]  (where the device cards go, docs/EDGE_SENSORS.md 10.13: one card W x H for each kind = virtual device of the
-//                                          environment, N per row (default 4), at most 8; the canvas grows to hold them. A layout without devslot
-//                                          shows no cards; with no virtual device nothing is drawn there.)
+//   devslot X Y W H [cols=N] [from=BOX] ["Caption"]
+//                                         (where the device cards go, docs/EDGE_SENSORS.md 10.13: one card W x H for each kind = virtual device of the
+//                                          environment, N per row (default 4), at most 8; the canvas grows to hold them. from=BOX: a line from the bottom
+//                                          of that box to a bus above the cards, one branch per card; a transaction lights the branch of its device. A
+//                                          layout without devslot shows no cards; with no virtual device nothing is drawn there.)
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -60,7 +62,8 @@ struct IsaDevSlot {
     bool present = false;
     double x = 0, y = 0, w = 0, h = 0;    // the first card; the others follow to the right, then on the next row
     int cols = 4;
-    std::string caption;
+    std::string caption, from;            // from: the box the cards' line starts at ("" = no line)
+    static constexpr double kBusAbove = 16;   // the bus runs this far above the first row of cards
     static constexpr int kMaxCards = 8;
     static constexpr double kGap = 10;
     double cardX(int i) const { return x + (double)(i % cols) * (w + kGap); }
@@ -88,6 +91,10 @@ struct IsaLayout {
 };
 
 IsaLayout parseIsaLayout(const std::string& text);
+
+// The I2C devices an environment file defines ([device NAME]: addr, kind, and for kind = virtual the fields with their unit and generator), for the
+// device cards while nothing is debugged: nothing has happened on them (no transaction, no values). Sections it cannot read are left out.
+std::vector<asmcore::sim::DeviceStatus> environmentDevices(const std::string& envText);
 const std::string& defaultIsaLayoutText();
 
 // What a row shows now. `instrAt` gives the text of the instruction at a pc ("" if unknown). Without a view (nothing is being debugged) every value is "-".
