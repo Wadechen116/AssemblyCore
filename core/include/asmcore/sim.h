@@ -69,6 +69,8 @@ struct DeviceTransaction {
     int addrLen = 0, len = 0;
     std::vector<uint8_t> data;                    // read: the bytes returned (none on a NACK); write: the byte written
     Cycle at = 0;                                 // when it finished
+    uint32_t start = 0;                           // the first register it read / wrote (addrLen = 0 read: the device's register pointer; virtual devices)
+    std::vector<std::string> touched;             // virtual devices: the fields it read (or a field without a generator it wrote); none on a NACK
 };
 struct DeviceFieldValue {
     std::string name, unit, generator;            // virtual devices: what a read now would give (before it becomes register bytes)

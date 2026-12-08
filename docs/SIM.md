@@ -180,7 +180,7 @@ extra_cycles = 0
 | `name`、`kind`、`addr` | 區段名稱、`kind`（預設 `scripted`）、7-bit 位址 |
 | `source` | 數值的來源；目前固定是 `sim`（模擬器自己的模型），留給之後的即時轉送（W-9） |
 | `xfers`、`nacks` | `EXEC_XFER` 打到這個位址的交易次數、其中 NACK 的次數（含 `nack` 注入與 `fault nack_every`） |
-| `last` | 最近一筆交易：讀或寫、是否 ACK、暫存器位址（`addrLen` 個 byte；0 = 沒送位址）、長度、資料（讀：回傳的 byte，NACK 時沒有；寫：寫入的 byte）、完成的週期 |
+| `last` | 最近一筆交易：讀或寫、是否 ACK、暫存器位址（`addrLen` 個 byte；0 = 沒送位址）、長度、資料（讀：回傳的 byte，NACK 時沒有；寫：寫入的 byte）、完成的週期；`start` = 實際的起始暫存器（`addrLen = 0` 的讀取是裝置當時的暫存器指標）；`touched` = 這筆交易碰到的欄位（只有 `kind = virtual`：讀到 byte 的欄位，`autoinc = false` 時只算起始暫存器；寫入只算沒有產生器的欄位；沒送位址的寫入只設指標，不算；NACK 時沒有），依交易**之前**的裝置狀態算出 |
 | `fields` | 只有 `kind = virtual`：每個欄位的名稱、單位、產生器種類（例如 `sine + noise`；沒有產生器時是 `registers`），以及**程式如果在這個週期讀它會得到的值**（換成暫存器 byte 之前）。`measure = on_write` 在第一次量測完成前 `valid = false`。沒有產生器的欄位依格式、`scale`、`offset` 換算暫存器內容 |
 
 - 統計與最近交易存在模擬器狀態裡，所以快照、`rewindTo` 都會帶著；倒轉後看到的是那個時間點的值。

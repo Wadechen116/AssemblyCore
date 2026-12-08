@@ -235,6 +235,27 @@ public:
     }
     uint32_t wrap(uint32_t a) const { return a & 0xFFFF; }
 
+    std::vector<std::string> touched(const std::vector<int64_t>& st0, bool rd, uint32_t reg, int addrLen, int len, uint32_t* startOut) const {
+        std::vector<int64_t> st = st0;
+        init_(st);
+        std::vector<std::string> out;
+        if (!rd && addrLen == 0) { if (startOut) *startOut = reg; return out; }     // a write without an address only sets the pointer
+        const uint32_t start = rd ? (addrLen > 0 ? wrap(reg) : (uint32_t)st[S_PTR]) : wrap(reg);
+        if (startOut) *startOut = start;
+        const int n = rd ? (autoinc ? std::max(1, len) : 1) : 1;
+        for (size_t fi = 0; fi < fields.size(); fi++) {
+            const Field& f = fields[fi];
+            if (!rd && !f.gen.empty()) continue;
+            bool hit = false;
+            for (int i = 0; i < n && !hit; i++) {
+                const uint32_t a = wrap(start + (uint32_t)i);
+                hit = a >= f.addr && a < f.addr + (uint32_t)f.fmt.bytes;
+            }
+            if (hit) out.push_back(f.name);
+        }
+        return out;
+    }
+
     std::vector<VirtualFieldNow> valuesNow(const std::vector<int64_t>& st0, Cycle now) const {
         std::vector<int64_t> st = st0;
         init_(st);
@@ -594,6 +615,13 @@ std::unique_ptr<I2cDevice> makeVirtualDevice(const DeviceSpec& spec, std::string
 std::vector<VirtualFieldNow> virtualDeviceNow(const I2cDevice& dev, const std::vector<int64_t>& state, Cycle now) {
     const VirtualDevice* v = dynamic_cast<const VirtualDevice*>(&dev);
     return v ? v->valuesNow(state, now) : std::vector<VirtualFieldNow>();
+}
+
+std::vector<std::string> virtualDeviceTouched(const I2cDevice& dev, const std::vector<int64_t>& stateBefore, bool read, uint32_t reg, int addrLen, int len,
+                                              uint32_t* start) {
+    const VirtualDevice* v = dynamic_cast<const VirtualDevice*>(&dev);
+    if (!v) { if (start) *start = reg; return {}; }
+    return v->touched(stateBefore, read, reg, addrLen, len, start);
 }
 
 std::vector<std::string> virtualDeviceWarnings(const DeviceSpec& spec) {

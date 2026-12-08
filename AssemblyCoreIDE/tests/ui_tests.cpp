@@ -2573,6 +2573,30 @@ private slots:
         QVERIFY2(r.until([&] { return view->cardText("mpu6050") != before; }), (before + " / " + std::to_string(r.f.dbg.session().view()->cycle)).c_str());
         r.f.dbg.session().rewindTo(1000);
         QVERIFY2(r.until([&] { return view->cardText("mpu6050") == before; }, 15000), view->cardText("mpu6050").c_str());
+        {   // the rows a transaction touched flash yellow (as the boxes' rows do): the poll of 0x3A only "last" and the counts; the 6-byte read the
+            // three gyro rows; HDC1080's read from its pointer (addrlen = 0) temp and hum
+            auto has = [&](const char* row) { const auto f = view->flashingRows(); return std::find(f.begin(), f.end(), std::string(row)) != f.end(); };
+            auto runTo = [&](asmcore::sim::Cycle c) {
+                r.f.dbg.runToCycle(c);
+                return r.until([&] { return r.f.dbg.session().view() && r.f.dbg.session().view()->cycle == c && !r.f.dbg.running(); }, 15000);
+            };
+            QVERIFY(runTo(2000));
+            QTest::qWait(900);
+            QVERIFY(runTo(5000));                                                            // (the poll of the ready bit, cycle ~2461)
+            QVERIFY(r.until([&] { return has("card:mpu6050/last"); }, 2000));
+            QVERIFY(has("card:mpu6050/stats") && !has("card:mpu6050/gyro_x"));
+            QTest::qWait(900);
+            QVERIFY(!has("card:mpu6050/last"));
+            QVERIFY(runTo(9000));                                                            // (the 6 bytes from 0x43, cycle ~7932)
+            QVERIFY(r.until([&] { return has("card:mpu6050/gyro_x"); }, 2000));
+            QVERIFY(has("card:mpu6050/gyro_y") && has("card:mpu6050/gyro_z") && !has("card:tmp102/last"));
+            QVERIFY(runTo(800000));
+            QTest::qWait(900);
+            QVERIFY(runTo(805000));                                                          // (HDC1080 read, cycle ~801689)
+            QVERIFY(r.until([&] { return has("card:hdc1080/hum"); }, 2000));
+            QVERIFY(has("card:hdc1080/temp"));
+            QVERIFY2(QString::fromStdString(view->cardText("hdc1080")).contains("R ptr 0x00 x4"), view->cardText("hdc1080").c_str());
+        }
         {   // a real run: Peri reads the three sensors in turn, each branch lights up
             std::set<std::string> seen;
             r.f.dbg.simParams().set("sim.speed", "2000000", err);

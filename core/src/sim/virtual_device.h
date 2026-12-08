@@ -31,5 +31,12 @@ struct VirtualFieldNow {
 };
 std::vector<VirtualFieldNow> virtualDeviceNow(const I2cDevice& dev, const std::vector<int64_t>& state, Cycle now);
 
+// The fields a transaction touches, worked out from the device's state BEFORE it (the ISA Top cards flash those rows). A read touches every
+// field whose bytes it reads (from `reg`, or from the register pointer when addrLen = 0; one address only when autoinc is off); a write touches
+// only a field without a generator at the address written (its value changes; a generated field still reads as generated). `start` gets the
+// first register (the pointer for addrLen = 0). Not a virtual device: empty, start = reg.
+std::vector<std::string> virtualDeviceTouched(const I2cDevice& dev, const std::vector<int64_t>& stateBefore, bool read, uint32_t reg, int addrLen, int len,
+                                              uint32_t* start);
+
 }  // namespace sim
 }  // namespace asmcore

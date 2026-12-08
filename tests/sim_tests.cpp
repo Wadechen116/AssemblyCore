@@ -1900,6 +1900,10 @@ static void t_device_status() {
           "the last transaction: read, register 0x43, 2 bytes, the bytes returned (10 / 0.5 = 20 = 0x0014)");
     check(d[1].xfers == 1 && !d[1].last.read && d[1].last.addrLen == 0 && d[1].last.data == std::vector<uint8_t>{0x00}, "a write without a register address: the byte written");
     check(d[2].last.data == std::vector<uint8_t>{0x77} && rx4 == 0x77 && d[2].last.at <= a.now(), "a scripted device: the byte it returned, the time it finished");
+    check(d[0].last.ack ? (d[0].last.start == 0x43 && d[0].last.touched == std::vector<std::string>{"gx"}) : d[0].last.touched.empty(),
+          "the fields a read touched (none on a NACK)");
+    check(d[1].last.touched.empty() && d[1].last.start == 0x00, "a write without an address only sets the pointer: no field");
+    check(d[2].last.touched.empty() && d[2].last.start == 0x01, "a scripted device: no fields, start = the register sent");
     for (auto& f : d[1].fields) if (f.name == "h") h = &f;
     const uint64_t imuAt60k = d[0].xfers;
     const Cycle lastAt60k = d[0].last.at;
@@ -1913,6 +1917,38 @@ static void t_device_status() {
     d = a.deviceStatus();
     for (auto& f : d[1].fields) if (f.name == "h") h = &f;
     check(d[0].xfers == imuAt60k && d[0].last.at == lastAt60k && h && !h->valid, "after a rewind the counts, the last transaction and the values are those of that moment");
+}
+
+// virtualDeviceTouched: which fields a transaction touches (the rows an ISA Top card flashes), worked out from the state before it.
+static void t_device_touched() {
+    section("device status: the fields a transaction touches");
+    DeviceSpec sp;
+    sp.name = "t";
+    sp.addr = 0x40;
+    std::string e;
+    auto key = [&](const char* k, const char* v) { sp.keys[k].push_back(v); };
+    key("field a", "0x00 u16be");
+    key("field b", "0x02 u16be");
+    key("field c", "0x04 u8");
+    key("gen a", "fixed value=1");
+    key("gen b", "fixed value=2");
+    std::unique_ptr<I2cDevice> dev = makeVirtualDevice(sp, e);
+    if (!dev) { check(false, "the device builds", e); return; }
+    std::vector<int64_t> st;
+    dev->init(st);
+    uint32_t start = 99;
+    check(virtualDeviceTouched(*dev, st, true, 0x01, 1, 2, &start) == std::vector<std::string>{"a", "b"} && start == 0x01, "a read from 0x01, 2 bytes: a (its low byte) and b");
+    check(virtualDeviceTouched(*dev, st, true, 0x04, 1, 1, &start) == std::vector<std::string>{"c"}, "a field without a generator is touched by a read too");
+    dev->write(0, 0, std::vector<uint8_t>{0x02}, st, 0);                                  // the pointer -> 0x02
+    check(virtualDeviceTouched(*dev, st, true, 0, 0, 4, &start) == std::vector<std::string>{"b", "c"} && start == 0x02, "addrlen = 0: from the register pointer");
+    check(virtualDeviceTouched(*dev, st, false, 0x00, 0, 1, &start).empty(), "a write without an address sets the pointer: no field");
+    check(virtualDeviceTouched(*dev, st, false, 0x04, 1, 1, &start) == std::vector<std::string>{"c"} && virtualDeviceTouched(*dev, st, false, 0x00, 1, 1, &start).empty(),
+          "a write touches a field without a generator only (a generated one still reads as generated)");
+    sp.keys["autoinc"].push_back("false");
+    std::unique_ptr<I2cDevice> fixedPtr = makeVirtualDevice(sp, e);
+    std::vector<int64_t> s2;
+    fixedPtr->init(s2);
+    check(virtualDeviceTouched(*fixedPtr, s2, true, 0x01, 1, 4, &start) == std::vector<std::string>{"a"}, "autoinc = false: only the first register");
 }
 
 static void t_virtual_device() {
@@ -2056,6 +2092,7 @@ int main() {
     t_extensions();
     t_virtual_device();
     t_device_status();
+    t_device_touched();
     t_scenario();
     t_params();
     std::printf("\n%s  %d passed, %d failed\n", g_fail ? "FAILED" : "OK    ", g_pass, g_fail);

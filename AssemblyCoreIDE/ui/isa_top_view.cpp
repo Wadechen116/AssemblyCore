@@ -264,7 +264,18 @@ protected:
             // lines: sensor, last transaction, fields..., counts (at the bottom)
             const double lh = 17;
             double y = r.y() + 27;
-            auto line = [&](const QString& label, const QString& value, bool monoValue) {
+            const auto rowsAt = v_.cardRowAt_.find(c.name);
+            auto line = [&](const QString& label, const QString& value, bool monoValue, const std::string& key = std::string()) {
+                if (!key.empty() && rowsAt != v_.cardRowAt_.end()) {                          // touched by the last transaction: yellow, fading
+                    const auto at = rowsAt->second.find(key);
+                    if (at != rowsAt->second.end() && now - at->second < kFlashMs) {
+                        QColor f("#ffe14d");
+                        f.setAlphaF(0.75 * (1.0 - (double)(now - at->second) / kFlashMs));
+                        p.setPen(Qt::NoPen);
+                        p.setBrush(f);
+                        p.drawRoundedRect(QRectF(r.x() + 3, y, r.width() - 6, lh), 3, 3);
+                    }
+                }
                 p.setFont(ui_);
                 p.setPen(QColor(255, 255, 255, 190));
                 const int lw = label.isEmpty() ? 0 : QFontMetrics(ui_).horizontalAdvance(label) + 8;
@@ -277,16 +288,26 @@ protected:
                 y += lh;
             };
             line(QString(), QString::fromUtf8(c.sensor.c_str()), false);
-            line(QCoreApplication::translate("IsaTopView", "last"), QString::fromUtf8(c.last.c_str()), true);
+            line(QCoreApplication::translate("IsaTopView", "last"), QString::fromUtf8(c.last.c_str()), true, "last");
             const int room = std::max(0, (int)((r.bottom() - lh - 4 - y) / lh));
             for (size_t f = 0; f < c.fields.size() && (int)f < room; f++) {
                 if ((int)f == room - 1 && c.fields.size() > (size_t)room) {
                     line(QString(), QCoreApplication::translate("IsaTopView", "+%1 more fields (tooltip)").arg((int)(c.fields.size() - f)), false);
                     break;
                 }
-                line(QString::fromUtf8(c.fields[f].first.c_str()), QString::fromUtf8(c.fields[f].second.c_str()), true);
+                line(QString::fromUtf8(c.fields[f].first.c_str()), QString::fromUtf8(c.fields[f].second.c_str()), true, c.fields[f].first);
             }
             y = r.bottom() - lh - 4;
+            if (rowsAt != v_.cardRowAt_.end()) {
+                const auto at = rowsAt->second.find("stats");
+                if (at != rowsAt->second.end() && now - at->second < kFlashMs) {
+                    QColor f("#ffe14d");
+                    f.setAlphaF(0.75 * (1.0 - (double)(now - at->second) / kFlashMs));
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(f);
+                    p.drawRoundedRect(QRectF(r.x() + 3, y, r.width() - 6, lh), 3, 3);
+                }
+            }
             p.setFont(ui_);
             p.setPen(QColor(255, 255, 255, 170));
             p.drawText(QRectF(r.x() + 8, y, r.width() - 16, lh), Qt::AlignLeft | Qt::AlignVCenter, QString::fromUtf8(c.stats.c_str()));
@@ -573,6 +594,7 @@ bool IsaTopView::animating() const {
     for (const auto& kv : pulse_) if (now - kv.second.first < kPulseMs) return true;
     for (const auto& row : changedAt_) for (qint64 t : row) if (now - t < kFlashMs) return true;
     for (const Card& c : cards_) { auto f = cardFlash_.find(c.addr); if (f != cardFlash_.end() && now - f->second.first < std::max(kCardMs, kLitMs)) return true; }
+    for (const auto& d : cardRowAt_) for (const auto& r : d.second) if (now - r.second < kFlashMs) return true;
     return false;
 }
 
@@ -599,6 +621,11 @@ std::vector<std::string> IsaTopView::flashingRows() const {
     for (size_t bi = 0; bi < changedAt_.size() && bi < layout_.boxes.size(); bi++)
         for (size_t ri = 0; ri < changedAt_[bi].size() && ri < layout_.boxes[bi].rows.size(); ri++)
             if (now - changedAt_[bi][ri] < kFlashMs) v.push_back(layout_.boxes[bi].id + "/" + layout_.boxes[bi].rows[ri].label);
+    for (const Card& c : cards_) {                                                       // (cards drawn now only)
+        auto d = cardRowAt_.find(c.name);
+        if (d == cardRowAt_.end()) continue;
+        for (const auto& r : d->second) if (now - r.second < kFlashMs) v.push_back("card:" + c.name + "/" + r.first);
+    }
     return v;
 }
 std::string IsaTopView::valueOf(const std::string& box, const std::string& label) const {
@@ -716,10 +743,16 @@ void IsaTopView::refreshCards(const SimView* view) {
         for (const asmcore::sim::DeviceStatus& d : devices) {
             seen[d.name] = {d.xfers, d.nacks};
             auto b = seenXfers_.find(d.name);
-            if (b != seenXfers_.end() && d.xfers > b->second.first) cardFlash_[d.addr] = {now, d.nacks > b->second.second};
+            if (b != seenXfers_.end() && d.xfers > b->second.first) {
+                cardFlash_[d.addr] = {now, d.nacks > b->second.second};
+                std::map<std::string, qint64>& rows = cardRowAt_[d.name];               // the rows it touched flash yellow, as the boxes' rows do
+                rows["last"] = now;
+                rows["stats"] = now;
+                for (const std::string& f : d.last.touched) rows[f] = now;
+            }
         }
         seenXfers_.swap(seen);
-    } else seenXfers_.clear();
+    } else { seenXfers_.clear(); cardRowAt_.clear(); }
     for (const asmcore::sim::DeviceStatus& d : devices) {
         if (d.kind != "virtual") continue;                                              // (U-10: scripted devices and the EEPROM have no card)
         if ((int)cards_.size() >= IsaDevSlot::kMaxCards) { hiddenCards_++; continue; }
@@ -733,7 +766,7 @@ void IsaTopView::refreshCards(const SimView* view) {
         else if (!d.last.valid) c.last = QCoreApplication::translate("IsaTopView", "no transaction yet").toStdString();
         else {
             c.last = d.last.read ? "R " : "W ";
-            c.last += d.last.addrLen > 0 ? hexOf(d.last.reg, d.last.addrLen > 1 ? 4 : 2) : std::string("ptr");
+            c.last += d.last.addrLen > 0 ? hexOf(d.last.reg, d.last.addrLen > 1 ? 4 : 2) : (d.last.read ? "ptr " + hexOf(d.last.start, 2) : std::string("ptr"));
             if (d.last.read) c.last += " x" + std::to_string(d.last.len);
             if (!d.last.ack) c.last += "  NACK";
             else {

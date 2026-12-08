@@ -4,6 +4,7 @@
 
 #include "../codec.h"
 #include "impl.h"
+#include "virtual_device.h"
 
 namespace asmcore {
 namespace sim {
@@ -214,6 +215,10 @@ void Simulator::Impl::xferComplete() {
     I2cReply r;
     auto n = st.nack.find(x.dev);
     auto di_ = devIndexByAddr.find(x.dev);
+    uint32_t xStart = x.addr;                                        // what the device cards show: worked out from the state before the transaction
+    std::vector<std::string> xTouched;
+    if (di_ != devIndexByAddr.end() && (size_t)di_->second < st.dev.size())
+        xTouched = virtualDeviceTouched(*devs[(size_t)di_->second].dev, st.dev[(size_t)di_->second], x.read, x.addr, x.addrLen, x.len, &xStart);
     if (n != st.nack.end() && n->second > 0) { n->second--; ack = false; }
     else if (eepromDevice(x, r)) ack = true;                         // the program store itself
     else if (di_ == devIndexByAddr.end()) ack = false;               // nobody at that address
@@ -233,6 +238,8 @@ void Simulator::Impl::xferComplete() {
         if (!x.read) ds.last.data = {x.data};
         else if (ack) ds.last.data = r.data;
         ds.last.at = st.now;
+        ds.last.start = xStart;
+        if (ack) ds.last.touched = xTouched;
     }
     emit([&](Event& e) { e.type = EventType::Bus; e.domain = 1; e.pc = p.pc; e.what = x.read ? "i2c.read" : "i2c.write"; e.a = x.dev; e.b = ack ? 1 : 0; e.c = x.len; });
     if (!ack) {

@@ -37,7 +37,7 @@ public:
     // what is going on, for tests
     std::vector<std::string> litWires() const;                // glowing now
     std::vector<std::string> pulsingBoxes() const;            // a decoder that just executed
-    std::vector<std::string> flashingRows() const;            // "box/label" of a row whose value just changed
+    std::vector<std::string> flashingRows() const;            // "box/label" of a row whose value just changed; "card:<device>/<row>" of a card row a transaction touched
     std::string valueOf(const std::string& box, const std::string& label) const;
     QRect boxRect(const std::string& id) const;               // in the coordinates of canvas()
     // the device cards, for tests
@@ -99,6 +99,7 @@ private:
     int hiddenCards_ = 0;
     std::map<int, std::pair<qint64, bool>> cardFlash_;        // I2C address -> (when a transaction with it finished, NACK?)
     bool cardsStale_ = false;
+    std::map<std::string, std::map<std::string, qint64>> cardRowAt_;   // device -> row ("last", "stats", a field) -> when a transaction touched it
     std::map<std::string, std::pair<uint64_t, uint64_t>> seenXfers_;   // device -> (transactions, NACKs) of the view before (a rise flashes its card)
     std::vector<asmcore::sim::DeviceStatus> envDevices_;     // the environment file's devices, read at workspace revision envFor_
     uint64_t envFor_ = ~0ull;
