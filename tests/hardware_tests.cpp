@@ -396,6 +396,120 @@ static void t_raw() {
     check(generateInc(hw).find(".include \"other.inc\"") != std::string::npos, "...also the raw lines");
 }
 
+
+// ---- sensor definitions (docs/HARDWARE.md, docs/EDGE_SENSORS.md W-1) ------------------------------------------------------------------
+static const char* kSensorBoard =
+    "[hardware]\nname = s\n\n"
+    "[device imu]\naddr = 0x68\nindex = 0\nkind = virtual\nsensor = GYRO6\ngen gyro_y = fixed value=10\n\n"
+    "[device probe]\naddr = 0x69\nindex = 1\nsensor = GYRO6\nreg 0x75 = 0x68\n\n"
+    "[sensor GYRO6]\ndescription = a gyroscope\ntype = gyroscope\nunit = dps\naddr = 0x68\nid = 0x75:0x68\n"
+    "field gyro_x = 0x43 s16be scale=0.5\nfield gyro_y = 0x45 s16be scale=0.5 unit=rpm\ngen gyro_x = sine amp=100 period=27000\n"
+    "gen gyro_y = fixed value=1\nmeasure = continuous period=2700\n";
+
+static void t_sensors() {
+    section("sensor definitions");
+    Hardware hw;
+    std::vector<std::string> e;
+    check(parseHardware(kSensorBoard, hw, e) && hw.sensors.size() == 1, "a [sensor] section is read", join(e));
+    if (hw.sensors.size() != 1) return;
+    const HwSensor& sn = hw.sensors[0];
+    check(sn.type == "gyroscope" && sn.unit == "dps" && sn.addr == 0x68 && sn.idReg == 0x75 && sn.idValue == 0x68 && sn.fields.size() == 2 && sn.keys.size() == 1,
+          "...type, unit, address, identity register, fields and other keys");
+    check(sn.fields[0].reg == 0x43 && sn.fields[0].format == "s16be" && sn.fields[0].scale == "0.5" && sn.fields[0].gen == "sine amp=100 period=27000" && sn.fields[1].unit == "rpm",
+          "...a field keeps its register, format, scale, own unit and default generator");
+    check(hw.devices[0].sensor == "GYRO6", "a device names the sensor it is");
+    Hardware again;
+    check(parseHardware(serializeHardware(hw), again, e) && serializeHardware(again) == serializeHardware(hw), "written and read again: the same description");
+    check(errorsIn(validateHardware(hw)) == 0, "the example board is valid", show(validateHardware(hw)));
+    check(errorsIn(checkHardwareWithTools(hw)) == 0, "...and the assembler and the simulator accept what is generated", show(checkHardwareWithTools(hw)));
+
+    const std::string env = generateEnv(hw);
+    const size_t imu = env.find("[device imu]"), probe = env.find("[device probe]");
+    const std::string imuSec = env.substr(imu, probe - imu), probeSec = env.substr(probe);
+    check(imuSec.find("field gyro_x = 0x43 s16be scale=0.5 unit=dps") != std::string::npos && imuSec.find("field gyro_y = 0x45 s16be scale=0.5 unit=rpm") != std::string::npos,
+          "a virtual device gets the sensor's fields (with the sensor's unit when the field has none)", imuSec);
+    check(imuSec.find("gen gyro_x = sine amp=100") != std::string::npos && imuSec.find("init 0x75 = 0x68") != std::string::npos && imuSec.find("measure = continuous period=2700") != std::string::npos,
+          "...its generators, the identity register and the other keys");
+    check(imuSec.find("gen gyro_y = fixed value=10") != std::string::npos && imuSec.find("gen gyro_y = fixed value=1\n") == std::string::npos,
+          "...and a key the device gives itself wins over the sensor's");
+    check(probeSec.find("field") == std::string::npos && probeSec.find("reg 0x75 = 0x68") != std::string::npos, "a scripted device with a sensor gets nothing from it (the definition is for decoding)");
+
+    const std::string inc = generateInc(hw);
+    check(inc.find(".equ IMU_GYRO_X = 0x43") != std::string::npos && inc.find(".equ IMU_ID = 0x75") != std::string::npos && inc.find(".equ PROBE_GYRO_Y = 0x45") != std::string::npos,
+          "the include names the registers: DEVICE_FIELD and DEVICE_ID", inc);
+
+    {   // the virtual device really answers with the sensor's values
+        std::vector<Source> src{Source{"hw.inc", inc}, Source{"t.asm", ".peri\nl: EXEC_XFER READ dev=DEV_IMU, len=1, ptr=0, ext=[IMU_ID]\n JMP l\n"}};
+        Result r = assemble(src, nullptr, Options());
+        check(r.ok, "a Peri program can use the register names");
+        if (r.ok) {
+            sim::SimConfig cfg;
+            cfg.env = env;
+            sim::Simulator sm(r, cfg);
+            sim::RunLimits l;
+            l.maxCycles = 20000;
+            sm.run(l);
+            int64_t v = 0;
+            std::string err;
+            check(sm.eval("rx[0]", v, err) && v == 0x68, "...and reading DEV_IMU's identity register gives the sensor's identity value", err + " " + std::to_string(v));
+        }
+    }
+
+    {   Hardware b = hw;  b.devices[0].sensor = "NOPE";
+        check(hasProblem(validateHardware(b), true, "which does not exist"), "a device naming a sensor that does not exist is an error"); }
+    {   Hardware b = hw;  b.sensors[0].type = "";
+        check(hasProblem(validateHardware(b), true, "give the type"), "a sensor needs a type"); }
+    {   Hardware b = hw;  b.sensors[0].fields[0].name = "GyroX";
+        check(hasProblem(validateHardware(b), true, "lower-case"), "a field name is lower case (environment keys are)"); }
+    {   Hardware b = hw;  b.sensors[0].fields[0].format = "s12be";
+        check(hasProblem(validateHardware(b), true, "sensor GYRO6"), "a field format the virtual module does not know is an error of the sensor"); }
+    {   Hardware b = hw;  b.sensors[0].fields[1].reg = 0x1000;
+        check(hasProblem(validateHardware(b), false, "NO-2"), "a register above 0x3FF is a warning (cannot be written)"); }
+    {   Hardware b = hw;  b.sensors[0].fields[1].reg = 0x44;
+        check(hasProblem(validateHardware(b), false, "also part of the field gyro_x"), "two fields sharing a byte is a warning (each address holds one byte)");
+        b.sensors[0].fields[1].reg = 0x45;  b.sensors[0].idReg = 0x44;
+        check(hasProblem(validateHardware(b), false, "is a byte of the field gyro_x"), "...and so is an identity register inside a field"); }
+    {   Hardware b = hw;  b.sensors[0].keys.push_back({"frob", "1"});
+        check(hasProblem(validateHardware(b), true, "not a key a sensor may carry"), "a key a sensor may not carry is an error (the designer's free-text keys)"); }
+    {   Hardware b = hw;  b.sensors[0].fields[0].reg = -1;
+        check(hasProblem(validateHardware(b), true, "0x0000..0xFFFF"), "a field without a valid register"); }
+    {   Hardware b = hw;  b.equs.push_back({"IMU_GYRO_X", "1", ""});
+        check(hasProblem(validateHardware(b), true, "already used"), "a register name that clashes with another name is an error"); }
+    {   Hardware b = hw;  b.sensors.push_back(b.sensors[0]);
+        check(hasProblem(validateHardware(b), true, "two sensor definitions"), "two sensor definitions with one name"); }
+    {   Hardware b;
+        check(!parseHardware("[sensor X]\ntype = t\ngen nosuch = fixed value=1\n", b, e) && !parseHardware("[sensor X]\ntype = t\nfrob = 1\n", b, e) && !parseHardware("[sensor X]\ntype = t\nid = 0x75\n", b, e),
+              "a generator without its field, an unknown key and a bad id are read errors"); }
+    {   Hardware b;
+        check(parseHardware("[hardware]\nname = old\n\n[device d]\naddr = 0x10\nreg 0 = 1\n", b, e) && generateEnv(b).find("sensor") == std::string::npos && generateInc(b).find("sensor registers") == std::string::npos,
+              "a description without sensors generates what it did before"); }
+
+    // lib/sensors: every example reads, is valid, is written the way the designer writes it, and its include is current and assembles
+    for (const char* name : {"MPU6050", "TMP102", "HDC1080"}) {
+        const std::string achw = slurp(std::string("lib/sensors/") + name + ".achw"), incText = slurp(std::string("lib/sensors/") + name + ".inc");
+        Hardware x;
+        std::vector<std::string> xe;
+        const bool ok = parseHardware(achw, x, xe) && x.sensors.size() == 1 && x.sensors[0].name == name;
+        check(ok, std::string("lib/sensors/") + name + ".achw is read", join(xe));
+        if (!ok) continue;
+        check(errorsIn(validateHardware(x)) == 0 && validateHardware(x).empty(), std::string("...") + name + " has no errors or warnings", show(validateHardware(x)));
+        check(serializeHardware(x) == achw, std::string("...") + name + ".achw is written as the designer writes it");
+        check(generateSensorInc(x.sensors[0], std::string(name) + ".achw") == incText, std::string("...") + name + ".inc is what the definition generates");
+        Result r = assemble({Source{std::string(name) + ".inc", incText}, Source{"p.asm", ".main\nl: JMP l\n"}}, nullptr, Options());
+        check(r.ok, std::string("...") + name + ".inc assembles");
+        Hardware board2;
+        board2.sensors = x.sensors;
+        HwDevice d;
+        d.name = "dev";
+        d.index = 0;
+        d.kind = "virtual";
+        d.sensor = name;
+        d.addr = x.sensors[0].addr;
+        board2.devices.push_back(d);
+        check(errorsIn(checkHardwareWithTools(board2)) == 0, std::string("...a virtual device made from ") + name + " runs in the simulator", show(checkHardwareWithTools(board2)));
+    }
+}
+
 int main() {
     std::printf("AssemblyCore hardware description tests\n");
     t_format();
@@ -406,6 +520,7 @@ int main() {
     t_paths();
     t_profile_info();
     t_raw();
+    t_sensors();
     std::printf("\n%s  %d passed, %d failed\n", g_fail ? "FAILED" : "OK    ", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

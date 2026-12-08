@@ -4593,6 +4593,162 @@ fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</trans
         <source>Register / name</source>
         <translation>暫存器／名稱</translation>
     </message>
+    <message>
+        <source>Sensor definition</source>
+        <translation>Sensor 定義</translation>
+    </message>
+    <message>
+        <source>Sensor definition from file...</source>
+        <translation>從檔案匯入 Sensor 定義...</translation>
+    </message>
+    <message>
+        <source>The sensor this device is. A virtual device takes its fields, generators and identity register from the definition (rows of its own win); every device gets register names DEVICE_FIELD in the generated definitions.</source>
+        <translation>這個裝置是哪一顆 sensor。虛擬裝置會從定義取得欄位、產生器與識別暫存器（裝置自己的列優先）；每個裝置都會在產生的定義檔中得到暫存器名稱 裝置_欄位。</translation>
+    </message>
+    <message>
+        <source>Gyroscope</source>
+        <translation>陀螺儀</translation>
+    </message>
+    <message>
+        <source>Accelerometer</source>
+        <translation>加速度計</translation>
+    </message>
+    <message>
+        <source>Temperature</source>
+        <translation>溫度</translation>
+    </message>
+    <message>
+        <source>Humidity</source>
+        <translation>濕度</translation>
+    </message>
+    <message>
+        <source>Pressure</source>
+        <translation>氣壓</translation>
+    </message>
+    <message>
+        <source>Light</source>
+        <translation>光照</translation>
+    </message>
+    <message>
+        <source>Distance</source>
+        <translation>距離</translation>
+    </message>
+    <message>
+        <source>Magnetometer</source>
+        <translation>磁力計</translation>
+    </message>
+    <message>
+        <source>e.g. dps, degC, %RH (no spaces)</source>
+        <translation>例如 dps、degC、%RH（不可有空白）</translation>
+    </message>
+    <message>
+        <source>0x00 .. 0x7F (optional)</source>
+        <translation>0x00 .. 0x7F（選填）</translation>
+    </message>
+    <message>
+        <source>register (optional)</source>
+        <translation>暫存器（選填）</translation>
+    </message>
+    <message>
+        <source>value it reads</source>
+        <translation>讀到的值</translation>
+    </message>
+    <message>
+        <source>Output unit</source>
+        <translation>輸出單位</translation>
+    </message>
+    <message>
+        <source>Default I2C address</source>
+        <translation>預設 I2C 位址</translation>
+    </message>
+    <message>
+        <source>Identity register (WHO_AM_I)</source>
+        <translation>識別暫存器（WHO_AM_I）</translation>
+    </message>
+    <message>
+        <source>A sensor you define (there is no built-in list; lib/sensors has examples). Fields: where each value sits, how it is coded and its unit (empty = the output unit); the value = raw x scale + offset. The default generator is what a virtual I2C module made from this definition produces (docs/SIM.md section 4b). A device that names this definition gets register names DEVICE_FIELD.</source>
+        <translation>由你自己定義的 sensor（沒有內建清單；lib/sensors 有範例）。欄位：數值在哪個暫存器、怎麼編碼、單位（空白 = 輸出單位）；數值 = 原始值 × 倍率 + 偏移。預設產生器是用這份定義建立的虛擬 I2C 模組所產生的值（docs/SIM.md 第 4b 節）。選用這份定義的裝置會得到暫存器名稱 裝置_欄位。</translation>
+    </message>
+    <message>
+        <source>Field</source>
+        <translation>欄位</translation>
+    </message>
+    <message>
+        <source>Register</source>
+        <translation>暫存器</translation>
+    </message>
+    <message>
+        <source>Format</source>
+        <translation>格式</translation>
+    </message>
+    <message>
+        <source>Scale</source>
+        <translation>倍率</translation>
+    </message>
+    <message>
+        <source>Offset</source>
+        <translation>偏移</translation>
+    </message>
+    <message>
+        <source>Unit</source>
+        <translation>單位</translation>
+    </message>
+    <message>
+        <source>Default generator</source>
+        <translation>預設產生器</translation>
+    </message>
+    <message>
+        <source>Add field</source>
+        <translation>新增欄位</translation>
+    </message>
+    <message>
+        <source>Remove field</source>
+        <translation>移除欄位</translation>
+    </message>
+    <message>
+        <source>Export to lib/sensors...</source>
+        <translation>匯出到 lib/sensors...</translation>
+    </message>
+    <message>
+        <source>Writes NAME.achw (this definition) and NAME.inc (its register names) into a folder, by default lib/sensors</source>
+        <translation>把 名稱.achw（這份定義）和 名稱.inc（暫存器名稱）寫到一個資料夾，預設是 lib/sensors</translation>
+    </message>
+    <message>
+        <source>Other keys for the virtual I2C module, one per line (measure = ..., init A = ..., readonly A = ..., w1c A = ..., default, autoinc, seed):</source>
+        <translation>虛擬 I2C 模組的其他設定，一行一個（measure = ...、init A = ...、readonly A = ...、w1c A = ...、default、autoinc、seed）：</translation>
+    </message>
+    <message>
+        <source>There is no sensor definition called %1</source>
+        <translation>沒有名為 %1 的 Sensor 定義</translation>
+    </message>
+    <message>
+        <source>Import sensor definition</source>
+        <translation>匯入 Sensor 定義</translation>
+    </message>
+    <message>
+        <source>Hardware description (*.achw)</source>
+        <translation>硬體描述 (*.achw)</translation>
+    </message>
+    <message>
+        <source>This description already has %1. Replace it with the imported definition?</source>
+        <translation>這份描述已經有 %1。要用匯入的定義取代嗎？</translation>
+    </message>
+    <message>
+        <source>Export sensor definition</source>
+        <translation>匯出 Sensor 定義</translation>
+    </message>
+    <message>
+        <source>%1.achw already exists in this folder. Replace it?</source>
+        <translation>這個資料夾已經有 %1.achw。要取代嗎？</translation>
+    </message>
+    <message>
+        <source>Sensor definitions</source>
+        <translation>Sensor 定義</translation>
+    </message>
+    <message>
+        <source>  (not defined)</source>
+        <translation>  （未定義）</translation>
+    </message>
 </context>
 <context>
     <name>acide::MainWindow</name>

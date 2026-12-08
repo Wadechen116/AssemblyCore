@@ -700,6 +700,77 @@ private slots:
         QVERIFY(f.ws.saveAll(err));
         QVERIFY(f.fs->read("/w/board.achw", text) && text.find("kind = virtual") != std::string::npos && text.find("gen gx = sine amp=100 period=27000") != std::string::npos);
     }
+    void aSensorDefinitionFillsAVirtualDeviceAndGoesToTheLibrary() {
+        Fixture f;
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(w.newHardware("/w/board.achw"));
+        HardwareDesigner* d = w.currentDesigner();
+        QCOMPARE(d->addComponent("sensor"), QString("NEW_SENSOR"));
+        type(d->findChild<QLineEdit*>("hwSnName"), "GYRO6");
+        d->findChild<QComboBox*>("hwSnType")->setEditText("gyroscope");
+        type(d->findChild<QLineEdit*>("hwSnUnit"), "dps");
+        type(d->findChild<QLineEdit*>("hwSnAddr"), "0x68");
+        type(d->findChild<QLineEdit*>("hwSnIdReg"), "0x75");
+        type(d->findChild<QLineEdit*>("hwSnIdValue"), "0x68");
+        auto* fields = d->findChild<QTableWidget*>("hwSnFields");
+        QVERIFY(fields && fields->rowCount() == 1);
+        fields->item(0, 0)->setText("gyro_x");
+        fields->item(0, 1)->setText("0x43");
+        qobject_cast<QComboBox*>(fields->cellWidget(0, 2))->setCurrentText("s16be");
+        fields->item(0, 3)->setText("0.5");
+        fields->item(0, 6)->setText("sine amp=100 period=27000");
+        d->findChild<QPlainTextEdit*>("hwSnKeys")->setPlainText("measure = continuous period=2700\n");
+        d->flush();
+        {
+            const asmcore::HwSensor& sn = d->model().sensors[0];
+            QVERIFY(sn.name == "GYRO6" && sn.type == "gyroscope" && sn.unit == "dps" && sn.addr == 0x68 && sn.idReg == 0x75 && sn.idValue == 0x68);
+            QVERIFY(sn.fields.size() == 1 && sn.fields[0].name == "gyro_x" && sn.fields[0].reg == 0x43 && sn.fields[0].format == "s16be" && sn.fields[0].scale == "0.5" && sn.fields[0].gen == "sine amp=100 period=27000");
+            QVERIFY(sn.keys.size() == 1 && sn.keys[0].first == "measure");
+        }
+        // a virtual device that names the definition
+        d->addComponent("device");
+        d->findChild<QComboBox*>("hwDKind")->setCurrentText("virtual");
+        auto* pick = d->findChild<QComboBox*>("hwDSensor");
+        QVERIFY(pick && pick->findData(QString("GYRO6")) > 0);
+        pick->setCurrentIndex(pick->findData(QString("GYRO6")));
+        d->flush();
+        QCOMPARE(d->model().devices[0].sensor, std::string("GYRO6"));
+        QCOMPARE(d->model().devices[0].addr, 0x68);                                    // the definition's default address
+        int errors = 0;
+        for (auto& p : d->problems()) errors += p.error;
+        QCOMPARE(errors, 0);
+        const QString env = d->findChild<QPlainTextEdit*>("hwEnv")->toPlainText(), inc = d->findChild<QPlainTextEdit*>("hwInc")->toPlainText();
+        QVERIFY(env.contains("field gyro_x = 0x43 s16be scale=0.5 unit=dps") && env.contains("gen gyro_x = sine amp=100") && env.contains("init 0x75 = 0x68"));
+        QVERIFY(inc.contains(".equ NEW_DEVICE_GYRO_X = 0x43") && inc.contains(".equ NEW_DEVICE_ID = 0x75"));
+        // renaming the definition: the device follows
+        QVERIFY(d->select("sensor", "GYRO6"));
+        type(d->findChild<QLineEdit*>("hwSnName"), "GYRO7");
+        d->flush();
+        QCOMPARE(d->model().devices[0].sensor, std::string("GYRO7"));
+        // export, import back (same name: replaced), import another
+        QString err;
+        QVERIFY2(d->exportSensorTo("GYRO7", "/lib/sensors", &err), qPrintable(err));
+        std::string text;
+        QVERIFY(f.fs->read("/lib/sensors/GYRO7.achw", text) && text.find("[sensor GYRO7]") != std::string::npos && f.fs->exists("/lib/sensors/GYRO7.inc"));
+        QStringList replaced;
+        QVERIFY(d->importSensorFile("/lib/sensors/GYRO7.achw", &replaced, &err));
+        QVERIFY(replaced == QStringList{"GYRO7"} && d->model().sensors.size() == 1);
+        f.fs->write("/lib/sensors/TEMP1.achw", "[sensor TEMP1]\ntype = temperature\nunit = degC\nfield temp = 0x00 s16be scale=0.0625\n");
+        replaced.clear();
+        QVERIFY(d->importSensorFile("/lib/sensors/TEMP1.achw", &replaced, &err) && replaced.isEmpty() && d->model().sensors.size() == 2);
+        QVERIFY(!d->importSensorFile("/w/board.achw", nullptr, &err) || d->model().sensors.size() == 2);
+        // saved, and shown again as it was
+        QVERIFY(f.ws.saveAll(text));
+        QVERIFY(f.fs->read("/w/board.achw", text) && text.find("[sensor GYRO7]") != std::string::npos && text.find("sensor = GYRO7") != std::string::npos && text.find("[sensor TEMP1]") != std::string::npos);
+        QVERIFY(d->select("sensor", "GYRO7"));
+        QCOMPARE(fields->rowCount(), 1);
+        QCOMPARE(qobject_cast<QComboBox*>(fields->cellWidget(0, 2))->currentText(), QString("s16be"));
+        QCOMPARE(d->findChild<QLineEdit*>("hwSnIdReg")->text(), QString("0x75"));
+    }
     void problemRowSelectsTheComponent() {
         Fixture f;
         PanelRegistry panels;

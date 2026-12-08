@@ -368,7 +368,7 @@
 
 | # | 項目 | 內容 | 預計影響的位置 | 驗證方式 |
 |---|---|---|---|---|
-| W-1 | **sensor 定義與函式庫**（2026-12-08 依 U-13 調整：sensor 由使用者自訂，10.2.2；以下函式庫改為「範例定義」，不是內建支援清單） | 每顆元件一個 `.inc`：暫存器名稱（`.equ`）、建議的 `.devmap` 寫法、`.service` 定義（長度、位元組序）、datasheet 出處、該元件撞到的限制（引用第 3 節編號）。另附一份 `.achw` 片段，讓硬體設計器可以匯入 | 新資料夾 `lib/sensors/`（D2 已決定，U-15）；`docs/` 新增使用說明 | 每個 `.inc` 能被組譯；`asmhw check` 通過 |
+| W-1 | **sensor 定義與函式庫**（2026-12-08 依 U-13 調整：sensor 由使用者自訂，10.2.2；以下函式庫改為「範例定義」，不是內建支援清單）— **✅ 已實作（2026-12-08，分支 `feature/sensor-definitions`）**：`.achw` 的 `[sensor]` 與裝置的 `sensor =`（`docs/HARDWARE.md`「Sensor 定義」）；範例 MPU6050、TMP102、HDC1080。實作與原計畫的差異：`.inc` 只有暫存器名稱與預設位址（`.devmap` 與 `.service` 屬於板子，由硬體描述產生，不放在 sensor 檔）；datasheet 出處與限制寫在定義的說明與 `lib/sensors/README.md` | 每顆元件一個 `.inc`：暫存器名稱（`.equ`）、建議的 `.devmap` 寫法、`.service` 定義（長度、位元組序）、datasheet 出處、該元件撞到的限制（引用第 3 節編號）。另附一份 `.achw` 片段，讓硬體設計器可以匯入 | 新資料夾 `lib/sensors/`（D2 已決定，U-15）；`docs/` 新增使用說明 | 每個 `.inc` 能被組譯；`asmhw check` 通過 |
 | W-2 | **虛擬 I2C 模組**（原名 `regmap` 裝置；2026-12-08 使用者命名，U-6）— **✅ 已實作（2026-12-08，分支 `feature/virtual-i2c-module`）**：`kind = virtual`，語法見 `docs/SIM.md` 第 4b 節；CSV 檔讀取改用 `table`，讀檔留到 W-9a；元件範本屬於 W-1 | 新的內建裝置種類（10.2.1）：暫存器檔（寫入會更新）、暫存器指標（addr_len = 0 的讀取從指標接著讀）、自動遞增、唯讀／寫 1 清除的遮罩、寫入效果、「寫某個命令後 N cycles 資料才備妥」、資料產生器（固定值、斜坡、正弦、雜訊、**亂數**、從 CSV 依時間讀）、錯誤注入、元件範本 | 實際：`core/src/sim/virtual_device.{h,cpp}`（新）、`builtin.cpp` 註冊、`core/src/hardware.cpp` 檢查、`AssemblyCoreIDE/ui/hardware_designer.cpp` 列類型；`docs/SIM.md` 第 4b 節 | 模擬器測試 +27、硬體描述測試 +5、介面測試 +1；既有測試結果不變（`scripted` 不動） |
 | W-3 | **範例** | 至少三個：TMP102（P-A，最簡單）、SHT31（P-C，命令 + 等待 + 帶 CRC 的 6 bytes）、多顆 sensor 同時讀（兩顆以上、不同 service id 分派） | `sample/18_*`… 與 `sample/README.md`、`check_samples.py` | `check_samples.py` 全部通過；模擬結果與手算一致 |
 
@@ -517,7 +517,14 @@
 
 #### 10.2.2 使用者自訂 sensor（D1，U-13）
 
-決定日期：2026-12-08 ・ 狀態：**已決定，程式尚未修改**
+決定日期：2026-12-08 ・ 狀態：**已實作（W-1，2026-12-08）**：`.achw` 的 `[sensor 名稱]` 區段與裝置的 `sensor = 名稱`，語法見 `docs/HARDWARE.md`「Sensor 定義」；硬體設計器有 Sensor 定義頁、裝置的「Sensor 定義」選單、匯入／匯出；範例在 `lib/sensors/`（MPU6050 陀螺儀、TMP102 溫度、HDC1080 濕度，2026-12-08 使用者要求三種各一份）。尚未做：④ 真實 sensor 的換算顯示（W-9h）、接 CH341 時用識別暫存器確認接線（W-9g）
+
+實作時確認的細節（2026-12-08）：
+- 選用定義的裝置在產生的定義檔得到 `.equ 裝置_欄位 = 暫存器` 與 `裝置_ID`（使用者同意）；`lib/sensors/<名稱>.inc` 則是 `名稱_ADDR`、`名稱_欄位`、`名稱_ID`。
+- 每份定義一個輸出單位，個別欄位可用 `unit=` 覆蓋（使用者同意）。
+- 欄位用「暫存器＋格式」表示（格式含 byte 數、位元組序、有號／無號，同虛擬模組），取代上表分開的三欄。
+- 虛擬模組一個位址存一個 byte：「8 位元指標指向 16 位元暫存器」的元件（TMP102、HDC1080）在虛擬模組佔連續位址，範例說明有寫差異；欄位或識別暫存器共用 byte 時檢查會警告。
+- 資料帶 CRC 的元件（SHT31）虛擬模組產生不了正確 CRC，所以濕度範例改用 HDC1080。
 
 工具**不內建固定的 sensor 型號清單**。edge sensor 對 AssemblyCore 來說都只是「一個 I2C 裝置 + 一些資料欄位」，所以由使用者自己定義。
 

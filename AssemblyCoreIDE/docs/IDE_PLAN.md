@@ -66,7 +66,7 @@ CMake 與 QMake 都能建置、低耦合高彈性、**不做**寫入板子（F4�
 
 ## 硬體設計器（P6 的 H 階段）
 
-說明見 `docs/HARDWARE.md`。H1–H7 ✅（模型與 `.achw` 格式、驗證、產生器、匯入、`asmhw`、IDE 設計器與 File → Hardware、範例 `11_hardware_designer`）；H8 目標 profile 表單與缺口清單 ✅。虛擬 I2C 模組（2026-12-08，`docs/EDGE_SENSORS.md` W-2）✅：裝置的種類可選 `virtual`，暫存器表的列類型跟著種類切換（init、readonly、w1c、field、gen、measure、fault…），說明文字也跟著換；表中不屬於該種類的列原樣保留，不會被改掉。
+說明見 `docs/HARDWARE.md`。H1–H7 ✅（模型與 `.achw` 格式、驗證、產生器、匯入、`asmhw`、IDE 設計器與 File → Hardware、範例 `11_hardware_designer`）；H8 目標 profile 表單與缺口清單 ✅。虛擬 I2C 模組（2026-12-08，`docs/EDGE_SENSORS.md` W-2）✅：裝置的種類可選 `virtual`，暫存器表的列類型跟著種類切換（init、readonly、w1c、field、gen、measure、fault…），說明文字也跟著換；表中不屬於該種類的列原樣保留，不會被改掉。Sensor 定義（2026-12-08，W-1）✅：元件樹的「Sensor 定義」群組與表單、裝置的「Sensor 定義」選單、匯出到 `lib/sensors` 與從檔案匯入（`docs/HARDWARE.md`「Sensor 定義」）。
 
 ## 介面語言（P5 的 A6）
 

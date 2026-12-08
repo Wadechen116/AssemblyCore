@@ -101,6 +101,54 @@ bool loadProjectProfile(Workspace& ws, std::string& text, std::string& path) {
     return ws.fileSystem()->read(path, text);
 }
 
+std::string sensorFileText(const asmcore::HwSensor& s) {
+    asmcore::Hardware hw;
+    hw.name = s.name;
+    hw.sensors.push_back(s);
+    return asmcore::serializeHardware(hw);
+}
+
+std::string findSensorLibrary(IFileSystem& fs, const std::string& startDir) {
+    std::string dir = startDir;
+    while (!dir.empty() && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
+    for (int up = 0; up < 6 && !dir.empty(); up++) {
+        const std::string cand = dir + "/lib/sensors";
+        if (fs.exists(cand) || !fs.list(cand).empty()) return cand;     // a directory (MemoryFileSystem knows files only)
+        const size_t s = dir.find_last_of("/\\");
+        if (s == std::string::npos || s == 0) break;
+        dir = dir.substr(0, s);
+    }
+    return std::string();
+}
+
+bool exportSensor(IFileSystem& fs, const std::string& dir, const asmcore::HwSensor& s, std::string& error) {
+    std::string d = dir;
+    while (!d.empty() && (d.back() == '/' || d.back() == '\\')) d.pop_back();
+    const std::string achw = d + "/" + s.name + ".achw", inc = d + "/" + s.name + ".inc";
+    if (!fs.write(achw, sensorFileText(s))) { error = "cannot write " + achw; return false; }
+    if (!fs.write(inc, asmcore::generateSensorInc(s, s.name + ".achw"))) { error = "cannot write " + inc; return false; }
+    return true;
+}
+
+bool readSensorFile(IFileSystem& fs, const std::string& achwPath, std::vector<asmcore::HwSensor>& out, std::vector<std::string>& errors) {
+    std::string text;
+    if (!fs.read(achwPath, text)) { errors.push_back("cannot read " + achwPath); return false; }
+    asmcore::Hardware hw;
+    if (!asmcore::parseHardware(text, hw, errors)) return false;
+    if (hw.sensors.empty()) { errors.push_back(fileName(achwPath) + " has no [sensor] definition"); return false; }
+    out = hw.sensors;
+    return true;
+}
+
+std::vector<std::string> mergeSensors(asmcore::Hardware& hw, const std::vector<asmcore::HwSensor>& in) {
+    std::vector<std::string> replaced;
+    for (const asmcore::HwSensor& s : in) {
+        if (asmcore::HwSensor* old = hw.findSensor(s.name)) { *old = s; replaced.push_back(s.name); }
+        else hw.sensors.push_back(s);
+    }
+    return replaced;
+}
+
 bool adoptHardware(Workspace& ws, const std::string& achwPath, const std::string& incPath, const std::string& envPath, std::vector<std::string>& messages, std::string& error) {
     std::string inc, env;
     if (Document* d = ws.find(incPath)) inc = d->text; else if (!ws.fileSystem()->read(incPath, inc)) { error = "cannot read " + incPath; return false; }

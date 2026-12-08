@@ -407,6 +407,48 @@ static void t_block_link() {
     check(detachBlocks(ws, "/p/hello.acblk", err) && ws.project().blocks.size() == 1 && ws.project().sources.back() == "hello.asm" && generatedFiles(ws).empty(), "detach: the program goes, the file stays a source and is plain text again", err);
 }
 
+// Sensor definitions: export to <NAME>.achw + <NAME>.inc, import back, and find lib/sensors (docs/HARDWARE.md).
+static void t_sensor_library() {
+    std::printf("\nSensor definitions\n");
+    MemoryFileSystem fs;
+    asmcore::HwSensor s;
+    s.name = "GYRO6";
+    s.type = "gyroscope";
+    s.unit = "dps";
+    s.addr = 0x68;
+    s.idReg = 0x75;
+    s.idValue = 0x68;
+    asmcore::HwSensorField f;
+    f.name = "gyro_x";
+    f.reg = 0x43;
+    f.format = "s16be";
+    f.scale = "0.5";
+    f.gen = "sine amp=10 period=2700";
+    s.fields.push_back(f);
+    std::string err;
+    check(exportSensor(fs, "/lib/sensors/", s, err), "export a sensor definition", err);
+    std::string achw, inc;
+    check(fs.read("/lib/sensors/GYRO6.achw", achw) && achw.find("[sensor GYRO6]") != std::string::npos && fs.read("/lib/sensors/GYRO6.inc", inc) && inc.find(".equ GYRO6_GYRO_X = 0x43") != std::string::npos,
+          "...writes <NAME>.achw and <NAME>.inc");
+    std::vector<asmcore::HwSensor> in;
+    std::vector<std::string> errs;
+    check(readSensorFile(fs, "/lib/sensors/GYRO6.achw", in, errs) && in.size() == 1 && asmcore::serializeHardware([&] { asmcore::Hardware h; h.name = "GYRO6"; h.sensors = in; return h; }()) == achw,
+          "import reads the same definition back");
+    fs.write("/x/plain.achw", "[hardware]\nname = plain\n");
+    errs.clear();
+    check(!readSensorFile(fs, "/x/plain.achw", in, errs) && !errs.empty() && errs[0].find("no [sensor]") != std::string::npos, "a description without a sensor is not a sensor file");
+    asmcore::Hardware hw;
+    hw.sensors.push_back(s);
+    hw.sensors[0].type = "old";
+    asmcore::HwSensor other = s;
+    other.name = "TEMP1";
+    std::vector<std::string> replaced = mergeSensors(hw, {s, other});
+    check(hw.sensors.size() == 2 && hw.sensors[0].type == "gyroscope" && replaced.size() == 1 && replaced[0] == "GYRO6", "merging replaces a definition of the same name and adds the others");
+    fs.write("/app/lib/sensors/README.md", "x");
+    check(findSensorLibrary(fs, "/app/build/AssemblyCoreIDE/ui") == "/app/lib/sensors" && findSensorLibrary(fs, "/app") == "/app/lib/sensors", "lib/sensors is found next to the program or above it (a build tree)");
+    check(findSensorLibrary(fs, "/other/bin").empty(), "...and not found where there is none");
+}
+
 // The Hardware Designer's bridge: description, generated files and the project are kept in step, and the build uses them unsaved.
 static void t_hardware_link() {
     std::printf("\nHardware description\n");
@@ -1918,6 +1960,7 @@ int main() {
     t_sim_params_file_words();
     t_sim_compare();
     t_hardware_link();
+    t_sensor_library();
     t_samples();
     t_service();
     t_destroy();

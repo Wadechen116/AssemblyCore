@@ -51,11 +51,16 @@ public:
     const asmcore::Hardware& model() const { return hw_; }
     const std::vector<asmcore::HwProblem>& problems() const { return problems_; }
 
-    enum class Kind { None, General, Equ, Const, Csr, Device, Service, Env, Raw, Profile };
+    enum class Kind { None, General, Equ, Const, Csr, Device, Service, Env, Raw, Profile, Sensor };
     // Show a component ("csr", "AE_CTRL"); true if it exists.
     bool select(const QString& kind, const QString& name);
-    // Add a component of a kind ("csr", "device", "service", "const", "equ", "env") with a free name; returns the new name.
+    // Add a component of a kind ("csr", "device", "sensor", "service", "const", "equ", "env") with a free name; returns the new name.
     QString addComponent(const QString& kind);
+    // Sensor definitions (docs/HARDWARE.md): read the [sensor] sections of a .achw into the description (a definition with the same name
+    // is replaced; their names are returned), or write one as <dir>/<NAME>.achw + <NAME>.inc. The buttons ask for the file, then call these.
+    bool importSensorFile(const QString& path, QStringList* replaced, QString* error);
+    bool exportSensorTo(const QString& name, const QString& dir, QString* error);
+    QString sensorLibrary() const;                   // lib/sensors next to the program (or above it in a build tree); "" if none
     void removeCurrent();
     QTreeWidget* tree() const { return tree_; }
     void flush();                                   // apply a pending edit now (tests, save)
@@ -74,6 +79,10 @@ private:
     QWidget* buildCsr();
     QWidget* buildDevice();
     QWidget* buildService();
+    QWidget* buildSensor();
+    void loadSensorFields(const asmcore::HwSensor& sn);
+    void importSensorAsk();
+    void exportSensorAsk();
     QWidget* buildEnv();
     QWidget* buildRaw();
     QWidget* buildGroup();
@@ -130,6 +139,12 @@ private:
     QLabel *dHelp_ = nullptr, *dVirtualHelp_ = nullptr;    // the help above the table: scripted or virtual keys
     QCheckBox* dSim_ = nullptr;
     QTableWidget* dRegs_ = nullptr;
+    QComboBox* dSensor_ = nullptr;
+    // sensor definition
+    QLineEdit *snName_ = nullptr, *snUnit_ = nullptr, *snAddr_ = nullptr, *snIdReg_ = nullptr, *snIdValue_ = nullptr, *snDesc_ = nullptr;
+    QComboBox* snType_ = nullptr;
+    QTableWidget* snFields_ = nullptr;
+    QPlainTextEdit* snKeys_ = nullptr;
     std::function<void(const QString&, const QString&, const QString&)> addRowFn_;
     // service
     QLineEdit *sName_ = nullptr, *sDesc_ = nullptr;
@@ -149,7 +164,7 @@ private:
     std::map<std::string, QCheckBox*> profConfirm_;     // group -> "confirmed" checkbox
     bool profLoading_ = false;
     int pageProfile_ = 0;
-    int pageGeneral_ = 0, pageEqu_ = 0, pageConst_ = 0, pageCsr_ = 0, pageDevice_ = 0, pageService_ = 0, pageEnv_ = 0, pageRaw_ = 0, pageGroup_ = 0;
+    int pageGeneral_ = 0, pageEqu_ = 0, pageConst_ = 0, pageCsr_ = 0, pageDevice_ = 0, pageService_ = 0, pageSensor_ = 0, pageEnv_ = 0, pageRaw_ = 0, pageGroup_ = 0;
 };
 
 }  // namespace acide
