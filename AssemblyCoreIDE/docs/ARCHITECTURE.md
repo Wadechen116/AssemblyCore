@@ -65,7 +65,7 @@
 | `sim_compare.*` | 在獨立的模擬器裡跑一段、留下軌跡，並比較兩份軌跡（基準線、標記、連結、統計） |
 | `exec_values.*` | 一道指令剛做了什麼的簡短文字（積木上的執行值） |
 | `auto_debug.*` | 自動除錯：在獨立的模擬器全速跑一段，找出 fault、overrun、空轉、I2C 無回應等 |
-| `isa_layout.*` | 架構圖（ISA Top）的**資料**：方塊、方塊內的列、連線、每種指令點亮哪些線與方塊（`touch`）；預設內建，可由設定 `isatop.layout` 換成檔案 |
+| `isa_layout.*` | 架構圖（ISA Top）的**資料**：方塊、方塊內的列、連線、每種指令點亮哪些線與方塊（`touch`）、裝置卡片區（`devslot`）；預設內建，可由設定 `isatop.layout` 換成檔案 |
 
 積木（`services/blocks/`，不含 Qt、不繪圖）：
 

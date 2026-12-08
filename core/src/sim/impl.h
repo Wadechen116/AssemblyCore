@@ -104,6 +104,8 @@ struct State {
     std::vector<int64_t> sig;                          // stored signals
     std::map<uint32_t, uint8_t> csr;                   // stored CSR bytes
     std::vector<std::vector<int64_t>> dev;             // per-device state
+    struct DevStat { uint64_t xfers = 0, nacks = 0; DeviceTransaction last; };
+    std::vector<DevStat> devStat;                      // per device: transactions, NACKs, the last one (Simulator::deviceStatus)
     std::map<int, int> nack;                           // I2C address -> NACKs still to inject
     std::vector<TimedEvent> q;
     std::vector<CallFrame> shadow[2];

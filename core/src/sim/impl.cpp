@@ -265,6 +265,7 @@ void Simulator::Impl::resetState() {
     n.sigPrev = n.sig;
     n.sigAt.assign((size_t)nStored, kNever);
     n.dev.resize(devs.size());
+    n.devStat.resize(devs.size());
     if (!eepromReset.empty()) n.eeprom = std::make_shared<const std::vector<uint8_t>>(eepromReset);
     st = n;
     st.m.bufOk = pf.csrBufResetDefined ? 0xFFFFFFFFu : 0u;

@@ -1,6 +1,6 @@
 # 讀取市售 I2C Sensor（Edge 端 Sensor）：可行性評估與實作方法
 
-建立日期：2026-12-07（同日新增第 10 節；10.11～10.12 轉送硬體與陀螺儀實例；2026-12-08 新增虛擬 I2C 模組 10.2.1、D7 設定頁放硬體設計器 10.3.1、D9 連線失敗彈出視窗 10.6.1、ISA Top 裝置卡片 10.13；D1 改為使用者自訂 sensor 10.2.2；D4 P1 順序；D2 放 lib/sensors）・ 狀態：**評估文件，程式尚未修改** ・ 依據：MicroISA v31（`docs/MicroISA_v31_assembly_compiler_handoff.md`，以下寫成「ISA §n」）、`profiles/default.profile`（`planning-default`）、本專案現有的組譯器／模擬器原始碼
+建立日期：2026-12-07（同日新增第 10 節；10.11～10.12 轉送硬體與陀螺儀實例；2026-12-08 新增虛擬 I2C 模組 10.2.1、D7 設定頁放硬體設計器 10.3.1、D9 連線失敗彈出視窗 10.6.1、ISA Top 裝置卡片 10.13；D1 改為使用者自訂 sensor 10.2.2；D4 P1 順序；D2 放 lib/sensors）・ 狀態：**評估文件；P1（W-2、W-1、W-3）與 W-9h 的虛擬部分已實作（2026-12-08），其餘見第 10.10 節的工作表** ・ 依據：MicroISA v31（`docs/MicroISA_v31_assembly_compiler_handoff.md`，以下寫成「ISA §n」）、`profiles/default.profile`（`planning-default`）、本專案現有的組譯器／模擬器原始碼
 
 > **一句話**：讀取溫度、陀螺儀等市售 I2C sensor **在目前的架構下就能做**：由 Peri 程式用 `EXEC_XFER` 讀，再用 `EXEC_PUB` 交給 Main 換算。這條路徑已經有可執行的範例（`sample/02_imu_gyro`）。
 > 但 ISA 有幾項**硬限制**，會讓部分 sensor 或部分用法做不到（第 3、5 節）。工具端也還缺 sensor 函式庫、比較像真實元件的模擬模型，以及依元件規格做的檢查（第 6、7 節）。
@@ -466,7 +466,7 @@
 
 #### 10.2.1 虛擬 I2C 模組（U-6，W-2）
 
-新增日期：2026-12-08 ・ 狀態：**模擬器裝置已實作（W-2，2026-12-08）**：`kind = virtual`，完整語法與規則見 `docs/SIM.md` 第 4b 節。尚未做：元件範本（W-1）、從 CSV 檔讀取（W-9a）、ISA Top 卡片顯示產生值（W-9h）
+新增日期：2026-12-08 ・ 狀態：**模擬器裝置已實作（W-2，2026-12-08）**：`kind = virtual`，完整語法與規則見 `docs/SIM.md` 第 4b 節。W-1、W-9h 的虛擬部分（ISA Top 卡片顯示產生值）也已實作；尚未做：從 CSV 檔讀取（W-9a）
 
 實作時與使用者確認的語法調整（2026-12-08）：環境檔每行都必須是 `key = value`，所以 `readonly A = 遮罩`、`w1c A = 遮罩`、`fault stuck = 欄位 after=T`、`fault jump = 欄位 at=T value=V`；key 會轉成小寫，欄位名稱一律小寫。CSV 選 (a)：W-2 先用 `gen x = table t:v, t:v, ...` 把數值寫在設定裡。
 
@@ -774,7 +774,7 @@ Peri 執行 EXEC_XFER READ dev=DEV_TMP102, addr=0x00, addrlen=1, ptr=0
 | W-9e | 自動偵測與設定畫面 | IDE 層 | 硬體設計器的「裝置資料來源」節點（U-7，10.3.1）；「讀取 sensor X」積木的捷徑按鈕（W-5） | 手動操作 |
 | W-9f | 倒轉時改用錄製資料 | IDE＋模擬器 | 模擬器的倒轉流程 | 即時轉送中倒轉，確認不重送 |
 | W-9g | CH341 連線驅動（`StreamI2C`；標示無法偵測 NACK；掃描用讀內容判斷）；CH347 之後用同一個介面加入 | IDE 層（第一版 Windows） | `AssemblyCoreIDE/`；參考 AutoDetectDevice `src/adapters/CH341`（含 `DeviceIndexRegistry`）、`CH347` | 接使用者的 CH341 模組 + sensor（例如 MPU6050）實測 `sample/02_imu_gyro`（10.12）；確認 NACK 標示與 clock stretching 行為 |
-| W-9h | ISA Top 裝置卡片（U-10、U-11）：已掛載的 ②／④ 裝置各一張卡片，顯示來源與狀態、最近交易、數值資料；交易時該卡片閃爍 | IDE 層＋模擬器 | `AssemblyCoreIDE/services/isa_layout.*`（新增裝置卡片區）、`ui/isa_top_view.*`、`SimSession`（逐裝置交易統計）；`AssemblyCoreIDE/docs/`、本文件 10.13 | UI 測試：沒掛載時畫面不變；掛 ②／④ 時卡片數量、內容、閃爍正確；倒轉時卡片值跟著回到該時間點 |
+| W-9h | **虛擬部分已實作（2026-12-08，10.13.6）；④ 真實 sensor 的卡片等 W-9g／W-9b** ・ ISA Top 裝置卡片（U-10、U-11）：已掛載的 ②／④ 裝置各一張卡片，顯示來源與狀態、最近交易、數值資料；交易時該卡片閃爍 | IDE 層＋模擬器 | `AssemblyCoreIDE/services/isa_layout.*`（新增裝置卡片區）、`ui/isa_top_view.*`、`SimSession`（逐裝置交易統計）；`AssemblyCoreIDE/docs/`、本文件 10.13 | UI 測試：沒掛載時畫面不變；掛 ②／④ 時卡片數量、內容、閃爍正確；倒轉時卡片值跟著回到該時間點 |
 
 建議順序（D6 已決定用 CH341，U-5）：W-9a → W-9b → W-9g（CH341）→ W-9e → W-9f → W-9h（ISA Top 裝置卡片；只需要 ② 時可以在 W-2 完成後提前做）；W-9c、W-9d（MCU／COM port）之後需要時再做。所有連線驅動實作同一個介面（10.11.3），所以 W-9a、W-9b、W-9e、W-9f 不受 D6 影響，可以先做。W-9a、W-9b 和 W-2（虛擬 I2C 模組）可以一起規劃，因為四種來源共用「裝置資料來源」的設定。
 
@@ -914,9 +914,9 @@ PC 本身沒有 I2C bus，所以 PC 和 sensor 之間一定要有一個 **I2C ma
 
 ### 10.13 ISA Top 顯示已掛載的裝置（U-10、U-11，W-9h）
 
-新增日期：2026-12-08 ・ 狀態：**已由使用者決定（U-10～U-12），程式尚未修改**
+新增日期：2026-12-08 ・ 狀態：**② 虛擬 I2C 模組的卡片已實作（2026-12-08，實作內容見 10.13.6）**；④ 真實 sensor 的卡片（🟩／🟨）、右鍵開產生器設定尚未做
 
-#### 10.13.1 現況（已查過程式碼）
+#### 10.13.1 現況（實作前，已查過程式碼）
 
 - ISA Top 架構圖由 `AssemblyCoreIDE/services/isa_layout.cpp` 內建的佈局文字決定（方塊、列、連線、每種指令點亮哪些線）；`ui/isa_top_view.cpp` 只負責照資料畫，`IsaTopView::setLayout()` 可以在執行時換佈局。
 - 右下角有一個**固定的**「I2C device / EEPROM」方塊（`dev`），只顯示 `bus = I2C` 與 cycle，**看不出掛了哪些裝置**。
@@ -997,6 +997,22 @@ PC 本身沒有 I2C bus，所以 PC 和 sensor 之間一定要有一個 **I2C ma
 | I-4 | 逐裝置的交易統計 | 🔧 | `SimSession` 目前沒有 | 模擬器在每筆 I2C 交易記下裝置、讀寫、位址、資料、NACK；跟快照一起存以支援倒轉 |
 | I-5 | 數值換算 | ⚠️ | 需要資料欄位定義 | 來自元件範本或硬體設計器；沒有時只顯示原始 byte |
 | I-6 | 命令列 | ✅ | `asmsim` 沒有圖形介面，不受影響 | — |
+
+#### 10.13.6 已實作：虛擬 I2C 模組的卡片（2026-12-08）
+
+使用者決定（2026-12-08）：只先做 ② 虛擬部分；卡片顯示「**現在這一刻**」的產生值（不是程式最近一次讀到的值）；點卡片開啟硬體設計器；範例 20 的 README 加說明。
+
+| 項目 | 做法 |
+|---|---|
+| 模擬器 | 每顆裝置記錄交易次數、NACK 次數、最近一筆交易（讀／寫、暫存器位址、長度、資料、完成的週期），放在模擬器狀態裡，所以跟快照一起倒轉（I-4，T-3）。`Simulator::deviceStatus()` 列出所有裝置（`docs/SIM.md` 4c） |
+| 「現在這一刻」的值 | 程式**如果在這個週期讀**這個欄位會得到的產生值（換成暫存器 byte 之前）。連續量測＝最近一個樣本；`on_write`＝最近一次**完成**的量測，第一次完成前顯示「- (not measured yet)」；`random every=read`＝下一次讀到的值；`stuck`、`jump` 照算。計算不改變裝置狀態，不影響模擬結果 |
+| 沒有產生器的欄位 | 顯示暫存器內容依欄位格式、scale、offset 換算的值（產生器種類顯示 `registers`） |
+| IDE | `SimView::devices` 帶著裝置清單；ISA Top 只為 `kind = virtual` 的裝置畫卡片（U-10），沒有就和以前一樣 |
+| 佈局格式 | 新增 `devslot X Y W H [cols=N] ["標題"]`（I-1）；內建佈局：架構圖下方，每列 4 張、最多 8 張（T-5），畫布往下延伸（I-3）。自訂佈局沒有 `devslot` 就不顯示卡片，也不報錯（I-2） |
+| 卡片內容 | 標題（裝置名稱、位址、藍色 `virtual` 標籤）；sensor 定義名稱與類型（從專案的 `.achw` 讀，沒有時顯示「no sensor definition」）；最近一筆交易，例如 `R 0x43 x6 : 05 1F FD 71 00 00`；各欄位的值與單位；交易次數、NACK 次數、完成的週期。欄位放不下時顯示「+N more fields」，完整內容（含產生器種類）在滑鼠提示 |
+| 閃爍（T-1） | I2C 交易完成時（模擬器的 `Bus` 事件），依 I2C 位址找到那張卡片，只有它閃 |
+| 點擊（T-2） | 左鍵：開啟專案的硬體設計器並選到該裝置 |
+| 未做 | ④ 真實 sensor 的卡片（🟩／🟨，T-4）；右鍵開產生器設定；③ 重播。`DeviceStatus::source` 先固定為 `sim`，留給 ④ 使用 |
 
 ### 10.14 要請使用者決定（W-9）
 

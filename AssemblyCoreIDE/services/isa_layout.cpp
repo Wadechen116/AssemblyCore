@@ -208,6 +208,22 @@ IsaLayout parseIsaLayout(const std::string& text) {
             if (wr.points.size() < 2) { bad("a wire needs two points"); continue; }
             if (L.wire(wr.id)) { bad("wire '" + wr.id + "' is defined twice"); continue; }
             L.wires.push_back(wr);
+        } else if (cmd == "devslot") {
+            double x, y, sw, sh;
+            if (w.size() < 5 || !number(w[1], x) || !number(w[2], y) || !number(w[3], sw) || !number(w[4], sh) || sw < 120 || sh < 60) { bad("devslot needs X Y W H (a card at least 120 x 60)"); continue; }
+            if (L.devslot.present) { bad("devslot is given twice"); continue; }
+            IsaDevSlot d;
+            d.present = true; d.x = x; d.y = y; d.w = sw; d.h = sh;
+            bool ok = true;
+            for (size_t i = 5; i < w.size(); i++) {
+                double c = 0;
+                if (w[i].compare(0, 5, "cols=") == 0) {
+                    if (!number(w[i].substr(5), c) || c < 1 || c > IsaDevSlot::kMaxCards) { bad("devslot cols must be 1.." + std::to_string(IsaDevSlot::kMaxCards)); ok = false; break; }
+                    d.cols = (int)c;
+                } else if (d.caption.empty()) d.caption = w[i];
+                else { bad("devslot: unexpected '" + w[i] + "'"); ok = false; break; }
+            }
+            if (ok) L.devslot = d;
         } else if (cmd == "path") {
             if (w.size() < 5 || (w[1] != "main" && w[1] != "peri") || w[3] != "=") { bad("path needs main|peri MNEMONIC = WIRE..."); continue; }
             std::vector<std::string> ids(w.begin() + 4, w.end());
@@ -407,6 +423,9 @@ touch main BR        = flags
 touch main CASCADE   = flags
 touch peri EXEC_XFER = xfer i2ch i2cm dev rx
 touch peri EXEC_PUB  = rx slot
+
+# ---- the device cards (docs/EDGE_SENSORS.md 10.13): one card per kind = virtual device of the environment, under the diagram (the canvas grows)
+devslot 20 770 280 150 cols=4 "I2C devices of the environment (virtual)"
 touch peri EXEC_CSR  = arb csr
 touch peri BR        = poll
 )ISA";

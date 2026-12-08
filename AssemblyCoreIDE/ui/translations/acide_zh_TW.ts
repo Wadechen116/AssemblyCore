@@ -1912,6 +1912,46 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <source>Show or hide what is under the diagram: the run controls, the cycle slider and the sequencers. Hidden, the diagram has the whole page</source>
         <translation>顯示或隱藏架構圖下方的整塊區域：執行控制、週期滑動顯示區與定序器。隱藏後整頁都給架構圖</translation>
     </message>
+    <message>
+        <source>  (+%1 not shown)</source>
+        <translation>  （另有 %1 個未顯示）</translation>
+    </message>
+    <message>
+        <source>virtual</source>
+        <translation>虛擬</translation>
+    </message>
+    <message>
+        <source>last</source>
+        <translation>最近</translation>
+    </message>
+    <message>
+        <source>+%1 more fields (tooltip)</source>
+        <translation>另有 %1 個欄位（見提示）</translation>
+    </message>
+    <message>
+        <source>no sensor definition</source>
+        <translation>沒有 sensor 定義</translation>
+    </message>
+    <message>
+        <source>no transaction yet</source>
+        <translation>尚無交易</translation>
+    </message>
+    <message>
+        <source>What a read in this cycle would give (before it becomes register bytes):</source>
+        <translation>如果在這個週期讀取，會得到的值（換成暫存器 byte 之前）：</translation>
+    </message>
+    <message>
+        <source>- (not measured yet)</source>
+        <translation>-（尚未量測）</translation>
+    </message>
+    <message>
+        <source>transactions %1   NACK %2</source>
+        <translation>交易 %1   NACK %2</translation>
+    </message>
+    <message>
+        <source>Click: show it in the Hardware Designer</source>
+        <translation>點一下：在硬體設計器中顯示</translation>
+    </message>
 </context>
 <context>
     <name>ListingPanel</name>
@@ -5651,6 +5691,14 @@ An IDE for the Sensor Micro-Sequencer ISA, built on the AssemblyCore assembler.<
     <message>
         <source>In use now: %1</source>
         <translation>目前使用：%1</translation>
+    </message>
+    <message>
+        <source>The project has no hardware description</source>
+        <translation>專案沒有硬體描述</translation>
+    </message>
+    <message>
+        <source>No device %1 in the hardware description</source>
+        <translation>硬體描述中沒有裝置 %1</translation>
     </message>
 </context>
 <context>

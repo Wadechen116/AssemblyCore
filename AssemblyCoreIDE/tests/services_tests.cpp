@@ -1072,6 +1072,27 @@ static void t_debugger() {
     }
 }
 
+// SimView::devices (the ISA Top device cards): every I2C device of the environment with its counts, its last transaction and, for a virtual one, its fields.
+static void t_session_devices() {
+    std::printf("\nsimulator session: device status\n");
+    SessionRig r;
+    const char* src = ".devmap 0, I2C, 0x48, DEV_T\n.main\nh: JMP h\n.peri\nl: EXEC_XFER READ dev=DEV_T, len=2, ptr=0, ext=[0x00]\n JMP l\n";
+    const char* env = "[device tmp]\naddr = 0x48\nkind = virtual\nfield temp = 0x00 s16be scale=0.0625 unit=C\ngen temp = fixed value=25\n";
+    check(r.loadSource(src, env), "a program with a virtual device loads");
+    RunSpec spec;
+    spec.maxCycles = 20000;
+    spec.stopOnIdle = false;
+    r.clear();
+    r.ses.run(spec);
+    const SimUpdate* u = r.waitStop(10000);
+    check(u && u->view && u->view->devices.size() == 1, "the view carries the devices of the environment");
+    if (!u || !u->view || u->view->devices.size() != 1) return;
+    const asmcore::sim::DeviceStatus& d = u->view->devices[0];
+    check(d.name == "tmp" && d.kind == "virtual" && d.addr == 0x48 && d.xfers > 0 && d.last.valid && d.last.read && d.last.data == std::vector<uint8_t>{0x01, 0x90},
+          "name, kind, address, counts and the last transaction (25 / 0.0625 = 400 = 0x0190)");
+    check(d.fields.size() == 1 && d.fields[0].valid && d.fields[0].value == 25 && d.fields[0].unit == "C", "the field: what a read now would give, with its unit");
+}
+
 static void t_session() {
     std::printf("\nSimulator session\n");
     using namespace asmcore;
@@ -1606,6 +1627,18 @@ static void t_isa_layout() {
     for (const IsaBox& b : L.boxes) inside &= b.x >= 0 && b.y >= 0 && b.x + b.w <= L.width && b.y + b.h <= L.height;
     for (const IsaWire& w : L.wires) for (const auto& p : w.points) inside &= p.first >= 0 && p.first <= L.width && p.second >= 0 && p.second <= L.height;
     check(inside, "every box and wire lies on the canvas");
+    {   // the device cards' area (docs/EDGE_SENSORS.md 10.13)
+        const IsaDevSlot& D = L.devslot;
+        check(D.present && D.cols == 4 && D.y >= L.height && D.cardX(3) + D.w <= L.width && D.cardY(4) == D.y + D.h + IsaDevSlot::kGap,
+              "the built-in layout puts the device cards under the diagram, four in a row");
+        IsaLayout a = parseIsaLayout("canvas 400 300\ndevslot 10 320 150 90 cols=2 \"Cards\"\n");
+        check(a.errors.empty() && a.devslot.present && a.devslot.cols == 2 && a.devslot.caption == "Cards" && a.devslot.cardX(1) == 170 && a.devslot.cardY(2) == 420,
+              "devslot X Y W H cols=N \"Caption\"", a.errors.empty() ? "" : a.errors[0]);
+        IsaLayout b = parseIsaLayout("canvas 400 300\ndevslot 10 320 50 90\ndevslot 1 1 200 100 cols=9\ndevslot 1 1 200 100 x y\n");
+        check(b.errors.size() == 3 && !b.devslot.present, "a card too small, cols out of range and extra words are errors");
+        IsaLayout c = parseIsaLayout("canvas 400 300\nbox a 0 0 100 50 data \"A\"\n");
+        check(c.errors.empty() && !c.devslot.present, "a layout without devslot: no cards, no error");
+    }
     // no two boxes overlap
     bool overlap = false;
     for (size_t i = 0; i < L.boxes.size(); i++)
@@ -1967,6 +2000,7 @@ int main() {
     t_settings();
     t_editing();
     t_session();
+    t_session_devices();
     t_live_run();
     t_auto_debug();
     t_auto_fix();

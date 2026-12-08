@@ -87,6 +87,7 @@ struct SimSession::Worker {
             v->conditions[i] = sim->conditions(d);
         }
         for (auto& c : csrNames) v->csrs.push_back({c.first, sim->csr(c.second)});
+        v->devices = sim->deviceStatus();
         v->breakpoints = sim->breakpoints();
         for (int i = 0; i < 2; i++) v->decoded[i] = sim->decodedProgram(i == 0 ? Domain::Main : Domain::Peri);
         for (int i = 0; i < asmcore::ER_COUNT; i++) v->regionAddr[i] = (uint32_t)sim->signal(asmcore::eepromRegisterName(i));

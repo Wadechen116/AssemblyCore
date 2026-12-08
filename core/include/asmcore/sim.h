@@ -61,6 +61,29 @@ public:
     virtual void onEvent(const Event& e) = 0;
 };
 
+// ---- what the I2C devices are doing (Simulator::deviceStatus) -------------------------------------------------------------------
+struct DeviceTransaction {
+    bool valid = false;                           // false: no transaction yet
+    bool read = true, ack = true;
+    uint32_t reg = 0;                             // the register address bytes sent (addrLen of them; 0 = none)
+    int addrLen = 0, len = 0;
+    std::vector<uint8_t> data;                    // read: the bytes returned (none on a NACK); write: the byte written
+    Cycle at = 0;                                 // when it finished
+};
+struct DeviceFieldValue {
+    std::string name, unit, generator;            // virtual devices: what a read now would give (before it becomes register bytes)
+    bool valid = false;                           // false: no sample yet
+    double value = 0;
+};
+struct DeviceStatus {
+    std::string name, kind;                       // [device NAME], kind = scripted | virtual | ...
+    std::string source = "sim";                   // where the values come from: "sim" (the simulator's own model); later "ch341" ... (EDGE_SENSORS W-9)
+    int addr = 0;                                 // 7-bit I2C address
+    uint64_t xfers = 0, nacks = 0;
+    DeviceTransaction last;
+    std::vector<DeviceFieldValue> fields;         // kind = virtual only
+};
+
 // ---- extension points ------------------------------------------------------------------------------------------------------
 // What an action (the effect of one bit of a CSR) is allowed to touch.
 class ActionContext {
@@ -357,6 +380,9 @@ public:
     bool setSignal(const std::string& name, int64_t value);
     std::vector<std::string> signalNames() const;
     uint8_t csr(uint32_t addr) const;                       // stored value (ram CSRs); side-effect free
+    // The I2C devices of the environment and what has happened on each (docs/SIM.md 4c; the ISA Top device cards). Part of the state:
+    // a rewind gives the counts and the last transaction of that moment. Side-effect free.
+    std::vector<DeviceStatus> deviceStatus() const;
     bool lookupLabel(Domain d, const std::string& name, uint32_t& pc) const;   // a label of the assembled program
     bool eval(const std::string& expr, int64_t& value, std::string& error) const;   // expressions over everything above
 

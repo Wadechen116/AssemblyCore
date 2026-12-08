@@ -2,6 +2,9 @@
 // The ISA Top diagram, live: the boxes of services/isa_layout drawn on a canvas, their rows showing what the simulator holds now, the wires of the path an
 // instruction takes lit while it runs (Main's colour amber, Peri's cyan), a row that changed flashing. A click on a box opens the panel it stands for (the
 // Memory panel for the scratchpad ...) or shows the line a decoder is at. While nothing is debugged the diagram is there with "-" for every value.
+// Device cards (docs/EDGE_SENSORS.md 10.13): while debugging, every kind = virtual device of the environment gets a card in the layout's devslot -- its
+// name, address, sensor definition, last transaction, what each field produces now (value, unit, generator) and its counts. The card of the device an
+// EXEC_XFER talks to flashes; a click shows the device in the Hardware Designer. A rewind shows the cards of that moment.
 #include <functional>
 #include <map>
 #include <string>
@@ -36,6 +39,14 @@ public:
     std::vector<std::string> flashingRows() const;            // "box/label" of a row whose value just changed
     std::string valueOf(const std::string& box, const std::string& label) const;
     QRect boxRect(const std::string& id) const;               // in the coordinates of canvas()
+    // the device cards, for tests
+    std::vector<std::string> deviceCards() const;             // device names, in the order drawn
+    std::string cardText(const std::string& device) const;    // every line of the card, '\n' between them; "<none>" if there is no such card
+    std::vector<std::string> flashingCards() const;           // device names whose card flashes now
+    QRect cardRect(const std::string& device) const;          // in the coordinates of canvas()
+    int hiddenCards() const { return hiddenCards_; }          // virtual devices beyond the most a layout shows
+    double canvasHeight() const;                              // the layout's height, or more to hold the cards
+    void activateCard(const std::string& device);             // what a click on a card does
     QWidget* canvas() const;
     void feed(const SimUpdate& u);                            // what Debugger::updated delivers
     void refreshValues();                                     // read every row again from the simulator's current state
@@ -54,6 +65,16 @@ private:
     bool animating() const;
     std::string instrAt(int domain, uint32_t pc);
     void activate(const IsaBox& b);
+    void refreshCards(const SimView* view);
+    std::string cardsText() const;
+    void loadSensorInfo();
+    struct Card {
+        std::string name, title, sensor, last, stats, tip;
+        int addr = 0;
+        std::vector<std::pair<std::string, std::string>> fields;   // label, value with its unit
+        std::string text() const;
+    };
+    int cardAt(double x, double y) const;                     // canvas units (without the room above); -1 none
 
     AppContext& ctx_;
     IsaLayout layout_;
@@ -69,6 +90,11 @@ private:
     std::vector<std::vector<std::string>> values_;            // [box][row]
     std::vector<std::vector<qint64>> changedAt_;
     std::map<std::pair<int, uint32_t>, std::string> instrs_;
+    std::vector<Card> cards_;
+    int hiddenCards_ = 0;
+    std::map<int, qint64> cardFlash_;                         // I2C address -> when a transaction with it finished
+    std::map<std::string, std::string> sensorOf_;             // device -> "SENSOR (type)" of the project's hardware description
+    const void* sensorFor_ = nullptr;
     const void* instrsFor_ = nullptr;
     ConnectionBag conns_;
 };

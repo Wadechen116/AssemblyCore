@@ -5,6 +5,7 @@
 
 #include "instr_params.h"
 #include "sim_panels.h"
+#include "hardware_link.h"
 
 #include <algorithm>
 #include <fstream>
@@ -34,7 +35,7 @@ static const double kTopRoom = 16;
 
 namespace {
 
-const qint64 kLitMs = 700, kPulseMs = 500, kFlashMs = 800;
+const qint64 kLitMs = 700, kPulseMs = 500, kFlashMs = 800, kCardMs = 700;
 const double kWireWidth = 3.2, kLitWidth = 6.5;                                   // the connecting lines: thick, so that they can be followed at a glance
 
 QColor kindColour(const QString& kind, int domain) {
@@ -208,19 +209,110 @@ protected:
                 p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), 7, 7);
             }
         }
+        drawCards(p, now, dark);
     }
+    // the device cards (docs/EDGE_SENSORS.md 10.13)
+    void drawCards(QPainter& p, qint64 now, bool dark) {
+        const IsaDevSlot& S = v_.layout_.devslot;
+        if (!S.present || v_.cards_.empty()) return;
+        if (!S.caption.empty()) {
+            QFont cf = ui_;
+            cf.setBold(true);
+            p.setFont(cf);
+            p.setPen(dark ? QColor("#b4bdc9") : QColor("#4b5563"));
+            QString cap = QString::fromUtf8(S.caption.c_str());
+            if (v_.hiddenCards_ > 0) cap += QCoreApplication::translate("IsaTopView", "  (+%1 not shown)").arg(v_.hiddenCards_);
+            p.drawText(QRectF(S.x, S.y - 20, S.w * S.cols + IsaDevSlot::kGap * (S.cols - 1), 18), Qt::AlignLeft | Qt::AlignVCenter, cap);
+        }
+        const QColor fill("#2f5d8a");                                                       // virtual (simulated) devices: blue
+        for (size_t i = 0; i < v_.cards_.size(); i++) {
+            const IsaTopView::Card& c = v_.cards_[i];
+            const QRectF r(S.cardX((int)i), S.cardY((int)i), S.w, S.h);
+            p.setPen(QPen(fill.darker(150), 1));
+            p.setBrush(fill);
+            p.drawRoundedRect(r, 6, 6);
+            QPainterPath bar;
+            bar.addRoundedRect(QRectF(r.x(), r.y(), r.width(), 24), 6, 6);
+            bar.addRect(QRectF(r.x(), r.y() + 12, r.width(), 12));
+            p.setPen(Qt::NoPen);
+            p.setBrush(fill.darker(135));
+            p.drawPath(bar.simplified());
+            QFont sf = ui_;                                                                 // the badge
+            sf.setPixelSize(10);
+            sf.setBold(true);
+            const QString badge = QCoreApplication::translate("IsaTopView", "virtual");
+            const int bw = QFontMetrics(sf).horizontalAdvance(badge) + 10;
+            const QRectF tag(r.right() - bw - 6, r.y() + 4, bw, 16);
+            p.setBrush(QColor("#4fa3ff"));
+            p.drawRoundedRect(tag, 4, 4);
+            p.setFont(sf);
+            p.setPen(QColor(10, 20, 40));
+            p.drawText(tag, Qt::AlignCenter, badge);
+            QFont tf = ui_;
+            tf.setBold(true);
+            p.setFont(tf);
+            p.setPen(Qt::white);
+            p.drawText(QRectF(r.x() + 8, r.y(), r.width() - 20 - bw, 24), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(tf).elidedText(QString::fromUtf8(c.title.c_str()), Qt::ElideRight, (int)r.width() - 20 - bw));
+            // lines: sensor, last transaction, fields..., counts (at the bottom)
+            const double lh = 17;
+            double y = r.y() + 27;
+            auto line = [&](const QString& label, const QString& value, bool monoValue) {
+                p.setFont(ui_);
+                p.setPen(QColor(255, 255, 255, 190));
+                const int lw = label.isEmpty() ? 0 : QFontMetrics(ui_).horizontalAdvance(label) + 8;
+                if (lw) p.drawText(QRectF(r.x() + 8, y, r.width() - 16, lh), Qt::AlignLeft | Qt::AlignVCenter, label);
+                const QFont& vf = monoValue ? mono_ : ui_;
+                p.setFont(vf);
+                p.setPen(Qt::white);
+                p.drawText(QRectF(r.x() + 8 + lw, y, r.width() - 16 - lw, lh), (lw ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter,
+                           QFontMetrics(vf).elidedText(value, Qt::ElideRight, (int)(r.width() - 16 - lw)));
+                y += lh;
+            };
+            line(QString(), QString::fromUtf8(c.sensor.c_str()), false);
+            line(QCoreApplication::translate("IsaTopView", "last"), QString::fromUtf8(c.last.c_str()), true);
+            const int room = std::max(0, (int)((r.bottom() - lh - 4 - y) / lh));
+            for (size_t f = 0; f < c.fields.size() && (int)f < room; f++) {
+                if ((int)f == room - 1 && c.fields.size() > (size_t)room) {
+                    line(QString(), QCoreApplication::translate("IsaTopView", "+%1 more fields (tooltip)").arg((int)(c.fields.size() - f)), false);
+                    break;
+                }
+                line(QString::fromUtf8(c.fields[f].first.c_str()), QString::fromUtf8(c.fields[f].second.c_str()), true);
+            }
+            y = r.bottom() - lh - 4;
+            p.setFont(ui_);
+            p.setPen(QColor(255, 255, 255, 170));
+            p.drawText(QRectF(r.x() + 8, y, r.width() - 16, lh), Qt::AlignLeft | Qt::AlignVCenter, QString::fromUtf8(c.stats.c_str()));
+            const auto fl = v_.cardFlash_.find(c.addr);                                     // an EXEC_XFER talked to it
+            if (fl != v_.cardFlash_.end() && now - fl->second < kCardMs) {
+                QColor k = domainColour(true);
+                k.setAlphaF(1.0 - (double)(now - fl->second) / kCardMs);
+                p.setPen(QPen(k, 4));
+                p.setBrush(Qt::NoBrush);
+                p.drawRoundedRect(r.adjusted(-2, -2, 2, 2), 8, 8);
+            }
+            if (hoverCard_ == (int)i) {
+                p.setPen(QPen(QColor(255, 255, 255, 220), 2, Qt::DashLine));
+                p.setBrush(Qt::NoBrush);
+                p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), 7, 7);
+            }
+        }
+    }
+    int cardAtPoint(const QPoint& pt) const { const double s = scale(); return v_.cardAt(pt.x() / s, pt.y() / s - kTopRoom); }
     void mouseMoveEvent(QMouseEvent* e) override {
-        const IsaBox* b = boxAtPoint(e->pos());
+        const int card = cardAtPoint(e->pos());
+        const IsaBox* b = card >= 0 ? nullptr : boxAtPoint(e->pos());
         const std::string id = b ? b->id : std::string();
-        if (id != hover_) { hover_ = id; setCursor(b && !b->target.empty() ? Qt::PointingHandCursor : Qt::ArrowCursor); update(); }
+        if (id != hover_ || card != hoverCard_) { hover_ = id; hoverCard_ = card; setCursor(card >= 0 || (b && !b->target.empty()) ? Qt::PointingHandCursor : Qt::ArrowCursor); update(); }
     }
-    void leaveEvent(QEvent*) override { if (!hover_.empty()) { hover_.clear(); update(); } }
+    void leaveEvent(QEvent*) override { if (!hover_.empty() || hoverCard_ >= 0) { hover_.clear(); hoverCard_ = -1; update(); } }
     void mouseReleaseEvent(QMouseEvent* e) override {
         if (e->button() != Qt::LeftButton) return;
-        if (const IsaBox* b = boxAtPoint(e->pos())) v_.activate(*b);
+        const int card = cardAtPoint(e->pos());
+        if (card >= 0) v_.activateCard(v_.cards_[(size_t)card].name);
+        else if (const IsaBox* b = boxAtPoint(e->pos())) v_.activate(*b);
         else if (e->type() == QEvent::MouseButtonDblClick) v_.fit();
     }
-    void mouseDoubleClickEvent(QMouseEvent* e) override { if (!boxAtPoint(e->pos())) v_.fit(); }
+    void mouseDoubleClickEvent(QMouseEvent* e) override { if (!boxAtPoint(e->pos()) && cardAtPoint(e->pos()) < 0) v_.fit(); }
     // the right button: a box -> its parameters (and what a click does); the empty canvas -> the parameters of no box, every parameter
     void contextMenuEvent(QContextMenuEvent* e) override {
         QMenu m(this);
@@ -250,6 +342,11 @@ protected:
     bool event(QEvent* e) override {
         if (e->type() == QEvent::ToolTip) {
             const auto* he = static_cast<QHelpEvent*>(e);
+            const int card = cardAtPoint(he->pos());
+            if (card >= 0) {
+                QToolTip::showText(he->globalPos(), QString::fromUtf8(v_.cards_[(size_t)card].tip.c_str()), this);
+                return true;
+            }
             const IsaBox* b = boxAtPoint(he->pos());
             if (b && (!b->help.empty() || !b->params.empty())) {
                 QString t = QString::fromUtf8(b->help.c_str());
@@ -281,6 +378,7 @@ private:
     IsaTopView& v_;
     QFont ui_, mono_;
     std::string hover_;
+    int hoverCard_ = -1;
 };
 
 IsaTopView::IsaTopView(AppContext& ctx, QWidget* parent) : QScrollArea(parent), ctx_(ctx) {
@@ -321,6 +419,8 @@ void IsaTopView::setLayout(const IsaLayout& l) {
     pulse_.clear();
     values_.clear();
     changedAt_.clear();
+    cards_.clear();
+    cardFlash_.clear();
     refreshValues();
     rescale();
 }
@@ -347,10 +447,10 @@ void IsaTopView::setZoom(double z) {
 void IsaTopView::rescale() {
     if (fit_) {
         double z = (double)(viewport()->width() - 2) / layout_.width;
-        if (fitAll_) z = std::min(z, (double)(viewport()->height() - 2) / (layout_.height + kTopRoom));
+        if (fitAll_) z = std::min(z, (double)(viewport()->height() - 2) / (canvasHeight() + kTopRoom));
         zoom_ = std::max(0.2, std::min(1.5, z));
     }
-    canvas_->resize((int)(layout_.width * zoom_), (int)((layout_.height + kTopRoom) * zoom_));
+    canvas_->resize((int)(layout_.width * zoom_), (int)((canvasHeight() + kTopRoom) * zoom_));
     canvas_->update();
 }
 
@@ -402,15 +502,21 @@ void IsaTopView::refreshValues() {
             }
         }
     }
+    const size_t cardsBefore = cards_.size();
+    const std::string before = cardsText();
+    refreshCards(live_ ? view.get() : nullptr);
+    if (cards_.size() != cardsBefore) rescale();                                         // the canvas grows / shrinks with the cards
+    if (cardsText() != before) changed = true;
     if (changed || animating()) { canvas_->update(); if (animating() && !timer_.isActive()) timer_.start(); }
 }
 
 void IsaTopView::feed(const SimUpdate& u) {
     const qint64 now = clock_.elapsed();
-    if (u.eventsReset || u.state == SimState::Empty) { lit_.clear(); pulse_.clear(); }
+    if (u.eventsReset || u.state == SimState::Empty) { lit_.clear(); pulse_.clear(); cardFlash_.clear(); }
     const size_t from = u.events.size() > 300 ? u.events.size() - 300 : 0;
     for (size_t i = from; i < u.events.size(); i++) {
         const asmcore::sim::Event& e = u.events[i];
+        if (e.type == asmcore::sim::EventType::Bus) { cardFlash_[(int)e.a] = now; continue; }      // the device card of that address flashes
         if (e.type != asmcore::sim::EventType::Issue || (e.domain != 0 && e.domain != 1)) continue;
         for (const std::string& w : layout_.wiresFor(e.domain, e.what)) lit_[w] = {now, e.domain == 1};
         for (const IsaBox& b : layout_.boxes) if (b.kind == "decoder" && b.domain == e.domain) pulse_[b.id] = {now, e.domain == 1};
@@ -426,6 +532,7 @@ bool IsaTopView::animating() const {
     for (const auto& kv : lit_) if (now - kv.second.first < kLitMs) return true;
     for (const auto& kv : pulse_) if (now - kv.second.first < kPulseMs) return true;
     for (const auto& row : changedAt_) for (qint64 t : row) if (now - t < kFlashMs) return true;
+    for (const Card& c : cards_) { auto f = cardFlash_.find(c.addr); if (f != cardFlash_.end() && now - f->second < kCardMs) return true; }
     return false;
 }
 
@@ -489,6 +596,128 @@ void IsaTopView::activate(const IsaBox& b) {
         return;
     }
     ctx_.showPanel.fire(QString::fromStdString(b.target));
+}
+
+// ---- the device cards (docs/EDGE_SENSORS.md 10.13) ----------------------------------------------------------------------------------------------------
+
+namespace {
+std::string hexOf(uint32_t v, int digits) {
+    char b[16];
+    std::snprintf(b, sizeof b, "0x%0*X", digits, v);
+    return b;
+}
+std::string numberText(double v) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%.2f", v);
+    return b;
+}
+}  // namespace
+
+std::string IsaTopView::Card::text() const {
+    std::string t = title + "\n" + sensor + "\n" + last;
+    for (const auto& f : fields) t += "\n" + f.first + " " + f.second;
+    return t + "\n" + stats;
+}
+
+std::string IsaTopView::cardsText() const {
+    std::string t;
+    for (const Card& c : cards_) t += c.text() + "\n--\n";
+    return t;
+}
+
+// The sensor definition each device of the project's hardware description uses (read again after each build).
+void IsaTopView::loadSensorInfo() {
+    SnapshotPtr prog = ctx_.debugger.session().program();
+    if (prog.get() == sensorFor_) return;
+    sensorFor_ = prog.get();
+    sensorOf_.clear();
+    if (!ctx_.workspace.hasProject() || ctx_.workspace.project().hardware.empty()) return;
+    asmcore::Hardware hw;
+    std::vector<std::string> errors;
+    if (!loadHardware(ctx_.workspace, ctx_.workspace.project().absolute(ctx_.workspace.project().hardware), hw, errors)) return;
+    for (const asmcore::HwDevice& d : hw.devices) {
+        if (d.sensor.empty()) continue;
+        const asmcore::HwSensor* s = hw.findSensor(d.sensor);
+        sensorOf_[d.name] = s && !s->type.empty() ? d.sensor + " (" + s->type + ")" : d.sensor;
+    }
+}
+
+void IsaTopView::refreshCards(const SimView* view) {
+    cards_.clear();
+    hiddenCards_ = 0;
+    if (!view || !layout_.devslot.present) return;
+    loadSensorInfo();
+    for (const asmcore::sim::DeviceStatus& d : view->devices) {
+        if (d.kind != "virtual") continue;                                              // (U-10: scripted devices and the EEPROM have no card)
+        if ((int)cards_.size() >= IsaDevSlot::kMaxCards) { hiddenCards_++; continue; }
+        Card c;
+        c.name = d.name;
+        c.addr = d.addr;
+        c.title = d.name + "  " + hexOf((uint32_t)d.addr, 2);
+        auto s = sensorOf_.find(d.name);
+        c.sensor = s != sensorOf_.end() ? s->second : QCoreApplication::translate("IsaTopView", "no sensor definition").toStdString();
+        if (!d.last.valid) c.last = QCoreApplication::translate("IsaTopView", "no transaction yet").toStdString();
+        else {
+            c.last = d.last.read ? "R " : "W ";
+            c.last += d.last.addrLen > 0 ? hexOf(d.last.reg, d.last.addrLen > 1 ? 4 : 2) : std::string("ptr");
+            if (d.last.read) c.last += " x" + std::to_string(d.last.len);
+            if (!d.last.ack) c.last += "  NACK";
+            else {
+                c.last += " :";
+                for (size_t i = 0; i < d.last.data.size() && i < 8; i++) { char b[4]; std::snprintf(b, sizeof b, " %02X", d.last.data[i]); c.last += b; }
+                if (d.last.data.size() > 8) c.last += " ..";
+            }
+        }
+        c.tip = d.name + " @ " + hexOf((uint32_t)d.addr, 2) + "  [" + c.sensor + "]\n" +
+                QCoreApplication::translate("IsaTopView", "What a read in this cycle would give (before it becomes register bytes):").toStdString();
+        for (const asmcore::sim::DeviceFieldValue& f : d.fields) {
+            std::string v = f.valid ? numberText(f.value) + (f.unit.empty() ? std::string() : " " + f.unit)
+                                    : QCoreApplication::translate("IsaTopView", "- (not measured yet)").toStdString();
+            c.fields.push_back({f.name, v});
+            c.tip += "\n  " + f.name + " = " + v + "   (" + f.generator + ")";
+        }
+        c.stats = QCoreApplication::translate("IsaTopView", "transactions %1   NACK %2").arg((qulonglong)d.xfers).arg((qulonglong)d.nacks).toStdString();
+        if (d.last.valid) c.stats += "   @" + std::to_string((unsigned long long)d.last.at);
+        c.tip += "\n" + QCoreApplication::translate("IsaTopView", "Click: show it in the Hardware Designer").toStdString();
+        cards_.push_back(c);
+    }
+}
+
+int IsaTopView::cardAt(double x, double y) const {
+    const IsaDevSlot& S = layout_.devslot;
+    for (size_t i = 0; i < cards_.size(); i++)
+        if (x >= S.cardX((int)i) && x <= S.cardX((int)i) + S.w && y >= S.cardY((int)i) && y <= S.cardY((int)i) + S.h) return (int)i;
+    return -1;
+}
+
+double IsaTopView::canvasHeight() const {
+    const IsaDevSlot& S = layout_.devslot;
+    if (!S.present || cards_.empty()) return layout_.height;
+    return std::max(layout_.height, S.cardY((int)cards_.size() - 1) + S.h + 20);
+}
+
+void IsaTopView::activateCard(const std::string& device) { ctx_.showDevice.fire(device); }
+
+std::vector<std::string> IsaTopView::deviceCards() const {
+    std::vector<std::string> v;
+    for (const Card& c : cards_) v.push_back(c.name);
+    return v;
+}
+std::string IsaTopView::cardText(const std::string& device) const {
+    for (const Card& c : cards_) if (c.name == device) return c.text();
+    return "<none>";
+}
+std::vector<std::string> IsaTopView::flashingCards() const {
+    std::vector<std::string> v;
+    const qint64 now = clock_.elapsed();
+    for (const Card& c : cards_) { auto f = cardFlash_.find(c.addr); if (f != cardFlash_.end() && now - f->second < kCardMs) v.push_back(c.name); }
+    return v;
+}
+QRect IsaTopView::cardRect(const std::string& device) const {
+    const IsaDevSlot& S = layout_.devslot;
+    for (size_t i = 0; i < cards_.size(); i++)
+        if (cards_[i].name == device) return QRect((int)(S.cardX((int)i) * zoom_), (int)((S.cardY((int)i) + kTopRoom) * zoom_), (int)(S.w * zoom_), (int)(S.h * zoom_));
+    return QRect();
 }
 
 QWidget* createIsaTopPanel(AppContext& ctx) {

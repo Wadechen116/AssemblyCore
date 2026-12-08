@@ -219,6 +219,21 @@ void Simulator::Impl::xferComplete() {
     else if (di_ == devIndexByAddr.end()) ack = false;               // nobody at that address
     else if (x.read) { r = devs[(size_t)di_->second].dev->read(x.addr, x.addrLen, x.len, st.dev[(size_t)di_->second], st.now); ack = r.ack; }
     else { r = devs[(size_t)di_->second].dev->write(x.addr, x.addrLen, std::vector<uint8_t>{x.data}, st.dev[(size_t)di_->second], st.now); ack = r.ack; }
+    if (di_ != devIndexByAddr.end() && (size_t)di_->second < st.devStat.size()) {          // what the device cards show (docs/SIM.md 4c)
+        State::DevStat& ds = st.devStat[(size_t)di_->second];
+        ds.xfers++;
+        if (!ack) ds.nacks++;
+        ds.last = DeviceTransaction();
+        ds.last.valid = true;
+        ds.last.read = x.read;
+        ds.last.ack = ack;
+        ds.last.reg = x.addr;
+        ds.last.addrLen = x.addrLen;
+        ds.last.len = x.len;
+        if (!x.read) ds.last.data = {x.data};
+        else if (ack) ds.last.data = r.data;
+        ds.last.at = st.now;
+    }
     emit([&](Event& e) { e.type = EventType::Bus; e.domain = 1; e.pc = p.pc; e.what = x.read ? "i2c.read" : "i2c.write"; e.a = x.dev; e.b = ack ? 1 : 0; e.c = x.len; });
     if (!ack) {
         sigSet(sigId("peri.error"), 1);                              // sticky error latch (spec 11.5.3)

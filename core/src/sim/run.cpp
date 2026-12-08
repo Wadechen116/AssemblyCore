@@ -8,6 +8,7 @@
 
 #include <cstring>
 #include "impl.h"
+#include "virtual_device.h"
 
 namespace asmcore {
 namespace sim {
@@ -595,6 +596,31 @@ std::vector<std::string> Simulator::signalNames() const {
     for (auto& s : p_->sigs) v.push_back(s.name);
     return v;
 }
+std::vector<DeviceStatus> Simulator::deviceStatus() const {
+    std::vector<DeviceStatus> out;
+    const Impl& m = *p_;
+    for (size_t i = 0; i < m.devs.size(); i++) {
+        DeviceStatus d;
+        d.name = m.devs[i].spec.name;
+        d.addr = m.devs[i].spec.addr;
+        auto k = m.devs[i].spec.keys.find("kind");
+        d.kind = k == m.devs[i].spec.keys.end() || k->second.empty() ? std::string("scripted") : lower(trim(k->second.back()));
+        if (i < m.st.devStat.size()) { d.xfers = m.st.devStat[i].xfers; d.nacks = m.st.devStat[i].nacks; d.last = m.st.devStat[i].last; }
+        if (i < m.st.dev.size())
+            for (const VirtualFieldNow& v : virtualDeviceNow(*m.devs[i].dev, m.st.dev[i], m.st.now)) {
+                DeviceFieldValue f;
+                f.name = v.name;
+                f.unit = v.unit;
+                f.generator = v.generator;
+                f.valid = v.valid;
+                f.value = v.value;
+                d.fields.push_back(f);
+            }
+        out.push_back(d);
+    }
+    return out;
+}
+
 uint8_t Simulator::csr(uint32_t addr) const {
     auto it = p_->st.csr.find(addr);
     return it == p_->st.csr.end() ? 0 : it->second;

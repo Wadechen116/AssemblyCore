@@ -113,6 +113,11 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
                 if (be->generatedPath() == l.file && be->revealGeneratedLine(l.line)) { tabs_->setCurrentIndex(i); return; }
         ctx_.goTo.fire(l);
     });
+    conns_.add(ctx.showDevice, [this](const std::string& name) {          // a device card of ISA Top: the device in the Hardware Designer
+        if (!ctx_.workspace.hasProject() || ctx_.workspace.project().hardware.empty()) { statusBar()->showMessage(tr("The project has no hardware description"), 4000); return; }
+        HardwareDesigner* d = openHardware(ctx_.workspace.project().absolute(ctx_.workspace.project().hardware));
+        if (d && !d->select("device", QString::fromStdString(name))) statusBar()->showMessage(tr("No device %1 in the hardware description").arg(QString::fromStdString(name)), 4000);
+    });
     conns_.add(ctx.goTo, [this](const Location& l) { if (CodeEditor* e = openFile(l.file)) e->goTo(l.line, l.col, l.endCol); });
     conns_.add(ctx.status, [this](const QString& m) { statusBar()->showMessage(m, 5000); });
     conns_.add(ctx.requestBuild, [this] { buildNow(false); });

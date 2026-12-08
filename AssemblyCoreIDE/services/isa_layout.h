@@ -17,6 +17,9 @@
 //                     text "static text"
 //   wire    ID "Label" X,Y X,Y ...         (a polyline; the arrow is at the last point)
 //   path    main|peri MNEMONIC = WIRE...   (the wires lit while an instruction of that mnemonic runs; MNEMONIC is the start of the instruction text)
+//   devslot X Y W H [cols=N] ["Caption"]  (where the device cards go, docs/EDGE_SENSORS.md 10.13: one card W x H for each kind = virtual device of the
+//                                          environment, N per row (default 4), at most 8; the canvas grows to hold them. A layout without devslot
+//                                          shows no cards; with no virtual device nothing is drawn there.)
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -52,8 +55,21 @@ struct IsaWire {
     std::vector<std::pair<double, double>> points;
 };
 
+// The device cards' area (devslot).
+struct IsaDevSlot {
+    bool present = false;
+    double x = 0, y = 0, w = 0, h = 0;    // the first card; the others follow to the right, then on the next row
+    int cols = 4;
+    std::string caption;
+    static constexpr int kMaxCards = 8;
+    static constexpr double kGap = 10;
+    double cardX(int i) const { return x + (double)(i % cols) * (w + kGap); }
+    double cardY(int i) const { return y + (double)(i / cols) * (h + kGap); }
+};
+
 struct IsaLayout {
     double width = 1200, height = 720;
+    IsaDevSlot devslot;
     std::vector<IsaBox> boxes;
     std::vector<IsaWire> wires;
     std::vector<std::vector<std::pair<std::string, std::vector<std::string>>>> paths;   // [domain] -> (mnemonic, wire ids)

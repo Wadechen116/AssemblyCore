@@ -55,6 +55,7 @@ struct SimView {
     std::vector<uint32_t> hits[2];                             // [0] Main, [1] Peri: how many times the instruction at each pc was executed
     std::vector<std::pair<std::string, bool>> conditions[2];   // the branch conditions of each sequencer and whether they are true now
     std::vector<std::pair<std::string, uint8_t>> csrs;          // the CSRs the program names (.csr)
+    std::vector<asmcore::sim::DeviceStatus> devices;            // the I2C devices of the environment (the ISA Top device cards)
     std::vector<asmcore::sim::CallFrame> stack[2];              // innermost first
     std::vector<asmcore::sim::Breakpoint> breakpoints;
     std::vector<WatchValue> watches;                           // the expression list set with setWatchExprs

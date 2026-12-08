@@ -235,6 +235,40 @@ public:
     }
     uint32_t wrap(uint32_t a) const { return a & 0xFFFF; }
 
+    std::vector<VirtualFieldNow> valuesNow(const std::vector<int64_t>& st0, Cycle now) const {
+        std::vector<int64_t> st = st0;
+        init_(st);
+        static const char* const kTermNames[] = {"fixed", "ramp", "sine", "noise", "random", "table"};
+        std::vector<VirtualFieldNow> out;
+        int64_t ts = 0, k = 0;
+        const bool have = sample(st, now, ts, k);
+        for (size_t fi = 0; fi < fields.size(); fi++) {
+            const Field& f = fields[fi];
+            VirtualFieldNow v;
+            v.name = f.name;
+            v.unit = f.unit;
+            for (size_t ti = 0; ti < f.gen.size(); ti++) v.generator += (ti ? " + " : "") + std::string(kTermNames[f.gen[ti].kind]);
+            if (f.gen.empty()) {                                 // the registers as they are, decoded
+                v.generator = "registers";
+                uint64_t r = 0;
+                for (int i = 0; i < f.fmt.bytes; i++) {
+                    const uint8_t b = plain(st, wrap(f.addr + (uint32_t)i));
+                    const int shift = f.fmt.big ? (f.fmt.bytes - 1 - i) * 8 : i * 8;
+                    r |= (uint64_t)b << shift;
+                }
+                int64_t x = (int64_t)r;
+                if (f.fmt.sign && (r >> (f.fmt.bytes * 8 - 1)) & 1) x -= (int64_t)((uint64_t)1 << (f.fmt.bytes * 8));
+                v.valid = true;
+                v.value = (double)x * f.scale + f.offset;
+            } else if (have) {
+                v.valid = true;
+                v.value = fieldValue(fi, ts, k, st[S_FIXED + fi]);
+            }
+            out.push_back(v);
+        }
+        return out;
+    }
+
     I2cReply read(uint32_t reg, int addrLen, int len, std::vector<int64_t>& st, Cycle now) override {
         init_(st);
         I2cReply r;
@@ -555,6 +589,11 @@ std::unique_ptr<VirtualDevice> build(const DeviceSpec& s, std::string& error, st
 std::unique_ptr<I2cDevice> makeVirtualDevice(const DeviceSpec& spec, std::string& error) {
     std::unique_ptr<VirtualDevice> d = build(spec, error, nullptr);
     return std::unique_ptr<I2cDevice>(d.release());
+}
+
+std::vector<VirtualFieldNow> virtualDeviceNow(const I2cDevice& dev, const std::vector<int64_t>& state, Cycle now) {
+    const VirtualDevice* v = dynamic_cast<const VirtualDevice*>(&dev);
+    return v ? v->valuesNow(state, now) : std::vector<VirtualFieldNow>();
 }
 
 std::vector<std::string> virtualDeviceWarnings(const DeviceSpec& spec) {

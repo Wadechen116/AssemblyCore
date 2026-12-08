@@ -2468,6 +2468,97 @@ private slots:
         QVERIFY2(w.layout().boxes.size() >= 20, "a file that cannot be read leaves the built-in drawing");
     }
 
+    // ISA Top device cards (docs/EDGE_SENSORS.md 10.13): none without a virtual device; one per virtual device of sample 20 with what it does now;
+    // only the card of the device an EXEC_XFER talks to flashes; a rewind shows the cards of that moment; a click shows the device in the Hardware Designer.
+    void theIsaTopShowsACardForEachVirtualDevice() {
+        {   // no virtual device: the diagram is as it was
+            Rig r(".main\nh: JMP h\n.peri\np: JMP p\n");
+            QWidget* page = r.w->openSimulator();
+            auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+            QVERIFY(view && view->layout().devslot.present);
+            r.w->debugAction("start")->trigger();
+            QVERIFY(r.until([&] { return r.f.dbg.session().view() != nullptr; }));
+            r.f.dbg.pause();
+            QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+            QVERIFY(view->deviceCards().empty());
+            QCOMPARE(view->canvasHeight(), view->layout().height);
+        }
+        {   // a layout without devslot: no cards, no error
+            IsaLayout l = parseIsaLayout("canvas 400 200\nbox only 10 10 180 80 data \"The one box\"\n");
+            QVERIFY(l.errors.empty() && !l.devslot.present);
+        }
+        Rig r(".main\nh: JMP h\n");
+        auto slurp = [](const QString& path) { QFile f(path); f.open(QIODevice::ReadOnly); return f.readAll().toStdString(); };
+        const QString dir = QString::fromUtf8(ACIDE_SAMPLE_DIR) + "/20_multi_sensor/";
+        if (!QFileInfo::exists(dir + "multi.asm")) QSKIP("the example is not next to the tests");
+        for (const char* n : {"20_multi_sensor.acproj", "board.achw", "board.gen.inc", "board.gen.env.cfg", "multi.asm", "multi.scn"}) r.f.fs->write(std::string("/w/s20/") + n, slurp(dir + n));
+        QVERIFY(r.w->openProject("/w/s20/20_multi_sensor.acproj"));
+        QVERIFY(r.waitBuild());
+        QVERIFY(r.f.ctx.snapshot && r.f.ctx.snapshot->result.ok);
+        QWidget* page = r.w->openSimulator();
+        auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+        r.w->resize(1400, 900);
+        QApplication::processEvents();
+        QVERIFY(view->deviceCards().empty());                                                // (nothing is debugged)
+        std::string err;
+        r.f.dbg.simParams().set("sim.speed", "1", err);
+        r.w->debugAction("start")->trigger();
+        QVERIFY(r.until([&] { return r.f.dbg.active() && r.f.dbg.session().view() != nullptr; }));
+        r.f.dbg.pause();
+        QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+        r.f.dbg.runToCycle(200000);
+        QVERIFY(r.until([&] { return r.f.dbg.session().view() && r.f.dbg.session().view()->cycle >= 200000 && !r.f.dbg.running(); }, 15000));
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 3; }));
+        QCOMPARE(view->deviceCards(), (std::vector<std::string>{"mpu6050", "tmp102", "hdc1080"}));
+        QVERIFY(view->canvasHeight() > view->layout().height);                               // the canvas grows to hold them
+        const QString mpu = QString::fromStdString(view->cardText("mpu6050"));
+        QVERIFY2(mpu.contains("0x68") && mpu.contains("MPU6050") && mpu.contains("gyro_x 10.00 dps") && mpu.contains("gyro_y -5.00 dps"), qPrintable(mpu));
+        QVERIFY2(mpu.contains("R 0x"), qPrintable(mpu));                                    // it was read
+        const QString tmp = QString::fromStdString(view->cardText("tmp102"));
+        QVERIFY2(tmp.contains("temp 25.00") && tmp.contains("0x48"), qPrintable(tmp));
+        const QString hdc = QString::fromStdString(view->cardText("hdc1080"));
+        QVERIFY2(hdc.contains("hum ") && hdc.contains("0x40"), qPrintable(hdc));
+        // only the card of the device a transaction is with flashes
+        QTest::qWait(900);
+        QVERIFY(view->flashingCards().empty());
+        SimUpdate u;
+        u.view = r.f.dbg.session().view();
+        asmcore::sim::Event e;
+        e.type = asmcore::sim::EventType::Bus;
+        e.domain = 1;
+        e.what = "i2c.read";
+        e.a = 0x48;
+        e.b = 1;
+        u.events.push_back(e);
+        view->feed(u);
+        QCOMPARE(view->flashingCards(), std::vector<std::string>{"tmp102"});
+        // a rewind: the cards of that moment
+        // (sample 20 first talks to the MPU6050 near cycle 2400: at 1000 its card has no transaction yet)
+        r.f.dbg.runToCycle(1000);
+        QVERIFY(r.until([&] { return r.f.dbg.session().view() && r.f.dbg.session().view()->cycle == 1000 && !r.f.dbg.running(); }, 15000));
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 3; }));
+        const std::string before = view->cardText("mpu6050");
+        QVERIFY2(QString::fromStdString(before).contains("no transaction yet"), before.c_str());
+        r.f.dbg.runToCycle(300000);
+        QVERIFY(r.until([&] { return r.f.dbg.session().view() && r.f.dbg.session().view()->cycle >= 300000 && !r.f.dbg.running(); }, 15000));
+        QVERIFY2(r.until([&] { return view->cardText("mpu6050") != before; }), (before + " / " + std::to_string(r.f.dbg.session().view()->cycle)).c_str());
+        r.f.dbg.session().rewindTo(1000);
+        QVERIFY2(r.until([&] { return view->cardText("mpu6050") == before; }, 15000), view->cardText("mpu6050").c_str());
+        view->setZoom(1.0);
+        view->canvas()->grab().save(QDir::tempPath() + "/acide_isa_top_cards.png");
+        // a click on a card: the device in the Hardware Designer
+        std::string shown;
+        ConnectionBag bag;
+        bag.add(r.f.ctx.showDevice, [&](const std::string& n) { shown = n; });
+        view->ensureVisible(view->cardRect("hdc1080").center().x(), view->cardRect("hdc1080").center().y());
+        QApplication::processEvents();
+        QTest::mouseClick(view->canvas(), Qt::LeftButton, Qt::NoModifier, view->cardRect("hdc1080").center());
+        QCOMPARE(QString::fromStdString(shown), QString("hdc1080"));
+        auto* hd = qobject_cast<HardwareDesigner*>(r.w->tabs()->currentWidget());
+        QVERIFY(hd);
+        QVERIFY(hd->tree()->currentItem() && hd->tree()->currentItem()->text(0).contains("hdc1080"));
+    }
+
     // Right button on a wavy line of the assembly editor: "Fix ..." mends that one problem; when nothing is left the program builds and can be debugged.
     void theEditorMenuFixesTheProblemUnderThePointer() {
         Rig r(".main\ns: MVO CONST(1,1) -> MAIN_SCRATCHPAD[0..0]\n JMP strat\nstart: JMP s\n");

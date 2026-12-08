@@ -1,6 +1,7 @@
 // Simulator tests. The ALU expectations are the worked examples printed in the spec (6.4.1, 6.5, 6.7), not values read back
 // from this implementation.
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <functional>
@@ -1853,6 +1854,67 @@ static std::vector<int> rdn(I2cDevice& d, std::vector<int64_t>& st, uint32_t reg
 static bool wr(I2cDevice& d, std::vector<int64_t>& st, uint32_t reg, uint8_t v, Cycle now, int addrLen = 1) { return d.write(reg, addrLen, {v}, st, now).ack; }
 static int s16(const std::vector<int>& b) { return (int16_t)(uint16_t)((b[0] << 8) | b[1]); }
 
+// Simulator::deviceStatus (docs/SIM.md 4c): what the ISA Top device cards show -- counts, the last transaction, what a virtual device produces now.
+static void t_device_status() {
+    section("device status (ISA Top device cards)");
+    const char* src =
+        ".devmap 0, I2C, 0x68, DEV_IMU\n.devmap 1, I2C, 0x40, DEV_HUM\n.devmap 2, I2C, 0x50, DEV_PLAIN\n"
+        ".main\nh: JMP h\n"
+        ".peri\n EXEC_XFER WRITE dev=DEV_HUM, addr=0, addrlen=0, data=0x00\n"
+        "l: EXEC_XFER READ dev=DEV_IMU, len=2, ptr=0, ext=[0x43]\n EXEC_XFER READ dev=DEV_PLAIN, addr=0x01, addrlen=1, ptr=4\n JMP l\n";
+    Result r = assemble1(src);
+    if (!r.ok) { check(false, "device status program assembles", diags(r)); return; }
+    SimConfig cfg = pinned();
+    cfg.env = "[device imu]\naddr = 0x68\nkind = virtual\nfield gx = 0x43 s16be scale=0.5 unit=dps\ngen gx = fixed value=10\nfault nack_every = 4\n\n"
+              "[device hum]\naddr = 0x40\nkind = virtual\nfield h = 0x00 u16be scale=0.01 unit=%RH\ngen h = sine center=50 amp=0 period=1000 + fixed value=0\n"
+              "field cfg = 0x10 u8\ninit 0x10 = 0x2A\nmeasure = on_write 0x00 delay=100000\n\n"
+              "[device plain]\naddr = 0x50\nreg 0x01 = 0x77\n";
+    Simulator a(r, cfg);
+    check(a.ok(), "the environment loads", a.configErrors().empty() ? "" : a.configErrors()[0]);
+    std::vector<DeviceStatus> d = a.deviceStatus();
+    check(d.size() == 3 && d[0].name == "imu" && d[0].kind == "virtual" && d[0].addr == 0x68 && d[1].kind == "virtual" && d[2].name == "plain" && d[2].kind == "scripted",
+          "every device of the environment, with its name, address and kind");
+    if (d.size() != 3) return;
+    check(d[0].xfers == 0 && !d[0].last.valid && d[0].source == "sim", "nothing has happened yet: no transaction");
+    check(d[0].fields.size() == 1 && d[0].fields[0].name == "gx" && d[0].fields[0].valid && d[0].fields[0].value == 10 && d[0].fields[0].unit == "dps" && d[0].fields[0].generator == "fixed",
+          "a continuous virtual field: what a read now would give, its unit and its generator");
+    const DeviceFieldValue* h = nullptr;
+    const DeviceFieldValue* cfgf = nullptr;
+    for (auto& f : d[1].fields) { if (f.name == "h") h = &f; if (f.name == "cfg") cfgf = &f; }
+    check(h && !h->valid && h->generator == "sine + fixed", "measure = on_write: no value before the first measurement");
+    check(cfgf && cfgf->valid && cfgf->value == 42 && cfgf->generator == "registers", "a field without a generator shows its registers decoded");
+    check(d[2].fields.empty(), "a scripted device has no fields");
+
+    a.enableHistory(5000, 200);
+    RunLimits l;
+    l.stopOnIdle = false;
+    l.maxCycles = 60000;
+    a.run(l);
+    d = a.deviceStatus();
+    int64_t rx0 = 0, rx4 = 0;
+    std::string err;
+    a.eval("rx[4]", rx4, err);
+    a.eval("rx[0]", rx0, err);
+    check(d[0].xfers > 4 && d[0].nacks == d[0].xfers / 4, "transactions and NACKs are counted (fault nack_every = 4)", std::to_string(d[0].xfers) + " / " + std::to_string(d[0].nacks));
+    check(d[0].last.valid && d[0].last.read && d[0].last.reg == 0x43 && d[0].last.addrLen == 1 && d[0].last.len == 2 && (!d[0].last.ack || (d[0].last.data == std::vector<uint8_t>{0x00, 0x14})),
+          "the last transaction: read, register 0x43, 2 bytes, the bytes returned (10 / 0.5 = 20 = 0x0014)");
+    check(d[1].xfers == 1 && !d[1].last.read && d[1].last.addrLen == 0 && d[1].last.data == std::vector<uint8_t>{0x00}, "a write without a register address: the byte written");
+    check(d[2].last.data == std::vector<uint8_t>{0x77} && rx4 == 0x77 && d[2].last.at <= a.now(), "a scripted device: the byte it returned, the time it finished");
+    for (auto& f : d[1].fields) if (f.name == "h") h = &f;
+    const uint64_t imuAt60k = d[0].xfers;
+    const Cycle lastAt60k = d[0].last.at;
+    check(h && !h->valid, "...still no humidity 60000 cycles after the command (it takes 100000)");
+    l.maxCycles = 80000;
+    a.run(l);
+    d = a.deviceStatus();
+    for (auto& f : d[1].fields) if (f.name == "h") h = &f;
+    check(h && h->valid && std::fabs(h->value - 50) < 1e-9, "...and 50 %RH once the measurement is done");
+    check(a.rewindTo(60000), "wind back to cycle 60000");
+    d = a.deviceStatus();
+    for (auto& f : d[1].fields) if (f.name == "h") h = &f;
+    check(d[0].xfers == imuAt60k && d[0].last.at == lastAt60k && h && !h->valid, "after a rewind the counts, the last transaction and the values are those of that moment");
+}
+
 static void t_virtual_device() {
     section("virtual I2C module (kind = virtual): registers, pointer, generators, measurement, faults");
     {
@@ -1993,6 +2055,7 @@ int main() {
     t_inject_now();
     t_extensions();
     t_virtual_device();
+    t_device_status();
     t_scenario();
     t_params();
     std::printf("\n%s  %d passed, %d failed\n", g_fail ? "FAILED" : "OK    ", g_pass, g_fail);

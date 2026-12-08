@@ -20,5 +20,16 @@ std::unique_ptr<I2cDevice> makeVirtualDevice(const DeviceSpec& spec, std::string
 // Empty when `spec` does not parse (makeVirtualDevice reports that).
 std::vector<std::string> virtualDeviceWarnings(const DeviceSpec& spec);
 
+// What each field of a virtual device produces at `now`: the value a read in this cycle would return, before it is turned into register
+// bytes (docs/EDGE_SENSORS.md 10.13, the ISA Top device cards). Nothing in `state` changes. A field without a generator shows its registers
+// decoded (scale, offset); `valid` is false while there is no sample yet (measure = on_write before the first measurement completes).
+// Empty when `dev` is not a virtual device.
+struct VirtualFieldNow {
+    std::string name, unit, generator;           // generator: "sine + noise", "fixed" ...; "registers" for a field without one
+    bool valid = false;
+    double value = 0;
+};
+std::vector<VirtualFieldNow> virtualDeviceNow(const I2cDevice& dev, const std::vector<int64_t>& state, Cycle now);
+
 }  // namespace sim
 }  // namespace asmcore
