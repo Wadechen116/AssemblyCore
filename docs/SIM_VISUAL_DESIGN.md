@@ -39,7 +39,7 @@ Timer 是**硬體計時 ＋ BR polling**，由 EXEC_CSR 啟動（`timer_start[:�
 | # | 參數（草案名） | 單位 | 預設 | 意義 | FPGA 上的量法 |
 |---|---|---|---|---|---|
 | 1 | `main.fetch_cycles`、`peri.fetch_cycles` | ISA 週期 | 0 | 兩個 decoder 取描述子／解碼額外花的週期（SRAM 時脈是 ISA 的 2 倍，取 32 位元字） | 連續 N 條 NOP 型指令的總週期 ÷ N |
-| 2 | `csr.arbiter_policy` | 列舉 | `none`（不建模） | CSR Arbiter 的裁決：`main_first`／`peri_first`／`round_robin`／`none` | 兩邊同時 EXEC_CSR 的先後 |
+| 2 | `csr.arbiter_policy` | 列舉 | `main_first`（先到先得，同週期 Main 先；2026-11-05 硬體確認） | CSR Arbiter 的裁決：`main_first`／`peri_first`／`round_robin`／`none` | 兩邊同時 EXEC_CSR 的先後 |
 | 3 | `csr.arbiter_penalty` | ISA 週期 | 0 | 被擋的一方多等的週期 | 同上，量等待差 |
 | 4 | `csr.access_latency_main`、`_peri` | ISA 週期 | = `csrAccess` | 兩側各自的 CSR 讀寫延遲（可能不同） | 單獨連續 EXEC_CSR |
 | 5 | `datapath.contention` | 開關＋週期 | 關 | Data Xfer 被 MOV 與 result_slot 讀取／EXEC_PUB 共用時是否互相等待 | Main 讀 slot 同時 Peri PUB |
@@ -125,6 +125,7 @@ Timer 是**硬體計時 ＋ BR polling**，由 EXEC_CSR 啟動（`timer_start[:�
 - **點選**：點方塊開對應的面板（scratchpad／csr_buf／rx_buf／slot → Memory；CSR → CSRs；ALU／Timer／旗標 → State／Signals）；點 **decoder** 跳到它正在執行的那一行（積木程式就是那個積木）。滑鼠停在方塊上有說明。
 - **縮放**：「整張」把整張圖放進視窗，「符合寬度」讓字比較大（其餘用捲動），「100%」，`Ctrl+滾輪`縮放，空白處雙擊 = 整張。
 - **圖是資料**：方塊、列、連線、位置、「某指令點亮哪些連線」都在一份文字檔（`services/isa_layout.cpp` 內建的預設，格式見 `services/isa_layout.h`）。ISA Top 的設計改了，改這個檔就好。要用自己的檔：設定 `isatop.layout` = 檔案路徑（格式同預設；讀不到或有錯就維持內建的圖，錯誤寫進輸出面板）。預設布局是依我手上對你的架構圖的描述排的，**方塊位置與連線若和你的圖不一樣，直接改檔**。
+- **裝置卡片**（`docs/EDGE_SENSORS.md` 10.13.6）：佈局的 `devslot X Y W H [cols=N] [from=方塊] ["標題"]` 定義卡片區（每張卡片 W×H，每列 N 張，預設 4，最多 8 張；`from=` 指定連線從哪個方塊拉出，內建是 `i2cm`）。環境裡每個 `kind = virtual` 裝置一張卡片，沒在 Debug 時也顯示（數值為「-」），新增或刪除裝置馬上反映；Debug 中硬體改了會提示重新開始。`EXEC_XFER` 交易完成時，從 i2cm_top 到該卡片的支線亮起（NACK 為紅色），卡片內的「last」列、統計列與這次讀到的欄位列閃淡黃色（和方塊的列一樣）。卡片內容：名稱、位址、sensor 定義、最近一筆交易、各欄位現在的產生值與單位、交易／NACK 次數；`EXEC_XFER` 打到哪個裝置，那張卡片閃一下；點卡片開啟硬體設計器並選到該裝置；倒轉時顯示那個時間點的內容。沒有虛擬裝置時不畫，畫布大小不變；畫布會往下延伸來放卡片。自訂佈局檔沒有 `devslot` 就沒有卡片，要的話加上這一行。
 - **還沒建模的**：CSR Arbiter 與 Data Xfer 的搶資源（圖上標「not modelled yet」），等你確認硬體真的有這種競爭與規則（見 §8 的問題）。
 
 ## S5 實作：Main／Peri 雙游標與各自單步（已完成）

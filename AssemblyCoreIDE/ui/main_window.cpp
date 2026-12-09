@@ -17,9 +17,14 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QStatusBar>
+#include <QTextBrowser>
+#include <QDialog>
 #include <QVBoxLayout>
 
 #include "artifacts.h"
+#include "asmcore/readiness.h"
+#include "readiness_texts.h"
+#include "param_texts.h"
 #include "asmcore/blocks.h"
 #include "block_editor.h"
 #include "cursor_bar.h"
@@ -27,6 +32,7 @@
 #include "block_link.h"
 #include "hardware_designer.h"
 #include "sim_panels.h"
+#include "eeprom_tool.h"
 #include "hardware_link.h"
 #include "i18n.h"
 #include "templates.h"
@@ -68,6 +74,14 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
     caretLabel_ = new QLabel;
     debugLabel_ = new QLabel(tr("Debug: off"));
     debugLabel_->setObjectName("debugStatus");
+    setSimParamsFileWords(simParamsFileWordsForUi);                      // .simparams files say what each parameter is for, in the language in use
+    readinessChip_ = new QPushButton;
+    readinessChip_->setObjectName("readinessChip");
+    readinessChip_->setFlat(true);
+    readinessChip_->setToolTip(tr("How far the outputs of the build may be trusted (L0 structural, L1 binary-approved, L2 timing-approved): click to see what is missing"));
+    connect(readinessChip_, &QPushButton::clicked, this, [this] { showReadiness(); });
+    statusBar()->addPermanentWidget(readinessChip_);
+    refreshReadiness(nullptr);
     paramsChip_ = new QPushButton;
     paramsChip_->setObjectName("paramsChip");
     paramsChip_->setFlat(true);
@@ -88,6 +102,7 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
     createPanels(panels);
 
     ctx.autoFix = [this](bool apply) { return runAutoFix(apply); };
+    ctx.autoFixAt = [this](bool apply, const std::string& file, int line, const std::string& code) { return runAutoFixAt(apply, file, line, code); };
     conns_.add(ctx.showPanel, [this](const QString& id) {
         if (QDockWidget* d = dock(id)) { d->show(); d->raise(); }
         else statusBar()->showMessage(tr("No panel named %1").arg(id), 4000);
@@ -98,14 +113,31 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
                 if (be->generatedPath() == l.file && be->revealGeneratedLine(l.line)) { tabs_->setCurrentIndex(i); return; }
         ctx_.goTo.fire(l);
     });
+    conns_.add(ctx.showDevice, [this](const std::string& name) {          // a device card of ISA Top: the device in the Hardware Designer
+        if (!ctx_.workspace.hasProject() || ctx_.workspace.project().hardware.empty()) { statusBar()->showMessage(tr("The project has no hardware description"), 4000); return; }
+        HardwareDesigner* d = openHardware(ctx_.workspace.project().absolute(ctx_.workspace.project().hardware));
+        if (d && !d->select("device", QString::fromStdString(name))) statusBar()->showMessage(tr("No device %1 in the hardware description").arg(QString::fromStdString(name)), 4000);
+    });
     conns_.add(ctx.goTo, [this](const Location& l) { if (CodeEditor* e = openFile(l.file)) e->goTo(l.line, l.col, l.endCol); });
     conns_.add(ctx.status, [this](const QString& m) { statusBar()->showMessage(m, 5000); });
     conns_.add(ctx.requestBuild, [this] { buildNow(false); });
     conns_.add(ctx.workspace.documentChanged, [this](const std::string&) { scheduleBuild(); updateTitle(); });
     conns_.add(ctx.workspace.projectChanged, [this] { scheduleBuild(); updateTitle(); syncBuildMenu(); refreshGeneratedMarks(); });
+    conns_.add(ctx.workspace.buildParamsChanged, [this] { scheduleBuild(); });           // a hardware parameter of the cycle model: WCET and cycle counts follow
     conns_.add(ctx.build.finished, [this](SnapshotPtr s) { onSnapshot(s); });
     conns_.add(ctx.debugger.updated, [this](const SimUpdate&) { updateDebugActions(); });
     conns_.add(ctx.debugger.stopped, [this](const SimUpdate& u, const DebugLocation& w) { onStopped(u, w); });
+    // problems in the bytes the decoders fetch are known as soon as debugging starts: say so once, and show them in Problems
+    conns_.add(ctx.debugger.runtimeProblemsChanged, [this] {
+        int a = 0, b = 0;
+        for (const RuntimeProblem& p : ctx_.debugger.runtimeProblems()) if (!p.fault) (p.cls == 'A' ? a : b)++;
+        if (a + b && (a != decoderA_ || b != decoderB_)) {
+            ctx_.log.fire(tr("The decoder finds problems in the bytes of the program before it runs: A (not a legal encoding) %1, B (breaks a rule of the spec) %2 -- see Problems").arg(a).arg(b));
+            ctx_.showPanel.fire("problems");
+        }
+        decoderA_ = a;
+        decoderB_ = b;
+    });
     conns_.add(ctx.debugger.session().loaded, [this](bool ok, const std::vector<std::string>& errs) {
         if (!ok) {
             QString m;
@@ -280,6 +312,18 @@ void MainWindow::createActions() {
     QMenu* build = menuBar()->addMenu(tr("&Build"));
     act(build, tr("&Build"), QKeySequence("F7"), [this] { buildNow(true); });
     build->addSeparator();
+    {   // the EEPROM the decoders fetch from: write its image, verify a burned one, disassemble one
+        QAction* a1 = build->addAction(tr("Build the EEPROM Image..."));
+        a1->setObjectName("eepromBuildAction");
+        connect(a1, &QAction::triggered, this, [this] { showEepromTool(ctx_, this, EepromPage::Build); });
+        QAction* a2 = build->addAction(tr("Verify an EEPROM Image..."));
+        a2->setObjectName("eepromVerifyAction");
+        connect(a2, &QAction::triggered, this, [this] { showEepromTool(ctx_, this, EepromPage::Verify); });
+        QAction* a3 = build->addAction(tr("Disassemble an EEPROM Image..."));
+        a3->setObjectName("eepromDisassembleAction");
+        connect(a3, &QAction::triggered, this, [this] { showEepromTool(ctx_, this, EepromPage::Disassemble); });
+        build->addSeparator();
+    }
     auto* cm = build->addMenu(tr("Call model"));
     auto* grpC = new QActionGroup(this);
     grpC->setObjectName("callModelGroup");
@@ -678,6 +722,7 @@ void MainWindow::endProject() {
     if (!closeProject()) return;                    // asks about unsaved changes; Cancel keeps everything as it was
     ctx_.workspace.closeProject();
     ctx_.snapshot.reset();
+    refreshReadiness(nullptr);
     ctx_.log.fire(tr("Closed project %1").arg(name));
     updateTitle();
 }
@@ -695,10 +740,21 @@ bool MainWindow::openProject(const QString& file) {
     ctx_.settings.pushRecent("recent.projects", path);
     updateRecentMenu();
     ctx_.snapshot.reset();
+    refreshReadiness(nullptr);
     ctx_.debugger.loadBreakpoints();
     restoreSession();
     if (tabs_->count() == 0 && !ctx_.workspace.project().sources.empty()) openFile(ctx_.workspace.project().absolute(ctx_.workspace.project().sources[0]));
     ctx_.log.fire(tr("Opened project %1").arg(fromStd(path)));
+    // the project may name the burned image its debugging fetches from (debug_eeprom); otherwise the build's
+    if (const std::string& img = ctx_.workspace.project().debugEeprom; !img.empty()) {
+        std::string why;
+        if (ctx_.debugger.useEepromImage(ctx_.workspace.project().absolute(img), why))
+            ctx_.log.fire(tr("This project debugs from the burned EEPROM image %1 (debug_eeprom); Debug > Debug from the Build's EEPROM switches back").arg(fromStd(img)));
+        else
+            ctx_.log.fire(tr("debug_eeprom %1 cannot be used: %2").arg(fromStd(img), fromStd(why)));
+    } else {
+        ctx_.debugger.useBuildEeprom();
+    }
     updateTitle();
     return true;
 }
@@ -721,6 +777,7 @@ bool MainWindow::newProject(const QString& file) {
     ctx_.settings.pushRecent("recent.projects", path);
     updateRecentMenu();
     ctx_.snapshot.reset();
+    refreshReadiness(nullptr);
     openFile(main);
     updateTitle();
     return true;
@@ -786,6 +843,71 @@ void MainWindow::updateTitle() {
     }
 }
 
+// ---- readiness ---------------------------------------------------------------------------------------------------------------------
+QString MainWindow::readinessLevelName(int level) {
+    return level <= 0 ? tr("L0 structural") : level == 1 ? tr("L1 binary-approved") : tr("L2 timing-approved");
+}
+
+QString MainWindow::readinessChipText() const { return readinessChip_ ? readinessChip_->text() : QString(); }
+
+// The explanation as a page: the level, what it allows, what must not be claimed, and what is missing (the next level's first).
+static QString readinessHtml(const asmcore::Readiness& r, bool haveBuild) {
+    auto esc = [](const std::string& s) { return fromStd(s).toHtmlEscaped(); };
+    const char* colour = r.level <= 0 ? "#b45309" : r.level == 1 ? "#1d4ed8" : "#15803d";
+    QString h = QString("<h2 style='color:%1'>%2</h2>").arg(colour, MainWindow::readinessLevelName(r.level).toHtmlEscaped());
+    if (!haveBuild) h += "<p><i>" + MainWindow::tr("No build yet: this is the level of the default profile.").toHtmlEscaped() + "</i></p>";
+    const QString may = r.level <= 0 ? MainWindow::tr("Check the program (syntax, fields, ranges, data flow), look at the layout, simulate and compare alternatives.")
+                      : r.level == 1 ? MainWindow::tr("Burn the images: the encoding, the placement and the load plan are the hardware's.")
+                                     : MainWindow::tr("Sign off the timing: the WCET and the event latency are bounded with confirmed numbers.");
+    const QString mayNot = r.level <= 0 ? MainWindow::tr("That the image boots or runs correctly on the hardware, or that any cycle count is a guarantee.")
+                         : r.level == 1 ? MainWindow::tr("That a WCET or an event latency is a guarantee: the timing is planning-only.")
+                                        : MainWindow::tr("Timing behaviour of an architecture nobody has validated in RTL.");
+    h += "<p><b>" + MainWindow::tr("You may:").toHtmlEscaped() + "</b> " + may.toHtmlEscaped() + "<br><b>" + MainWindow::tr("Do not claim:").toHtmlEscaped() + "</b> " + mayNot.toHtmlEscaped() + "</p>";
+    h += "<p>" + MainWindow::tr("The level is decided by what has been confirmed against the hardware, not by whether the program builds. It changes nothing that is computed.").toHtmlEscaped() + "</p>";
+    int shown = -1;
+    for (const asmcore::ReadinessItem& it : r.missing) {
+        if (it.blocks != shown) {
+            if (shown != -1) h += "</ul>";
+            h += "<h3>" + MainWindow::tr("Missing for %1").arg(MainWindow::readinessLevelName(it.blocks)).toHtmlEscaped() + "</h3><ul>";
+            shown = it.blocks;
+        }
+        const QString kind = it.kind == "profile" ? MainWindow::tr("profile group") : it.kind == "parameter" ? MainWindow::tr("hardware parameter") : MainWindow::tr("not in the tools yet");
+        const ReadinessWords words = readinessWords(it);                 // in the language of the interface
+        h += "<li><b>" + words.title.toHtmlEscaped() + "</b> <span style='color:gray'>(" + kind.toHtmlEscaped() + ": <code>" + esc(it.id) + "</code>)</span>";
+        if (!words.why.isEmpty()) h += "<br>" + words.why.toHtmlEscaped();
+        h += "<br><i>" + words.fix.toHtmlEscaped() + "</i></li>";
+    }
+    if (shown != -1) h += "</ul>";
+    return h;
+}
+
+void MainWindow::refreshReadiness(const SnapshotPtr& s) {
+    const asmcore::Readiness r = s ? s->readiness : asmcore::readiness(asmcore::Profile(), &ctx_.debugger.simParams().params());
+    readinessChip_->setText(tr("Readiness: L%1").arg(r.level));
+    readinessChip_->setStyleSheet(r.level <= 0 ? "color:#b45309; font-weight:bold" : r.level == 1 ? "color:#1d4ed8; font-weight:bold" : "color:#15803d; font-weight:bold");
+    if (readinessWindow_)
+        if (auto* page = readinessWindow_->findChild<QTextBrowser*>("readinessPage")) page->setHtml(readinessHtml(r, s != nullptr));
+}
+
+QWidget* MainWindow::showReadiness() {
+    if (!readinessWindow_) {
+        auto* d = new QDialog(this);
+        d->setObjectName("readinessWindow");
+        d->setWindowTitle(tr("Readiness of the build"));
+        d->resize(720, 560);
+        auto* lay = new QVBoxLayout(d);
+        auto* page = new QTextBrowser(d);
+        page->setObjectName("readinessPage");
+        page->setOpenLinks(false);
+        lay->addWidget(page);
+        readinessWindow_ = d;
+    }
+    refreshReadiness(ctx_.snapshot);
+    readinessWindow_->show();                                        // not modal: it stays beside the work and follows the builds
+    readinessWindow_->raise();
+    return readinessWindow_;
+}
+
 // ---- builds ------------------------------------------------------------------------------------------------------------------------
 void MainWindow::scheduleBuild() {
     if (!ctx_.workspace.hasProject()) return;
@@ -835,6 +957,7 @@ void MainWindow::onSnapshot(SnapshotPtr s) {
         }
     }
     for (auto& kv : editors_) kv.second->setSnapshot(s);
+    refreshReadiness(s);
     int e = s->result.errorCount(), w = s->result.warningCount();
     buildLabel_->setText(e ? tr("%1 error(s), %2 warning(s)").arg(e).arg(w)
                            : w ? tr("OK, %1 warning(s) - %2 ms").arg(w).arg(s->milliseconds, 0, 'f', 0) : tr("OK - %1 ms").arg(s->milliseconds, 0, 'f', 0));
@@ -846,10 +969,20 @@ void MainWindow::onSnapshot(SnapshotPtr s) {
             std::string err;
             ArtifactOptions ao;
             ao.sources = s->sources;
+            ao.profile = &s->profile;
             auto files = writeArtifacts(*ctx_.workspace.fileSystem(), s->prefix, s->result, ao, err);
             for (auto& f : files) ctx_.log.fire(tr("  wrote %1").arg(fromStd(f)));
             if (!err.empty()) ctx_.log.fire(tr("  cannot write %1").arg(fromStd(err)));
-            for (const asmcore::WcetResult& wc : s->result.wcet) ctx_.log.fire(tr("  WCET %1: %2").arg(fromStd(wc.name), wc.bounded ? tr("%1 cycles").arg(wc.cycles) : tr("unbounded")));
+            for (const asmcore::WcetResult& wc : s->result.wcet) ctx_.log.fire(tr("  WCET %1: %2").arg(fromStd(wc.name), !wc.bounded ? tr("unbounded") : wc.fetchCycles ? tr("%1 cycles (%2 executing + %3 fetching the instructions)").arg(wc.cycles).arg(wc.cycles - wc.fetchCycles).arg(wc.fetchCycles) : tr("%1 cycles").arg(wc.cycles)));
+            if (!s->result.wcet.empty() && s->readiness.level < 2)
+                ctx_.log.fire(tr("  The WCET is planning-only, not a guarantee: readiness is %1 (click the level in the status bar to see what is missing).").arg(readinessLevelName(s->readiness.level)));
+            if (!s->fetchModel.empty() && !s->result.wcet.empty())
+                ctx_.log.fire(tr("  Fetch time is counted as: %1. Waiting for the other sequencer (shared bus, arbiters) is not counted.").arg(fromStd(s->fetchModel)));
+            if (!s->cycleOverrides.empty()) {
+                QStringList l;
+                for (auto& o : s->cycleOverrides) l << fromStd(o);
+                ctx_.log.fire(tr("  Cycle counts and WCET use the simulator's hardware parameters: %1").arg(l.join(", ")));
+            }
         }
         if (docks_.contains("output")) docks_["output"]->show();
     }
@@ -969,6 +1102,46 @@ void MainWindow::createDebugActions() {
         sim->setShortcut(QKeySequence("Ctrl+Shift+M"));
         sim->setObjectName("simulatorAction");
         connect(sim, &QAction::triggered, this, [this] { openSimulator(); });
+        {   // where the decoders fetch from when the project does not say: the hardware as it was described, or as the specification has it
+            QMenu* fm = dbg->addMenu(tr("Default Fetch Model"));
+            fm->setObjectName("fetchDefaultMenu");
+            fm->setToolTipsVisible(true);
+            auto* grp = new QActionGroup(this);
+            grp->setObjectName("fetchDefaultGroup");
+            struct Choice { const char* id; QString text, tip; };
+            const Choice choices[] = {
+                {"eeprom", tr("Every instruction is read from the I2C EEPROM (as the hardware was described)"),
+                 tr("fetch.source = eeprom: before it executes an instruction, the decoder reads it from the EEPROM over the I2C bus. Thousands of cycles each; shares the bus with EXEC_XFER.")},
+                {"frontend", tr("Boot loads the program into the SRAM (as specification v31 has it)"),
+                 tr("fetch.source = frontend: at power-on boot copies the ROM into the program SRAM, then the two Frontends fetch from the SRAM. A few cycles each.")},
+            };
+            for (const Choice& c : choices) {
+                QAction* a = fm->addAction(c.text);
+                a->setObjectName(QString("fetchDefault_") + c.id);
+                a->setToolTip(c.tip);
+                a->setCheckable(true);
+                a->setActionGroup(grp);
+                a->setChecked(ctx_.debugger.fetchDefault() == c.id);
+                const std::string id = c.id;
+                connect(a, &QAction::triggered, this, [this, id] {
+                    ctx_.debugger.setFetchDefault(id);
+                    ctx_.log.fire(ctx_.debugger.projectSetsFetchSource()
+                                      ? tr("Default fetch model: %1. This project sets fetch.source itself (%2), which wins.").arg(fromStd(id), fromStd(ctx_.debugger.effectiveFetchSource()))
+                                      : tr("Default fetch model: %1. Cycle counts and the WCET are counted again.").arg(fromStd(id)));
+                });
+            }
+            fm->addSeparator();
+            QAction* note = fm->addAction(QString());
+            note->setObjectName("fetchDefaultNote");
+            note->setEnabled(false);
+            auto refresh = [this, note] {
+                note->setText(ctx_.debugger.projectSetsFetchSource() ? tr("This project sets fetch.source itself: %1").arg(fromStd(ctx_.debugger.effectiveFetchSource()))
+                                                                    : tr("In use now: %1").arg(fromStd(ctx_.debugger.effectiveFetchSource())));
+            };
+            refresh();
+            conns_.add(ctx_.debugger.simParams().changed, refresh);
+            conns_.add(ctx_.debugger.fetchDefaultChanged, refresh);
+        }
         quickParamsAct_ = dbg->addAction(tr("Quick Parameters..."));
         quickParamsAct_->setShortcut(QKeySequence("Ctrl+Shift+P"));
         quickParamsAct_->setObjectName("quickParamsAction");
@@ -987,6 +1160,27 @@ void MainWindow::createDebugActions() {
             d->show();
             d->raise();
             if (auto* run = d->widget() ? d->widget()->findChild<QPushButton*>("autoDebugFix") : nullptr) run->click();
+        });
+        // what the decoders fetch: the EEPROM the build would burn (the default), or a burned image (e.g. read back from the board)
+        QAction* fromImage = dbg->addAction(tr("Debug from an EEPROM Image..."));
+        fromImage->setObjectName("debugFromEepromAction");
+        fromImage->setToolTip(tr("The decoders fetch every instruction from a burned EEPROM image (PREFIX.eeprom.bin with its .eeprom.json); the Decoder panel compares what they decode with the source"));
+        connect(fromImage, &QAction::triggered, this, [this] {
+            const std::string base = ctx_.workspace.hasProject() ? ctx_.workspace.project().absolute(ctx_.workspace.project().outputDir) : std::string();
+            const QString f = QFileDialog::getOpenFileName(this, tr("Debug from an EEPROM image"), fromStd(base), tr("EEPROM images (*.eeprom.bin);;All files (*)"));
+            if (f.isEmpty()) return;
+            std::string why;
+            if (!ctx_.debugger.useEepromImage(toStd(f), why)) { QMessageBox::warning(this, tr("EEPROM image"), fromStd(why)); return; }
+            statusBar()->showMessage(tr("The decoders fetch from %1").arg(QFileInfo(f).fileName()), 6000);
+            if (QDockWidget* d = dock("decoder")) { d->show(); d->raise(); }
+            if (ctx_.debugger.active()) ctx_.debugger.stop();
+            if (QAction* start = debugAction("start")) start->trigger();
+        });
+        QAction* fromBuild = dbg->addAction(tr("Debug from the Build's EEPROM"));
+        fromBuild->setObjectName("debugFromBuildEepromAction");
+        connect(fromBuild, &QAction::triggered, this, [this] {
+            ctx_.debugger.useBuildEeprom();
+            statusBar()->showMessage(tr("The decoders fetch from the EEPROM image of the newest build (from the next start)"), 6000);
         });
         tb->addSeparator();
         tb->addAction(sim);
@@ -1134,7 +1328,9 @@ void MainWindow::syncSpeedBox() {
     else speedBox_->setEditText(tr("%1 cycles/s").arg((qlonglong)v));
 }
 
-AutoFixOutcome MainWindow::runAutoFix(bool apply) {
+AutoFixOutcome MainWindow::runAutoFix(bool apply) { return runAutoFixAt(apply, std::string(), 0, std::string()); }
+
+AutoFixOutcome MainWindow::runAutoFixAt(bool apply, const std::string& file, int line, const std::string& code) {
     AutoFixOutcome out;
     if (!ctx_.workspace.hasProject()) { out.error = "no project is open"; return out; }
     flushTabs();                                                                   // (what the blocks generate is in the workspace)
@@ -1143,6 +1339,9 @@ AutoFixOutcome MainWindow::runAutoFix(bool apply) {
         if (auto* be = qobject_cast<BlockEditor*>(tabs_->widget(i))) generated[be->generatedPath()] = be;
     AutoFixOptions opt;
     for (const auto& kv : generated) opt.wordsOnlyFiles.insert(kv.first);
+    opt.onlyFile = file;
+    opt.onlyLine = line;
+    opt.onlyCode = code;
     out.result = autoFix(ctx_.workspace.snapshot(), *ctx_.language, opt);
     if (!apply) return out;
     for (const auto& kv : out.result.texts) {
@@ -1170,7 +1369,13 @@ void MainWindow::onStopped(const SimUpdate& u, const DebugLocation& where) {
     switch (u.stop.reason) {
         case StopReason::Breakpoint: why = tr("breakpoint"); break;
         case StopReason::Watchpoint: why = tr("watchpoint"); break;
-        case StopReason::Fault: why = tr("FAULT"); break;
+        case StopReason::Fault: {
+            char cls = 'C';
+            for (int i = 0; i < 2; i++) if (u.view && u.view->hasFault[i]) cls = asmcore::sim::faultClass(u.view->fault[i].code);
+            why = tr("FAULT %1 (%2)").arg(QChar(cls)).arg(cls == 'A' ? tr("not a legal encoding") : cls == 'B' ? tr("breaks a rule of the spec") : tr("the state when it ran"));
+            ctx_.showPanel.fire("problems");
+            break;
+        }
         case StopReason::Idle: why = tr("both sequencers are idle"); break;
         case StopReason::CycleLimit: why = tr("cycle budget used up"); break;
         case StopReason::TimeLimit: why = tr("time budget used up"); break;

@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "asmcore/readiness.h"
+#include "asmcore/profile_info.h"
 #include "asmcore/asmcore.h"
 #include "asmcore/lang.h"
 #include "asmcore/index.h"
@@ -520,7 +522,7 @@ static void t_v31_artifacts() {
     std::vector<Source> srcs{Source{"t.asm", std::string(kToyMain) + kToyPeri}};
     std::string mf = r.buildManifestJson(srcs);
     check(mf.find("MicroISA-v31") != std::string::npos && mf.find("planning-default") != std::string::npos && mf.find("\"hash\"") != std::string::npos, "the manifest names the spec, the profile and carries hashes");
-    check(mf.find("\"unconfirmed\":[\"pc_width\",\"same_region\",\"placement\",\"layout\",\"descriptor_endian\",\"device_map\",\"alu\",\"events\",\"latency\"]") != std::string::npos, "the manifest lists the profile groups nobody has confirmed (planning-only results)", mf);
+    check(mf.find("\"unconfirmed\":[\"pc_width\",\"same_region\",\"placement\",\"eeprom\",\"layout\",\"descriptor_endian\",\"device_map\",\"alu\",\"events\",\"latency\"]") != std::string::npos, "the manifest lists the profile groups nobody has confirmed (planning-only results)", mf);
     check(r.buildManifestJson(srcs) == mf && Result(r).buildManifestJson(srcs) == mf, "the manifest is deterministic");
     Result bad = buildP(".main\nl: JMP nowhere\n", toy);
     check(bad.validationReportJson().find("\"ok\":false") != std::string::npos && bad.validationReportJson().find("E301") != std::string::npos, "validation.json carries the diagnostics");
@@ -916,6 +918,60 @@ static void t_call_rules() {
     check(pr.ok && pr.peri.codeSize == 3, "Peri inline expansion (2-byte body, final RET dropped, + 1-byte JMP = 3 bytes)", codes(pr) + std::to_string(pr.peri.codeSize));
 }
 
+// Readiness levels (spec v31 handoff 9.3): decided by what is confirmed, never by whether the program assembles.
+static void t_readiness() {
+    section("Readiness levels L0 / L1 / L2");
+    auto has = [](const Readiness& r, const std::string& id) { for (auto& i : r.missing) if (i.id == id) return true; return false; };
+    auto blocks = [](const Readiness& r, const std::string& id) { for (auto& i : r.missing) if (i.id == id) return i.blocks; return 0; };
+    Profile p;
+    Readiness r0 = readiness(p);
+    check(r0.level == 0 && std::string(readinessName(r0.level)) == "L0 structural", "the default profile is L0: nothing is confirmed");
+    check(has(r0, "alu") && blocks(r0, "alu") == 1 && has(r0, "latency") && blocks(r0, "latency") == 2 && blocks(r0, "events") == 2 && blocks(r0, "eeprom") == 1,
+          "encoding and placement groups block L1, the timing groups block L2");
+    check(!r0.missing.empty() && r0.missing.front().blocks == 1 && r0.missing.back().blocks == 2, "what blocks the next level is listed first");
+    check(has(r0, "fetch_time") && has(r0, "shared_waits"), "without the hardware parameters the fetch time is not counted, and the shared waits are never bounded");
+    // every group the table calls confirmable can be written in a profile (the loader and the table must not drift apart)
+    std::string all;
+    for (const ProfileGroup& g : profileGroups()) if (g.confirmable) all += (all.empty() ? "" : ", ") + g.name;
+    Profile pa;
+    std::vector<std::string> errs;
+    check(pa.load("confirmed = " + all + "\n", errs) && errs.empty(), "every confirmable group is accepted by 'confirmed = ...'", errs.empty() ? "" : errs[0]);
+    // L1: the encoding / placement / boot interface groups
+    Profile p1;
+    check(p1.load("confirmed = pc_width, same_region, placement, eeprom, layout, descriptor_endian, device_map\n", errs), "a profile with seven groups confirmed loads");
+    check(readiness(p1).level == 0 && readiness(p1).missing.front().id == "alu", "one encoding group missing (alu): still L0, and it is the first thing listed");
+    p1.confirmed.insert("alu");
+    Readiness r1 = readiness(p1);
+    check(r1.level == 1 && std::string(readinessName(1)) == "L1 binary-approved" && r1.missing.front().blocks == 2, "all eight confirmed: L1, and only timing is missing");
+    // L2 needs the timing groups, the fetch parameters measured, and a bound on the shared waits -- which the tools do not give yet
+    p1.confirmed.insert("latency");
+    p1.confirmed.insert("events");
+    SimParams sp;
+    Readiness r2 = readiness(p1, &sp);
+    check(r2.level == 1 && !has(r2, "fetch_time") && has(r2, "fetch.source") && has(r2, "fetch.read_mode") && has(r2, "i2c.stretch") && !has(r2, "frontend.dec_cycles"),
+          "with the parameters: the fetch time is counted, and the EEPROM fetch parameters must be measured");
+    std::string e;
+    for (const char* k : {"fetch.source", "fetch.read_mode", "fetch.transaction_overhead", "i2c.ack_delay", "i2c.stretch"}) sp.setStatus(k, "measured", e);
+    Readiness r3 = readiness(p1, &sp);
+    check(r3.level == 1 && r3.missing.size() == 1 && r3.missing[0].id == "shared_waits" && r3.missing[0].kind == "tool",
+          "everything confirmed and measured: still L1 -- the one thing left is the wait for the other sequencer, which the WCET does not bound",
+          std::to_string(r3.missing.size()));
+    SimParams fe;
+    fe.set("fetch.source", "frontend", e);
+    Readiness r4 = readiness(p1, &fe);
+    check(has(r4, "frontend.dec_cycles") && has(r4, "frontend.sram_latency") && !has(r4, "i2c.stretch"), "fetch.source = frontend: the frontend.* parameters are the ones to measure");
+    SimParams in;
+    in.set("fetch.read_mode", "instant", e);
+    Readiness r5 = readiness(p1, &in);
+    check(has(r5, "fetch.read_mode") && !has(r5, "fetch.source"), "fetch.read_mode = instant is a setting for watching, not the hardware: it blocks L2 by itself");
+    // the reports
+    check(readinessText(r0).find("readiness: L0 structural") == 0 && readinessText(r0).find("missing for L1 binary-approved:") != std::string::npos
+          && readinessText(r0).find("do not claim:") != std::string::npos, "the text says the level, what it allows and what is missing");
+    check(readinessJson(r1).find("{\"level\":1,\"name\":\"L1 binary-approved\"") == 0, "JSON form");
+    Result res = build(".main\nh: JMP h\n");
+    check(res.ok && res.validationReportJson().find("\"readiness\":{\"level\":0") != std::string::npos, "the validation report carries the level: a program that assembles is still L0");
+}
+
 static void t_wcet() {
     section("WCET and reachability");
     const std::string src =
@@ -932,6 +988,32 @@ static void t_wcet() {
         // MOV 1+2=3 (x2), ALU 1, BR.COND not taken 1, CSR WRITE8 1, CSR WRITE8 1 : the path through both writes is the longest
         check(r.wcet[0].bounded && r.wcet[0].cycles == 3 + 3 + 1 + 1 + 3 + 3, "work -> fin = 14 cycles on the longest path (MOV 3, MOV 3, ALU 1, BR 1, two CSR writes of 3)", std::to_string(r.wcet[0].cycles) + " " + r.wcet[0].note);
         check(!r.wcet[1].bounded, "loop -> fin is unbounded (polling loop)", r.wcet[1].note);
+    }
+    {   // Options::fetchCycles: the time to fetch each instruction is added to every path, and reported beside the execution
+        Options of = o;
+        of.fetchCycles = [](Domain, uint32_t) { return 100; };
+        Result rf = assemble(v, nullptr, of);
+        // work -> fin runs six instructions on its longest path (fin itself is not on it)
+        check(rf.ok && rf.wcet.size() == 2 && rf.wcet[0].cycles == 14 + 600 && rf.wcet[0].fetchCycles == 600, "with 100 cycles of fetching each: 14 executing + 600 fetching",
+              rf.wcet.size() == 2 ? std::to_string(rf.wcet[0].cycles) + " / " + std::to_string(rf.wcet[0].fetchCycles) : "");
+        check(rf.main.bytes == r.main.bytes, "the image does not depend on the fetch times");
+        bool keeps = rf.instrs.size() == r.instrs.size();
+        for (size_t i = 0; keeps && i < r.instrs.size(); i++) keeps = rf.instrs[i].cycles == r.instrs[i].cycles && rf.instrs[i].fetchCycles == 100 && r.instrs[i].fetchCycles == 0;
+        check(keeps, "InstrInfo::cycles stays the execution; fetchCycles is beside it (0 without the option)");
+        check(r.wcet[0].fetchCycles == 0 && r.map().find("fetching") == std::string::npos && rf.map().find("(14 executing + 600 fetching)") != std::string::npos,
+              "the map shows the two parts only when there is fetching");
+        // the worst path is chosen by the TOTAL: a short path whose instruction is slow to fetch wins over a longer one that is fast
+        Options ow = o;
+        ow.wcetQueries.clear();
+        ow.wcetQueries.push_back("a:z");
+        std::vector<Source> bv{Source{"t.asm", ".main\na: BR.COND PERI_RESULT_VALID, slow\n EXEC_CSR WRITE8 0x10, 1\n EXEC_CSR WRITE8 0x10, 2\n JMP z\nslow: EXEC_CSR WRITE8 0x10, 3\nz: JMP z\n"}};
+        Result plainB = assemble(bv, nullptr, ow);
+        uint32_t slowPc = 0;
+        for (auto& i : plainB.instrs) if (i.text.find(", 3") != std::string::npos) slowPc = i.pc;
+        ow.fetchCycles = [slowPc](Domain, uint32_t pc) { return pc == slowPc ? 1000 : 0; };
+        Result slowB = assemble(bv, nullptr, ow);
+        check(plainB.ok && plainB.wcet[0].cycles == 1 + 3 + 3 + 1 && slowB.ok && slowB.wcet[0].cycles == 1 + 3 + 1000 && slowB.wcet[0].fetchCycles == 1000,
+              "the worst path is the one with the largest total (executing + fetching)", std::to_string(plainB.wcet[0].cycles) + " / " + std::to_string(slowB.wcet[0].cycles));
     }
     // SoftRet: the return dispatch must not create loops that do not exist (call-string sensitive analysis)
     const std::string calls =
@@ -1254,6 +1336,7 @@ int main() {
     t_call_models();
     t_call_rules();
     t_wcet();
+    t_readiness();
     t_misc();
     t_dataflow();
     t_columns();

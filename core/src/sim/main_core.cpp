@@ -156,6 +156,7 @@ void Simulator::Impl::opMainMov(OpCtx& oc) {
         const int sr = mv.srcRegion, dr = mv.dstRegion;
         const int so = mv.srcOff, dof = mv.dstOff, len = mv.len;
         if (mv.rsv) { fail("fault_desc_reserved", "MainMoveDesc reserved bits are not zero"); return; }
+        if (sr > 8 || dr > 8) { fail("fault_desc_reserved", "MainMoveDesc region id " + std::to_string(sr > 8 ? sr : dr) + " is reserved (no such region)"); return; }
         const bool srcOk = sr == 0 || sr == 1 || sr == 2 || sr == 5 || sr == 6 || sr == 7 || sr == 8;
         const bool dstOk = dr == 0 || dr == 3 || dr == 4;                 // v31 5.1: MAIN_CSR_DATA_BUF is written only by EXEC_CSR READ8 / READ_BUF
         if (!srcOk) { fail("fault_mov_region", std::string("region ") + std::to_string(sr) + " cannot be a MOV source"); return; }
@@ -258,6 +259,10 @@ void Simulator::Impl::opMainAlu(OpCtx& oc) {
         emit([&](Event& e) { e.type = EventType::Issue; e.domain = 0; e.pc = pc; e.a = 1; e.what = it != instrAt[0].end() ? it->second->text : "ALU"; });
         m.out = nm.out;
         m.cmp = nm.cmp; m.zero = nm.zero; m.neg = nm.neg; m.carry = nm.carry; m.borrow = nm.borrow; m.ovs = nm.ovs; m.ov16 = nm.ov16;
+        // what the operation wrote, as every other instruction says it (the trace, the events, data watches on ALU_OUT / ALU_STATUS): a compare leaves
+        // ALU_OUT as it was and writes the status only
+        if (cls != 1) noteWrite("out", 0, 4);                                    // (class 1 = CMP)
+        noteWrite("status", 0, 4);
         latency = lat.aluOp(isMul);
 }
 
@@ -265,6 +270,7 @@ void Simulator::Impl::opMainAlu(OpCtx& oc) {
 void Simulator::Impl::stepMain() {
     MainState& m = st.m;
     const uint32_t pc = m.pc;
+    syncFetch();                                                                  // fetch through the region registers as they are now
     if (!fetchOk(Domain::Main, pc)) return;
     const uint8_t b = (uint8_t)img[0].u8(pc);
     OpCtx oc;
@@ -275,10 +281,11 @@ void Simulator::Impl::stepMain() {
     const auto& h = mainOps[b >> 6];
     if (!h) { raise(Domain::Main, pc, "fault_opcode", "opcode " + std::to_string(b >> 6) + " has no handler"); return; }
     const bool usesCsr = (b >> 6) == 0, usesXfer = (b >> 6) == 2 && xferContention && mainMoveFromSlot(b & 63);
-    if (gate(0, pc, usesCsr, usesXfer)) return;                                   // a shared resource is taken: not now
+    const bool usesFlag = flagPolicy != 0 && nextReadsFlag(0);
+    if (gate(0, pc, usesCsr, usesXfer, usesFlag)) return;                                   // a shared resource is taken: not now
     h(oc);
     if (m.faulted || oc.skipAdvance) return;
-    occupy(0, usesCsr, usesXfer, oc.latency);
+    occupy(0, usesCsr, usesXfer, usesFlag, oc.latency);
     m.pc = oc.next;
     m.readyAt = st.now + (Cycle)(oc.latency + fetchExtra[0]);
     m.instrs++;

@@ -28,6 +28,21 @@ struct DebugLocation {
     std::vector<asmcore::Frame> frames;                   // the CALL chain an expanded instruction came from, innermost last
 };
 
+// A problem found while debugging, on top of the build's messages: in the bytes the decoders fetch (A not a legal encoding, B a legal encoding
+// against a rule of the spec -- known as soon as debugging starts, before anything runs), or a fault when it ran (its class A / B / C:
+// C = the state at that moment). Each points at the source line of its instruction when there is one.
+struct RuntimeProblem {
+    char cls = 'A';                                       // 'A' 'B' 'C'
+    bool fault = false;                                   // false: seen by the decoder; true: the simulator faulted there
+    asmcore::Domain domain = asmcore::Domain::Main;
+    uint32_t pc = 0;
+    std::string code;                                     // D201 (A) / D205 (B) for the decoder; the fault code (fault_...) for a fault
+    std::string msg;
+    std::string instruction;                              // what the decoder made of the bytes
+    std::string file;                                     // "" when no source line is known (a burned image without its program)
+    int line = 0;
+};
+
 struct LineBreakpoint {
     std::string file;
     int line = 0;
@@ -47,11 +62,30 @@ public:
     // Starts debugging the newest build. Reads the environment file and the profile of the project. False (with `why`) if there is nothing
     // good to debug. The simulator starts asynchronously: wait for SimSession::loaded.
     bool start(std::string& why);
+    // The EEPROM the decoders fetch from: by default the one the build would burn; or a burned image (PREFIX.eeprom.bin with its .eeprom.json next to
+    // it -- e.g. read back from the board). The source still names things and is compared with what is fetched. Takes effect at the next start.
+    bool useEepromImage(const std::string& path, std::string& why);
+    void useBuildEeprom() { eeprom_.reset(); eepromPath_.clear(); }
+    const std::string& eepromImagePath() const { return eepromPath_; }
     // What a simulator for the newest build is made of: the program, the environment file text and the profile of the project (the parameters are
     // simParams().params()). False with `why` if there is nothing good to simulate. Used by start() and by the comparison runs.
     bool inputs(SnapshotPtr& program, std::string& env, asmcore::Profile& profile, std::string& why);
     bool environmentAndProfile(std::string& env, asmcore::Profile& profile, std::string& why);      // the project's environment file and profile, as inputs() reads them
     SimParamsStore& simParams() { return params_; }
+    // Parameters under the user's (they win): a bench's starting point that is not a change of the user's -- the UI tests pin the EEPROM fetch
+    // to no bus time here. Every simulator the debugger makes (debugging, the analysis run, auto debug) gets them.
+    void setBaseParams(const asmcore::SimParams& p) { base_ = p; ws_.setBuildParams(effectiveParams()); }
+    const asmcore::SimParams& baseParams() const { return base_; }
+    asmcore::SimParams effectiveParams() const;
+    // Where the decoders fetch from when the project's parameters do not say (fetch.source is not set in its .simparams): "eeprom" -- every
+    // instruction is read from the I2C EEPROM, as the hardware was described -- or "frontend" -- boot loads the ROM into the program SRAM and the
+    // Frontends read that, as spec v31 has it. A setting of the user (sim.fetch_default, "eeprom" when it was never chosen), not of a project: it is
+    // no change of the project's parameters. False for any other name. A project that sets fetch.source itself is not touched.
+    bool setFetchDefault(const std::string& source);
+    const std::string& fetchDefault() const { return fetchDefault_; }
+    bool projectSetsFetchSource() const { return params_.params().isSet("fetch.source"); }
+    std::string effectiveFetchSource() const { return effectiveParams().text("fetch.source"); }      // what the simulator and the builds really use
+    Signal<> fetchDefaultChanged;
     // The recent past of the session (both sequencers, events, bus transfers ...): what the time line shows, running or stopped. Holds the last `trace.rows`
     // instructions (a setting, 60000 by default).
     const TraceRing& trace() const { return trace_; }
@@ -72,6 +106,8 @@ public:
     void stepInto() { session_.step(focus_); }
     void stepOver() { session_.stepOver(focus_); }
     void stepOut() { session_.stepOut(focus_); }
+    // One ISA cycle (or `cycles`) and stop, whatever the sequencers are doing: what shows the Frontend going through its states and boot loading the SRAM.
+    void stepCycles(asmcore::sim::Cycle cycles = 1);
     // Runs to the first address of the line (in the focused sequencer if the line has code in both). False if the line has no code.
     bool runToLine(const std::string& file, int line, std::string& why);
     // Auto debug: the newest build is run in a simulator of its own at full speed (with the parameters of the Simulator page) and searched for what is wrong
@@ -107,6 +143,10 @@ public:
     std::string instructionText(asmcore::Domain d) const;  // the instruction that sequencer is about to execute ("" if unknown)
     DebugLocation locationOf(asmcore::Domain d, uint32_t pc) const;
     DebugLocation locationForPc(asmcore::Domain d, uint32_t pc) const;   // the same, also without a session (the newest build is used then)
+    // The problems found while debugging (see RuntimeProblem): the decoder's for the program being debugged, then the faults. Empty without a session.
+    const std::vector<RuntimeProblem>& runtimeProblems() const { return runtime_; }
+    // ...as messages of one file, for the editor (wavy underline, gutter mark, tooltip)
+    std::vector<asmcore::Diagnostic> runtimeDiagnosticsFor(const std::string& file) const;
     // Where the user should be taken after `stop`: the sequencer that caused it.
     DebugLocation stopLocation(const SimUpdate& u) const;
     SimSession& session() { return session_; }
@@ -116,14 +156,22 @@ public:
     Signal<> traceChanged;                                 // the history grew, was cut or wound back (before `updated` of the same update)
     Signal<const SimUpdate&> updated;                      // the session's updates, after the debugger has processed them
     Signal<const SimUpdate&, const DebugLocation&> stopped;   // a command finished: why, and where the user should look
+    Signal<> runtimeProblemsChanged;                       // runtimeProblems() changed (before `updated` of the same update)
 
 private:
     SnapshotPtr programForMapping() const;
     std::vector<BreakpointSpec> specs(std::vector<size_t>* owner = nullptr) const;
     void pushBreakpoints();
     void onUpdate(const SimUpdate& u);
+    void collectRuntimeProblems(const SimUpdate& u);
+    std::vector<RuntimeProblem> runtime_;
+    std::string runtimeKey_;
 
     SimParamsStore params_;
+    asmcore::SimParams base_;
+    std::string fetchDefault_ = "eeprom";
+    std::shared_ptr<const std::pair<std::vector<uint8_t>, asmcore::EepromMap>> eeprom_;
+    std::string eepromPath_;
     SimSession& session_;
     Workspace& ws_;
     Settings* settings_;

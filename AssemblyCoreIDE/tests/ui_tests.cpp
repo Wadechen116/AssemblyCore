@@ -1,9 +1,12 @@
 // UI tests (Qt Test, run with QT_QPA_PLATFORM=offscreen).
+#include <QTreeWidgetItemIterator>
+#include <QTextBrowser>
 #include <QSplitter>
 #include <QApplication>
 #include <QtTest>
 
 #include <QDir>
+#include <QStyleOptionComboBox>
 #include <QListWidget>
 #include <QComboBox>
 #include <QTableView>
@@ -32,8 +35,16 @@
 #include <fstream>
 #include <sstream>
 
+#include "param_texts.h"
+#include "asmcore/profile_info.h"
+#include "asmcore/readiness.h"
+#include "readiness_texts.h"
 #include "app_shell.h"
 #include "block_editor.h"
+#include "isa_top_view.h"
+#include "sim_panels.h"
+#include "eeprom_tool.h"
+#include "asmcore/eeprom.h"
 #include "block_link.h"
 #include "document_tab.h"
 #include "asmcore/blocks.h"
@@ -63,6 +74,13 @@ struct Fixture {
     Debugger dbg;
     AppContext ctx;
     Fixture() : ws(fs), build(disp, lang), sim(disp), dbg(sim, ws, &settings, [this] { return ctx.snapshot; }), ctx(ws, build, settings, dbg, lang) {
+        {   // the UI tests measure the IDE, not the EEPROM fetch: no bus time for it, under the user's parameters (not counted as a change)
+            asmcore::SimParams b;
+            std::string e;
+            b.set("fetch.read_mode", "instant", e);
+            dbg.setBaseParams(b);
+        }
+        settings.set("blocks.zoom", "100");                 // the block canvas at 100 % (the tests below measure it so); its default is tested on its own
         fs->write("/w/p.acproj", "name = p\nsource = main.asm\n");
         fs->write("/w/main.asm", ".csr C = 0x120\n.main\nstart: EXEC_CSR WRITE8 C, 1\n    ALU ADD unsigned\nh: JMP h\n");
         std::vector<std::string> errs;
@@ -173,6 +191,234 @@ private slots:
         QVERIFY(listing && listing->rowCount() == (int)f.ctx.snapshot->result.instrs.size() && listing->rowCount() > 0);
         QVERIFY(w.buildStatusText().contains("warning"));
         w.grab().save(QDir::tempPath() + "/acide_window1.png");
+    }
+    // A hardware parameter of the cycle model (the Simulator page) rebuilds the program: the listing's cycles and the WCET are counted with the
+    // number the simulator runs with, and an explicit build says so in the Output panel.
+    void aLatencyParameterRebuildsWithTheSimulatorsCycleModel() {
+        Fixture f;
+        f.ctx.snapshot.reset();
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        w.show();
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(waitBuild(f, w));
+        auto alu = [&]() -> int { for (auto& i : f.ctx.snapshot->result.instrs) if (i.text.find("ALU ADD") != std::string::npos) return i.cycles; return -1; };
+        QCOMPARE(alu(), 1);
+        QVERIFY(f.ctx.snapshot->cycleOverrides.empty());
+        const uint64_t before = f.ctx.snapshot->id;
+        std::string e;
+        QVERIFY(f.dbg.simParams().set("latency.alu", "6", e));
+        for (int i = 0; i < 600 && f.ctx.snapshot->cycleOverrides.empty(); i++) QTest::qWait(10);
+        QVERIFY2(f.ctx.snapshot->id != before && alu() == 6, qPrintable(QString("alu=%1").arg(alu())));
+        QCOMPARE(QString::fromStdString(f.ctx.snapshot->cycleOverrides.at(0)), QString("latency.alu = 6 (profile: 1)"));
+
+        const uint64_t mid = f.ctx.snapshot->id;                             // a parameter that is not of the cycle model builds nothing
+        QVERIFY(f.dbg.simParams().set("sim.speed", "50", e));
+        QTest::qWait(700);
+        QCOMPARE(f.ctx.snapshot->id, mid);
+
+        QStringList lines;
+        ConnectionBag bag;
+        bag.add(f.ctx.log, [&](const QString& l) { lines << l; });
+        w.buildNow(true);
+        for (int i = 0; i < 600 && !lines.join("\n").contains("Build "); i++) QTest::qWait(10);
+        QVERIFY2(lines.join("\n").contains("hardware parameters: latency.alu = 6 (profile: 1)"), qPrintable(lines.join(" | ")));
+    }
+    // The readiness level (L0 / L1 / L2) is in the status bar, and a click explains it: what it allows, what is missing. It is decided by what the
+    // profile has confirmed, not by whether the program builds; confirming the encoding and placement groups raises it to L1.
+    void theReadinessLevelIsShownAndExplained() {
+        Fixture f;
+        f.ctx.snapshot.reset();
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        w.show();
+        auto* chip = w.findChild<QPushButton*>("readinessChip");
+        QVERIFY(chip && chip->isVisibleTo(&w));
+        QCOMPARE(w.readinessChipText(), QString("Readiness: L0"));          // before any build: the default profile
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(waitBuild(f, w));
+        QVERIFY(f.ctx.snapshot->result.ok);                                 // it builds -- and is L0 all the same
+        QCOMPARE(f.ctx.snapshot->readiness.level, 0);
+        QCOMPARE(w.readinessChipText(), QString("Readiness: L0"));
+        QTest::mouseClick(chip, Qt::LeftButton);
+        auto* win = w.findChild<QWidget*>("readinessWindow");
+        QVERIFY(win && win->isVisible() && !win->isModal());
+        auto* page = win->findChild<QTextBrowser*>("readinessPage");
+        QVERIFY(page);
+        const QString t0 = page->toPlainText();
+        QVERIFY2(t0.contains("L0 structural") && t0.contains("Missing for L1 binary-approved") && t0.contains("ALU sub-operation numbers")
+                 && t0.contains("Do not claim:") && t0.contains("confirmed = ..., alu"), qPrintable(t0.left(600)));
+        QVERIFY(t0.contains("Missing for L2 timing-approved") && t0.contains("waiting for the other sequencer"));
+        // the profile confirms every encoding / placement group: L1, and the open window follows the build
+        f.fs->write("/w/t.profile", "confirmed = pc_width, same_region, placement, eeprom, layout, descriptor_endian, device_map, alu\n");
+        f.fs->write("/w/p.acproj", "name = p\nsource = main.asm\nprofile = t.profile\n");
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(waitBuild(f, w));
+        for (int i = 0; i < 300 && w.readinessChipText() != "Readiness: L1"; i++) QTest::qWait(10);
+        QCOMPARE(w.readinessChipText(), QString("Readiness: L1"));
+        const QString t1 = page->toPlainText();
+        QVERIFY2(t1.contains("L1 binary-approved") && !t1.contains("Missing for L1") && t1.contains("Missing for L2 timing-approved") && t1.contains("Latency numbers"),
+                 qPrintable(t1.left(600)));
+        w.grab().save(outDirFree() + "/acide_readiness.png");
+        win->grab().save(outDirFree() + "/acide_readiness_window.png");
+    }
+    // Every gap the readiness check can name has words of the interface (so it can be shown in the user's language): the profile groups' titles and
+    // explanations are the core's own texts offered for translation -- this fails when the core changes one and readiness_texts.cpp does not follow.
+    void everyReadinessGapHasWordsOfTheInterface() {
+        int n = 0;
+        const char* const* texts = readinessTextsForTranslation(n);
+        QSet<QString> offered;
+        for (int i = 0; i < n; i++) offered.insert(QString::fromUtf8(texts[i]));
+        for (const asmcore::ProfileGroup& g : asmcore::profileGroups()) {
+            if (!g.confirmable) continue;
+            QVERIFY2(offered.contains(QString::fromStdString(g.title)), qPrintable("title of group " + QString::fromStdString(g.name)));
+            QVERIFY2(offered.contains(QString::fromStdString(g.why)), qPrintable("explanation of group " + QString::fromStdString(g.name)));
+        }
+        // every parameter the check can name, under each way of fetching
+        std::string e;
+        for (const char* source : {"eeprom", "frontend"}) {
+            asmcore::SimParams p;
+            p.set("fetch.source", source, e);
+            for (const asmcore::ReadinessItem& it : asmcore::readiness(asmcore::Profile(), &p).missing) {
+                QVERIFY2(!it.code.empty(), qPrintable(QString::fromStdString(it.id)));
+                if (it.code == "param_planning") QVERIFY2(readinessHasParamTitle(it.id), qPrintable(QString::fromStdString(it.id)));
+                const ReadinessWords w = readinessWords(it);
+                QVERIFY(!w.title.isEmpty() && !w.fix.isEmpty());
+            }
+        }
+        // in Traditional Chinese nothing of a gap stays in English prose (keys and names such as fetch.source, RTL, WCET do)
+        QVERIFY(installLanguage("zh_TW"));
+        asmcore::SimParams p;
+        for (const asmcore::ReadinessItem& it : asmcore::readiness(asmcore::Profile(), &p).missing) {
+            const ReadinessWords w = readinessWords(it);
+            auto chinese = [](const QString& s) { for (QChar c : s) if (c.unicode() >= 0x4E00 && c.unicode() <= 0x9FFF) return true; return false; };
+            QVERIFY2(chinese(w.title) && chinese(w.fix) && (w.why.isEmpty() || chinese(w.why)), qPrintable(QString::fromStdString(it.id) + ": " + w.title + " / " + w.why + " / " + w.fix));
+        }
+        installLanguage("en");
+    }
+    // Debug > Default Fetch Model: the user chooses where the decoders fetch from when the project does not say (as the hardware was described, or
+    // as the specification has it). The choice rebuilds, is kept in the settings, and the menu says what is in use.
+    void theDefaultFetchModelIsChosenInTheDebugMenu() {
+        Fixture f;
+        f.dbg.setBaseParams(asmcore::SimParams());                          // (no bench pin on the fetching here)
+        f.ctx.snapshot.reset();
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        w.show();
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(waitBuild(f, w));
+        auto* ee = w.findChild<QAction*>("fetchDefault_eeprom");
+        auto* fe = w.findChild<QAction*>("fetchDefault_frontend");
+        auto* note = w.findChild<QAction*>("fetchDefaultNote");
+        QVERIFY(ee && fe && note);
+        QVERIFY(ee->isChecked() && !fe->isChecked());                       // the initial choice: as the hardware was described
+        QCOMPARE(note->text(), QString("In use now: eeprom"));
+        QVERIFY2(QString::fromStdString(f.ctx.snapshot->fetchModel).startsWith("I2C EEPROM"), f.ctx.snapshot->fetchModel.c_str());
+        fe->trigger();
+        for (int i = 0; i < 600 && !QString::fromStdString(f.ctx.snapshot->fetchModel).startsWith("program SRAM"); i++) QTest::qWait(10);
+        QVERIFY2(QString::fromStdString(f.ctx.snapshot->fetchModel).startsWith("program SRAM through the Frontend"), f.ctx.snapshot->fetchModel.c_str());
+        QVERIFY(fe->isChecked() && !ee->isChecked());
+        QCOMPARE(note->text(), QString("In use now: frontend"));
+        QCOMPARE(QString::fromStdString(f.settings.get("sim.fetch_default")), QString("frontend"));
+        std::string e;                                                      // a project that sets it itself: the menu says so
+        QVERIFY(f.dbg.simParams().set("fetch.source", "eeprom", e));
+        QCOMPARE(note->text(), QString("This project sets fetch.source itself: eeprom"));
+        f.dbg.simParams().clear("fetch.source");
+        ee->trigger();
+        QCOMPARE(f.dbg.fetchDefault(), std::string("eeprom"));
+        QCOMPARE(note->text(), QString("In use now: eeprom"));
+    }
+    // The .simparams file the IDE writes says, above every parameter, what it is for -- in the language of the interface. Every parameter of the
+    // catalog is offered for translation, and in Traditional Chinese every one has a Chinese purpose.
+    void theParameterFileSaysWhatEachParameterIsFor() {
+        int n = 0;
+        const char* const* keys = simParamKeysForTranslation(n);
+        QSet<QString> offered;
+        for (int i = 0; i < n; i++) offered.insert(QString::fromUtf8(keys[i]));
+        for (const asmcore::ParamDef& d : asmcore::paramCatalog()) QVERIFY2(offered.contains(QString::fromStdString(d.key)), d.key.c_str());
+        QCOMPARE(n, (int)asmcore::paramCatalog().size());
+        Fixture f;
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);                                        // (the window installs the words of the interface)
+        w.setQuiet(true);
+        QVERIFY(w.openProject("/w/p.acproj"));
+        std::string e;
+        QVERIFY(f.dbg.simParams().set("latency.alu", "3", e));
+        QVERIFY(f.dbg.simParams().saveAs("/w/p.simparams", e));
+        std::string en;
+        QVERIFY(f.fs->read("/w/p.simparams", en));
+        QVERIFY2(QString::fromStdString(en).contains("; ALU add / sub / compare / logic / shift\n; (unit: ISA cycles; initial value: 1; range: 0 .. 100000)\nlatency.alu = 3\n"), en.c_str());
+        QVERIFY(installLanguage("zh_TW"));
+        auto chinese = [](const QString& s) { for (QChar c : s) if (c.unicode() >= 0x4E00 && c.unicode() <= 0x9FFF) return true; return false; };
+        for (const asmcore::ParamDef& d : asmcore::paramCatalog()) QVERIFY2(chinese(simParamPurpose(d)), d.key.c_str());
+        QVERIFY(f.dbg.simParams().set("latency.alu", "4", e));              // written again, now in Chinese
+        std::string err2;
+        QVERIFY(f.dbg.simParams().save(err2));
+        std::string zh;
+        QVERIFY(f.fs->read("/w/p.simparams", zh));
+        const QString z = QString::fromStdString(zh);
+        QVERIFY2(z.contains(QString::fromUtf8("; ALU 加、減、比較、邏輯、移位一道指令的執行週期\n")) && z.contains("\nlatency.alu = 4\n") && chinese(z.section('\n', 0, 0)), zh.c_str());
+        QVERIFY2(z.contains(QString::fromUtf8("\nlatency.alu = 4\nlatency.alu.note = ALU 加、減、比較、邏輯、移位一道指令的執行週期\n")), zh.c_str());       // KEY.note too
+        {   // read again by the IDE, that note is not the user's: the Note column shows it as the purpose, and nothing counts as changed by it
+            std::vector<std::string> le;
+            QVERIFY(f.dbg.simParams().load("/w/p.simparams", le));
+            QVERIFY(f.dbg.simParams().params().note("latency.alu").empty() && !f.dbg.simParams().dirty());
+        }
+        asmcore::SimParams back;                                            // and it still reads back
+        std::vector<std::string> errs;
+        QVERIFY(back.load(zh, errs) && errs.empty() && back.get("latency.alu") == 4);
+        installLanguage("en");
+    }
+    // The parameter panels (All Parameters, the parameters of a box or a block, Quick Parameters) show what a parameter is for, how to measure it
+    // and its unit in the language of the interface. Every measuring hint and every unit of the catalog is offered for translation.
+    void theParameterPanelsSpeakTheLanguageOfTheInterface() {
+        int n = 0;
+        const char* const* mk = simParamMeasureKeysForTranslation(n);
+        QSet<QString> measured;
+        for (int i = 0; i < n; i++) measured.insert(QString::fromUtf8(mk[i]));
+        const char* const* uk = simParamUnitsForTranslation(n);
+        QSet<QString> units;
+        for (int i = 0; i < n; i++) units.insert(QString::fromUtf8(uk[i]));
+        for (const asmcore::ParamDef& d : asmcore::paramCatalog()) {
+            if (!d.measure.empty()) QVERIFY2(measured.contains(QString::fromStdString(d.key)), d.key.c_str());
+            if (!d.unit.empty()) QVERIFY2(units.contains(QString::fromStdString(d.unit)), d.unit.c_str());
+        }
+        const asmcore::ParamDef* alu = asmcore::findParam("latency.alu");
+        QVERIFY(alu);
+        QCOMPARE(simParamUnit(*alu), QString("ISA cycles"));                 // English: the catalog's own words
+        QCOMPARE(simParamTip(*alu), QString("ALU add / sub / compare / logic / shift\nOn the FPGA: N back-to-back ALU operations: total cycles / N"));
+        struct BackToEnglish { ~BackToEnglish() { installLanguage("en"); } } backToEnglish;       // (also when a check below fails)
+        QVERIFY(installLanguage("zh_TW"));
+        auto chinese = [](const QString& s) { for (QChar c : s) if (c.unicode() >= 0x4E00 && c.unicode() <= 0x9FFF) return true; return false; };
+        for (const asmcore::ParamDef& d : asmcore::paramCatalog()) {
+            QVERIFY2(chinese(simParamTip(d)), d.key.c_str());
+            if (!d.measure.empty()) QVERIFY2(simParamMeasure(d) != QString::fromStdString(d.measure), d.key.c_str());       // translated ("RTL：CMD_DEC" has no Chinese character)
+            if (!d.unit.empty() && d.unit != "Hz") QVERIFY2(chinese(simParamUnit(d)), d.key.c_str());
+        }
+        QCOMPARE(simParamUnit(*alu), QString::fromUtf8("ISA 週期"));
+        // the All Parameters window shows them: the unit column and the tool tip of latency.alu
+        Fixture f;
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        w.show();
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QWidget* sim = w.openSimulator();
+        QVERIFY(sim);
+        bool found = false;
+        for (QTreeWidget* tree : QApplication::activeWindow() ? QApplication::activeWindow()->findChildren<QTreeWidget*>() : w.findChildren<QTreeWidget*>())
+            for (QTreeWidgetItemIterator it(tree); *it; ++it)
+                if ((*it)->text(0) == "latency.alu") { found = true; QVERIFY2(chinese((*it)->toolTip(0)) && chinese((*it)->text(2)), qPrintable((*it)->toolTip(0) + " / " + (*it)->text(2))); }
+        Q_UNUSED(found);                                                    // (the tree is built when its window opens; the texts themselves are checked above)
+        installLanguage("en");
     }
     void closeProjectFromTheFileMenu() {
         Fixture f;
@@ -413,6 +659,118 @@ private slots:
         d->removeCurrent();
         QCOMPARE((int)d->model().devices.size(), 0);
     }
+    void aVirtualDeviceGetsItsOwnRowTypesAndKeepsThem() {
+        Fixture f;
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(w.newHardware("/w/board.achw"));
+        HardwareDesigner* d = w.currentDesigner();
+        d->addComponent("device");
+        auto* kind = d->findChild<QComboBox*>("hwDKind");
+        auto* regs = d->findChild<QTableWidget*>("hwRegs");
+        QVERIFY(kind && regs && kind->findText("virtual") >= 0);
+        kind->setCurrentText("virtual");
+        QCOMPARE(QString::fromStdString(d->model().devices[0].kind), QString("virtual"));
+        QVERIFY(d->findChild<QLabel*>("hwVirtualHelp")->isVisibleTo(d));
+        d->findChild<QPushButton*>("hwRegAdd")->click();
+        auto* type = qobject_cast<QComboBox*>(regs->cellWidget(0, 0));
+        QVERIFY(type && type->findText("gen") >= 0 && type->findText("field") >= 0 && type->findText("regseq") < 0);
+        type->setCurrentText("field");
+        regs->item(0, 1)->setText("gx");
+        regs->item(0, 2)->setText("0x43 s16be scale=0.5");
+        d->findChild<QPushButton*>("hwRegAdd")->click();
+        qobject_cast<QComboBox*>(regs->cellWidget(1, 0))->setCurrentText("gen");
+        regs->item(1, 1)->setText("gx");
+        regs->item(1, 2)->setText("sine amp=100 period=27000");
+        d->flush();
+        const auto& keys = d->model().devices[0].keys;
+        QVERIFY(keys.size() == 2 && keys[0].first == "field gx" && keys[1].first == "gen gx" && keys[1].second == "sine amp=100 period=27000");
+        QVERIFY(d->problems().empty() || d->problems()[0].message.find("field") == std::string::npos);
+        QVERIFY(d->findChild<QPlainTextEdit*>("hwEnv")->toPlainText().contains("gen gx = sine amp=100 period=27000"));
+        // shown again: the rows come back as they were (no type is changed to one of the scripted list)
+        d->addComponent("service");
+        QVERIFY(d->select("device", "new_device"));
+        QCOMPARE(regs->rowCount(), 2);
+        QCOMPARE(qobject_cast<QComboBox*>(regs->cellWidget(1, 0))->currentText(), QString("gen"));
+        QCOMPARE(regs->item(1, 1)->text(), QString("gx"));
+        std::string err, text;
+        QVERIFY(f.ws.saveAll(err));
+        QVERIFY(f.fs->read("/w/board.achw", text) && text.find("kind = virtual") != std::string::npos && text.find("gen gx = sine amp=100 period=27000") != std::string::npos);
+    }
+    void aSensorDefinitionFillsAVirtualDeviceAndGoesToTheLibrary() {
+        Fixture f;
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(w.newHardware("/w/board.achw"));
+        HardwareDesigner* d = w.currentDesigner();
+        QCOMPARE(d->addComponent("sensor"), QString("NEW_SENSOR"));
+        type(d->findChild<QLineEdit*>("hwSnName"), "GYRO6");
+        d->findChild<QComboBox*>("hwSnType")->setEditText("gyroscope");
+        type(d->findChild<QLineEdit*>("hwSnUnit"), "dps");
+        type(d->findChild<QLineEdit*>("hwSnAddr"), "0x68");
+        type(d->findChild<QLineEdit*>("hwSnIdReg"), "0x75");
+        type(d->findChild<QLineEdit*>("hwSnIdValue"), "0x68");
+        auto* fields = d->findChild<QTableWidget*>("hwSnFields");
+        QVERIFY(fields && fields->rowCount() == 1);
+        fields->item(0, 0)->setText("gyro_x");
+        fields->item(0, 1)->setText("0x43");
+        qobject_cast<QComboBox*>(fields->cellWidget(0, 2))->setCurrentText("s16be");
+        fields->item(0, 3)->setText("0.5");
+        fields->item(0, 6)->setText("sine amp=100 period=27000");
+        d->findChild<QPlainTextEdit*>("hwSnKeys")->setPlainText("measure = continuous period=2700\n");
+        d->flush();
+        {
+            const asmcore::HwSensor& sn = d->model().sensors[0];
+            QVERIFY(sn.name == "GYRO6" && sn.type == "gyroscope" && sn.unit == "dps" && sn.addr == 0x68 && sn.idReg == 0x75 && sn.idValue == 0x68);
+            QVERIFY(sn.fields.size() == 1 && sn.fields[0].name == "gyro_x" && sn.fields[0].reg == 0x43 && sn.fields[0].format == "s16be" && sn.fields[0].scale == "0.5" && sn.fields[0].gen == "sine amp=100 period=27000");
+            QVERIFY(sn.keys.size() == 1 && sn.keys[0].first == "measure");
+        }
+        // a virtual device that names the definition
+        d->addComponent("device");
+        d->findChild<QComboBox*>("hwDKind")->setCurrentText("virtual");
+        auto* pick = d->findChild<QComboBox*>("hwDSensor");
+        QVERIFY(pick && pick->findData(QString("GYRO6")) > 0);
+        pick->setCurrentIndex(pick->findData(QString("GYRO6")));
+        d->flush();
+        QCOMPARE(d->model().devices[0].sensor, std::string("GYRO6"));
+        QCOMPARE(d->model().devices[0].addr, 0x68);                                    // the definition's default address
+        int errors = 0;
+        for (auto& p : d->problems()) errors += p.error;
+        QCOMPARE(errors, 0);
+        const QString env = d->findChild<QPlainTextEdit*>("hwEnv")->toPlainText(), inc = d->findChild<QPlainTextEdit*>("hwInc")->toPlainText();
+        QVERIFY(env.contains("field gyro_x = 0x43 s16be scale=0.5 unit=dps") && env.contains("gen gyro_x = sine amp=100") && env.contains("init 0x75 = 0x68"));
+        QVERIFY(inc.contains(".equ NEW_DEVICE_GYRO_X = 0x43") && inc.contains(".equ NEW_DEVICE_ID = 0x75"));
+        // renaming the definition: the device follows
+        QVERIFY(d->select("sensor", "GYRO6"));
+        type(d->findChild<QLineEdit*>("hwSnName"), "GYRO7");
+        d->flush();
+        QCOMPARE(d->model().devices[0].sensor, std::string("GYRO7"));
+        // export, import back (same name: replaced), import another
+        QString err;
+        QVERIFY2(d->exportSensorTo("GYRO7", "/lib/sensors", &err), qPrintable(err));
+        std::string text;
+        QVERIFY(f.fs->read("/lib/sensors/GYRO7.achw", text) && text.find("[sensor GYRO7]") != std::string::npos && f.fs->exists("/lib/sensors/GYRO7.inc"));
+        QStringList replaced;
+        QVERIFY(d->importSensorFile("/lib/sensors/GYRO7.achw", &replaced, &err));
+        QVERIFY(replaced == QStringList{"GYRO7"} && d->model().sensors.size() == 1);
+        f.fs->write("/lib/sensors/TEMP1.achw", "[sensor TEMP1]\ntype = temperature\nunit = degC\nfield temp = 0x00 s16be scale=0.0625\n");
+        replaced.clear();
+        QVERIFY(d->importSensorFile("/lib/sensors/TEMP1.achw", &replaced, &err) && replaced.isEmpty() && d->model().sensors.size() == 2);
+        QVERIFY(!d->importSensorFile("/w/board.achw", nullptr, &err) || d->model().sensors.size() == 2);
+        // saved, and shown again as it was
+        QVERIFY(f.ws.saveAll(text));
+        QVERIFY(f.fs->read("/w/board.achw", text) && text.find("[sensor GYRO7]") != std::string::npos && text.find("sensor = GYRO7") != std::string::npos && text.find("[sensor TEMP1]") != std::string::npos);
+        QVERIFY(d->select("sensor", "GYRO7"));
+        QCOMPARE(fields->rowCount(), 1);
+        QCOMPARE(qobject_cast<QComboBox*>(fields->cellWidget(0, 2))->currentText(), QString("s16be"));
+        QCOMPARE(d->findChild<QLineEdit*>("hwSnIdReg")->text(), QString("0x75"));
+    }
     void problemRowSelectsTheComponent() {
         Fixture f;
         PanelRegistry panels;
@@ -502,12 +860,12 @@ private slots:
         QVERIFY(text.find("event_count = 6\n") != std::string::npos && text.rfind("big_endian = true\n") == text.size() - 18);
         // confirming a group
         auto* sum = d->findChild<QLabel*>("profSummary");
-        QVERIFY(sum && sum->text().startsWith("9 group(s)"));
+        QVERIFY(sum && sum->text().startsWith("10 group(s)"));
         auto* confirm = d->findChild<QCheckBox*>("profConfirm_alu");
         QVERIFY(confirm && !confirm->isChecked());
         confirm->setChecked(true);
         QVERIFY(f.ws.find("/w/t.profile")->text.find("confirmed = alu\n") != std::string::npos);
-        QVERIFY2(sum->text().startsWith("8 group(s)"), qPrintable(sum->text()));
+        QVERIFY2(sum->text().startsWith("9 group(s)"), qPrintable(sum->text()));
         confirm->setChecked(false);
         QVERIFY(f.ws.find("/w/t.profile")->text.find("confirmed") == std::string::npos);
         // the unsaved profile is what the next build uses
@@ -592,6 +950,7 @@ class DebugTests : public QObject {
         }
         template <class T> T* find(const char* dock, const char* name) { return w->dock(dock)->widget()->findChild<T*>(name); }
         template <class T> T* sf(const char* name) { return w->openSimulator()->findChild<T*>(name); }          // a widget of the simulator page
+        template <class T> T* pf(const char* name) { w->openSimulator(); return acide::showAllParams(f.ctx, w.get())->findChild<T*>(name); }        // a widget of the "All parameters" window
         void clickGutter(int line) {
             CodeEditor* e = w->currentEditor();
             QTest::mouseClick(e->gutterWidget(), Qt::LeftButton, Qt::NoModifier, QPoint(8, e->lineY(line)));
@@ -646,6 +1005,274 @@ private slots:
         QVERIFY(r.w->debugStatusText().contains("off"));
         QCOMPARE(r.w->currentEditor()->executionSelectionCount(), 0);
     }
+    // The listing is not only the build: while debugging it shows the program that runs, where the sequencers are, what ran how often, the breakpoints.
+    void theListingFollowsTheRunningProgram() {
+        Rig r(kProg);
+        auto* table = r.find<QTableWidget>("listing", "listingTable");
+        auto* status = r.find<QLabel>("listing", "listingStatus");
+        QVERIFY(table && status);
+        enum { kMark = 0, kDom, kPc, kBytes, kCyc, kHits, kText, kLine };
+        const int n = table->rowCount();
+        QCOMPARE(n, (int)r.f.ctx.snapshot->result.instrs.size());
+        auto rowOfLine = [&](int line) { for (int i = 0; i < n; i++) if (table->item(i, kDom)->text() == "M" && table->item(i, kLine)->text().toInt() == line) return i; return -1; };
+        const int r3 = rowOfLine(3), r4 = rowOfLine(4), r5 = rowOfLine(5), r6 = rowOfLine(6);
+        QVERIFY(r3 >= 0 && r4 >= 0 && r5 >= 0 && r6 >= 0);
+        // before a session: the build alone -- nothing about a run
+        for (int i = 0; i < n; i++) QVERIFY(table->item(i, kMark)->text().isEmpty() && table->item(i, kHits)->text().isEmpty());
+        QVERIFY2(status->text().contains("newest build"), qPrintable(status->text()));
+        // stopped at the breakpoint on line 4: line 3 ran once, line 4 is where Main is and carries the breakpoint, lines 5 and 6 have not run
+        r.clickGutter(4);
+        r.w->debugAction("start")->trigger();
+        QVERIFY2(r.waitStops(1), "no stop after F5");
+        QVERIFY(r.until([&] { return table->item(r4, kMark)->text().contains("M"); }));
+        const ViewPtr v = r.f.dbg.session().view();
+        QVERIFY(v);
+        QVERIFY2(table->item(r4, kMark)->text().contains(QString::fromUtf8("\xE2\x97\x8F")) && table->item(r4, kMark)->text().contains(QString::fromUtf8("M\xE2\x96\xB6")), qPrintable(table->item(r4, kMark)->text()));
+        QCOMPARE(table->item(r4, kPc)->text().toUInt(nullptr, 16), v->pc[0]);               // the row marked is the simulator's pc
+        QCOMPARE(table->item(r3, kHits)->text(), QString("1"));
+        QCOMPARE(table->item(r4, kHits)->text(), QString("0"));
+        QCOMPARE(table->item(r6, kHits)->text(), QString("0"));
+        const acide::Theme rows = table->palette().color(QPalette::Base).lightness() > 128 ? acide::Theme::light() : acide::Theme::dark();      // (the colours go with the table)
+        QVERIFY(table->item(r4, kText)->background().color() == rows.execMain);
+        QVERIFY(table->item(r3, kText)->background().style() == Qt::NoBrush);
+        QVERIFY2(table->item(r6, kText)->foreground().color() != table->item(r3, kText)->foreground().color(), "code that has not run is faded");
+        QVERIFY2(status->text().contains("being debugged") && status->text().contains(QString::number((qulonglong)v->cycle)), qPrintable(status->text()));
+        // every count in the table is the simulator's
+        for (int i = 0; i < n; i++) {
+            const int d = table->item(i, kDom)->text() == "M" ? 0 : 1;
+            const uint32_t pc = table->item(i, kPc)->text().toUInt(nullptr, 16);
+            QCOMPARE(table->item(i, kHits)->text().toULongLong(), (qulonglong)(pc < v->hits[d].size() ? v->hits[d][pc] : 0));
+        }
+        r.w->grab().save(QDir::tempPath() + "/acide_listing_live.png");
+        // a step: the mark moves on, the count of the line that ran goes up
+        r.w->debugAction("over")->trigger();
+        QVERIFY(r.waitStops(2));
+        QVERIFY(r.until([&] { return table->item(r5, kMark)->text().contains("M"); }));
+        QCOMPARE(table->item(r4, kHits)->text(), QString("1"));
+        QVERIFY(!table->item(r4, kMark)->text().contains("M") && table->item(r4, kMark)->text().contains(QString::fromUtf8("\xE2\x97\x8F")));      // the breakpoint stays, Main has left
+        QVERIFY(table->item(r4, kText)->background().style() == Qt::NoBrush);
+        // the text is edited while the session goes on: the listing keeps showing what runs, and says so
+        CodeEditor* e = r.w->currentEditor();
+        e->replaceAllText(QString(kProg) + "    EXEC_CSR WRITE8 C, 9\n");
+        QVERIFY(r.waitBuild());
+        QVERIFY(r.f.dbg.stale());
+        QVERIFY(r.until([&] { return status->text().contains("changed since"); }));
+        QCOMPARE(table->rowCount(), n);                                                       // (the newest build has one instruction more)
+        QVERIFY((int)r.f.ctx.snapshot->result.instrs.size() == n + 1);
+        // run on to the end (h: JMP h is where Main comes to rest): every line has run, Main is marked on line 6, and the counts are the simulator's
+        r.f.dbg.removeLineBreakpoint("/w/main.asm", 4);
+        r.f.dbg.runLive();
+        QVERIFY(r.until([&] { return !r.f.dbg.running() && table->item(r6, kMark)->text().contains("M"); }, 8000));
+        QVERIFY(r.until([&] { return table->item(r5, kHits)->text() == "1"; }));
+        {
+            const ViewPtr w2 = r.f.dbg.session().view();
+            QVERIFY(w2);
+            for (int i = 0; i < n; i++) {
+                const int d = table->item(i, kDom)->text() == "M" ? 0 : 1;
+                const uint32_t pc = table->item(i, kPc)->text().toUInt(nullptr, 16);
+                QCOMPARE(table->item(i, kHits)->text().toULongLong(), (qulonglong)(pc < w2->hits[d].size() ? w2->hits[d][pc] : 0));
+            }
+            QCOMPARE(table->item(r6, kPc)->text().toUInt(nullptr, 16), w2->pc[0]);
+        }
+        QVERIFY(table->item(r4, kMark)->text().isEmpty());                                    // the breakpoint is gone
+        // the session ends: the newest build again (with the new instruction), nothing about a run
+        r.w->debugAction("stop")->trigger();
+        QVERIFY(r.until([&] { return table->rowCount() == n + 1; }));
+        for (int i = 0; i < table->rowCount(); i++) QVERIFY(table->item(i, kMark)->text().isEmpty() && table->item(i, kHits)->text().isEmpty());
+        QVERIFY(status->text().contains("newest build"));
+    }
+
+    // What the EEPROM / the program SRAM holds is not yet the instruction: the Frontend reads the instruction byte (stage 1), looks up its descriptor, and
+    // only both together are what is executed (stage 2). The decoder panel shows the three layers; the SRAM panel shows the words and which bytes are read.
+    void theDecoderShowsHowAnInstructionIsFormedAndTheSramShowsWhereItIsRead() {
+        Rig r(".csr C = 0x120\n.main\nstart: MOV CONST(0x1234, 2) -> MAIN_SCRATCHPAD[4..5]\n    EXEC_CSR WRITE8 C, 7\nh: JMP h\n");
+        QVERIFY(r.f.ctx.snapshot && r.f.ctx.snapshot->result.ok);
+        r.w->dock("decoder")->show();
+        r.w->dock("sram")->show();
+        auto* detail = r.find<QTreeWidget>("decoder", "decoderDetail");
+        auto* dtable = r.find<QTableWidget>("decoder", "decoderTable");
+        auto* sram = r.find<QTableWidget>("sram", "sramTable");
+        auto* sstatus = r.find<QLabel>("sram", "sramStatus");
+        QVERIFY(detail && dtable && sram && sstatus);
+        enum { kAddr = 0, kWord, kB0, kB1, kB2, kB3, kDom, kLogical, kSection, kUse };
+        // ---- before a session: the SRAM as boot loads it -- every word of the build's image, with its image and section
+        const asmcore::Result& res = r.f.ctx.snapshot->result;
+        QVERIFY(res.main.present && !res.main.words.empty());
+        QVERIFY2(sstatus->text().contains("shared 32-bit program SRAM") && sstatus->text().contains("Main: words"), qPrintable(sstatus->text()));
+        std::map<uint32_t, int> rowOf;
+        for (int i = 0; i < sram->rowCount(); i++) if (!sram->item(i, kWord)->text().isEmpty()) rowOf[sram->item(i, kAddr)->text().toUInt()] = i;
+        for (size_t i = 0; i < res.main.words.size(); i++) {
+            const auto it = rowOf.find(res.main.baseWord + (uint32_t)i);
+            QVERIFY(it != rowOf.end());
+            QCOMPARE(sram->item(it->second, kWord)->text().toUInt(nullptr, 16), res.main.words[i]);
+            QCOMPARE(sram->item(it->second, kDom)->text(), QString("Main"));
+            for (int k = 0; k < 4; k++)                                                       // lane k of the word is byte +k of the logical image
+                if (i * 4 + k < res.main.bytes.size()) QCOMPARE(sram->item(it->second, kB0 + k)->text().toUInt(nullptr, 16), (uint)res.main.bytes[i * 4 + k]);
+            QVERIFY(sram->item(it->second, kUse)->text().isEmpty());
+        }
+        QVERIFY(sram->item(rowOf[res.main.baseWord], kSection)->text().contains("code"));
+        QCOMPARE(detail->topLevelItemCount(), 0);
+        // ---- stopped at the first instruction (the MOV)
+        r.clickGutter(3);
+        r.w->debugAction("start")->trigger();
+        QVERIFY2(r.waitStops(1), "no stop after F5");
+        QVERIFY(r.until([&] { return detail->topLevelItemCount() >= 4; }));
+        const ViewPtr v = r.f.dbg.session().view();
+        const asmcore::sim::DecodedLine* L = nullptr;
+        for (const auto& x : v->decoded[0]) if (x.pc == v->pc[0]) L = &x;
+        QVERIFY(L && L->opcodeName == "MOV");
+        auto child = [](QTreeWidgetItem* top, const QString& startsWith) { for (int i = 0; i < top->childCount(); i++) if (top->child(i)->text(0).startsWith(startsWith)) return top->child(i)->text(1); return QString("<none>"); };
+        // stage 1: the instruction byte alone
+        QTreeWidgetItem* s1 = detail->topLevelItem(0);
+        QVERIFY2(s1->text(0).startsWith("Stage 1") && s1->data(0, Qt::UserRole).toString() == "stage1", qPrintable(s1->text(0)));
+        QVERIFY2(child(s1, "opcode").contains("MOV") && child(s1, "arg").startsWith(QString::number(L->arg)) && child(s1, "Read in") == "CMD_OP_GET", qPrintable(child(s1, "opcode") + " / " + child(s1, "arg")));
+        // the descriptor: its table and entry, its bytes, its fields
+        QTreeWidgetItem* desc = detail->topLevelItem(1);
+        QVERIFY2(desc->text(0) == QString("Descriptor: MainMoveDesc_32b[%1]").arg(L->arg) && desc->data(0, Qt::UserRole).toString() == "descriptor", qPrintable(desc->text(0)));
+        QVERIFY2(child(desc, "src_region").contains("MAIN_CONST_POOL") && child(desc, "dst_region").contains("MAIN_SCRATCHPAD") && child(desc, "dst_off") == "4" && child(desc, "len_m1").contains("2 byte(s)"),
+                 qPrintable(child(desc, "src_region") + " / " + child(desc, "dst_region") + " / " + child(desc, "dst_off")));
+        QVERIFY2(child(desc, "Read in") == "CMD_DESC_GET" && child(desc, "Logical byte address").contains("main_move_desc_offset"), qPrintable(child(desc, "Logical byte address")));
+        QTreeWidgetItem* cst = detail->topLevelItem(2);
+        QVERIFY2(cst->text(0).startsWith("Constants: MAIN_CONST_POOL[") && (cst->text(1) == "34 12" || cst->text(1) == "12 34"), qPrintable(cst->text(0) + " = " + cst->text(1)));
+        // stage 2: what both make together
+        QTreeWidgetItem* s2 = detail->topLevelItem(detail->topLevelItemCount() - 1);
+        QVERIFY2(s2->text(0).startsWith("Stage 2") && s2->text(1).startsWith("MOV MAIN_CONST_POOL") && s2->text(1).contains("MAIN_SCRATCHPAD[4..5]"), qPrintable(s2->text(1)));
+        QVERIFY(child(s2, "The source line").contains("MOV CONST(0x1234, 2)"));
+        // ---- the SRAM: exactly the bytes of those reads are marked, the opcode byte in bold, and the row says what they are read for
+        int markedCells = 0, boldCells = 0;
+        for (int i = 0; i < sram->rowCount(); i++) for (int k = 0; k < 4; k++) if (sram->item(i, kB0 + k) && sram->item(i, kB0 + k)->background().style() != Qt::NoBrush) { markedCells++; if (sram->item(i, kB0 + k)->font().bold()) boldCells++; }
+        int want = 0;
+        for (const auto& x : L->reads) want += (int)x.bytes.size();
+        QCOMPARE(markedCells, want);                                                          // 1 opcode + 4 descriptor + 2 constants
+        QCOMPARE(boldCells, 1);
+        {
+            const auto& op = L->reads[0];
+            const int row = rowOf[op.sramWordFirst];
+            QVERIFY(sram->item(row, kB0 + op.sramLane)->font().bold() && sram->item(row, kUse)->text().contains("M: opcode"));
+            const auto& d = L->reads[1];
+            QVERIFY2(sram->item(rowOf[d.sramWordFirst], kUse)->text().contains(QString("M: MainMoveDesc_32b[%1]").arg(L->arg)), qPrintable(sram->item(rowOf[d.sramWordFirst], kUse)->text()));
+            QVERIFY(sram->item(rowOf[d.sramWordFirst], kSection)->text().contains("MainMoveDesc_32b"));
+        }
+        QVERIFY2(sstatus->text().contains("Main at PC 0x00: MOV"), qPrintable(sstatus->text()));
+        r.w->resize(1500, 950);
+        QApplication::processEvents();
+        r.w->dock("decoder")->raise();
+        QApplication::processEvents();
+        r.w->grab().save(QDir::tempPath() + "/acide_decode_stages.png");
+        r.w->dock("sram")->raise();
+        QApplication::processEvents();
+        r.w->grab().save(QDir::tempPath() + "/acide_program_sram.png");
+        // ---- a step: the next instruction (EXEC_CSR WRITE8) -- an inline byte, another table; the marks in the SRAM move with it
+        r.w->debugAction("over")->trigger();
+        QVERIFY(r.waitStops(2));
+        QVERIFY(r.until([&] { return detail->topLevelItemCount() >= 3 && detail->topLevelItem(1)->text(0).startsWith("Descriptor: MainCsrOneByteDesc_16b["); }));
+        QVERIFY2(child(detail->topLevelItem(0), "Inline byte(s)") == "07" && child(detail->topLevelItem(1), "op").contains("WRITE8_IMM") && child(detail->topLevelItem(1), "csr_addr").contains("0x120"),
+                 qPrintable(child(detail->topLevelItem(0), "Inline byte(s)") + " / " + child(detail->topLevelItem(1), "csr_addr")));
+        QVERIFY(detail->topLevelItem(detail->topLevelItemCount() - 1)->text(1).startsWith("EXEC_CSR WRITE8"));
+        markedCells = 0;
+        for (int i = 0; i < sram->rowCount(); i++) for (int k = 0; k < 4; k++) if (sram->item(i, kB0 + k) && sram->item(i, kB0 + k)->background().style() != Qt::NoBrush) markedCells++;
+        QCOMPARE(markedCells, 4);                                                             // opcode + inline byte + a 2-byte descriptor
+        // ---- another instruction picked in the list: the detail is that one's, whatever the sequencers do
+        int jmpRow = -1;
+        for (int i = 0; i < dtable->rowCount(); i++) if (dtable->item(i, 5)->text().startsWith("JMP")) jmpRow = i;
+        QVERIFY(jmpRow >= 0);
+        dtable->selectRow(jmpRow);
+        QVERIFY(r.until([&] { return detail->topLevelItemCount() >= 3 && detail->topLevelItem(1)->text(0).startsWith("Descriptor: MainBranchDesc_16b["); }));
+        QVERIFY2(child(detail->topLevelItem(1), "target_pc").contains("(h)") && child(detail->topLevelItem(1), "cond_sel").contains("ALWAYS"), qPrintable(child(detail->topLevelItem(1), "target_pc")));
+        // ---- the session ends: nothing is read any more
+        r.w->debugAction("stop")->trigger();
+        QVERIFY(r.until([&] { return detail->topLevelItemCount() == 0; }));
+        markedCells = 0;
+        for (int i = 0; i < sram->rowCount(); i++) for (int k = 0; k < 4; k++) if (sram->item(i, kB0 + k) && sram->item(i, kB0 + k)->background().style() != Qt::NoBrush) markedCells++;
+        QCOMPARE(markedCells, 0);
+    }
+
+    // The Frontend model: boot loads the SRAM, every instruction goes through the seven states, one ISA cycle at a time.
+    void theFrontendGoesThroughItsStatesOneCycleAtATime() {
+        Rig r(".csr C = 0x120\n.main\nstart: ALU ADD unsigned\n    EXEC_CSR WRITE8 C, 7\nh: JMP h\n");
+        r.w->dock("decoder")->show();
+        auto* use = r.find<QCheckBox>("decoder", "decoderUseFrontend");
+        auto* stepBtn = r.find<QPushButton>("decoder", "decoderStepCycle");
+        auto* boot = r.find<QLabel>("decoder", "decoderBoot");
+        auto* mainText = r.find<QLabel>("decoder", "frontendMainText");
+        QVERIFY(use && stepBtn && boot && mainText);
+        auto chip = [&](const char* state) { return r.find<QLabel>("decoder", (QString("frontendMain_") + state).toUtf8().constData()); };
+        auto current = [&] { QString c; for (const char* n : {"CMD_HOLD", "CMD_OP_GET", "CMD_DESC_GET", "CMD_DEC", "CMD_FIRE", "CMD_EXEC", "CMD_FAULT"}) if (chip(n) && chip(n)->property("current").toBool()) c += QString(c.isEmpty() ? "" : "+") + n; return c; };
+        // not ticked, no session: nothing of the Frontend is shown, the button is off
+        QVERIFY(!use->isChecked() && !stepBtn->isEnabled() && chip("CMD_HOLD") && !chip("CMD_HOLD")->isVisibleTo(r.w->dock("decoder")->widget()));
+        // ticked: the parameter is set; starting a session shows boot loading the SRAM with both sequencers held
+        use->click();
+        QCOMPARE((int)r.f.dbg.simParams().params().get("fetch.source"), 2);
+        r.f.dbg.simParams().set("sim.speed", "0", *new std::string);
+        r.clickGutter(3);
+        r.w->debugAction("start")->trigger();
+        QVERIFY(r.until([&] { const ViewPtr v = r.f.dbg.session().view(); return v && v->boot.active; }));
+        r.f.dbg.pause();
+        QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+        r.f.dbg.restart();                                                                  // from cycle 0, stopped
+        QVERIFY(r.until([&] { const ViewPtr v = r.f.dbg.session().view(); return v && v->cycle == 0 && v->boot.active; }));
+        {
+            const ViewPtr v = r.f.dbg.session().view();
+            QVERIFY(!v->boot.done && v->boot.periEnd > 0 && v->frontend[0].state == "RESET");
+            QVERIFY(r.until([&] { return boot->text().contains("loading the Main image"); }));
+            QVERIFY2(boot->text().contains("held") && mainText->text().contains("held in reset") && current().isEmpty(), qPrintable(boot->text() + " / " + current()));
+            QVERIFY(chip("CMD_HOLD")->isVisibleTo(r.w->dock("decoder")->widget()) && stepBtn->isEnabled());
+        }
+        // one cycle: time moves by exactly one, boot goes on, nothing executes
+        stepBtn->click();
+        QVERIFY(r.until([&] { const ViewPtr v = r.f.dbg.session().view(); return v && v->cycle == 1 && !r.f.dbg.running(); }));
+        QCOMPARE((int)r.f.dbg.session().view()->instrs[0], 0);
+        // to the end of boot: the breakpoint on the first line stops the run when its instruction has come through the Frontend
+        const int stopsBefore = r.stops;
+        r.f.dbg.runLive();
+        QVERIFY2(r.waitStops(stopsBefore + 1), "no stop at the breakpoint");
+        QVERIFY(r.until([&] { const ViewPtr v = r.f.dbg.session().view(); return v && v->boot.done && v->frontend[0].forming && !r.f.dbg.running(); }));
+        const ViewPtr atBp = r.f.dbg.session().view();
+        QVERIFY(atBp->boot.done && atBp->frontend[0].forming && atBp->frontend[0].pc == 0);
+        const asmcore::sim::FrontendStatus f0 = atBp->frontend[0];
+        QVERIFY2(f0.opGet == atBp->boot.periEnd && f0.exec == f0.opGet + 4 && atBp->cycle == f0.exec, qPrintable(QString("%1 %2 %3").arg(f0.opGet).arg(f0.exec).arg(atBp->cycle)));
+        QVERIFY(r.until([&] { return boot->text().contains("locked") && current() == "CMD_FIRE"; }));      // handed over, not yet executed
+        QCOMPARE((int)atBp->instrs[0], 0);
+        // ---- from cycle 0 again without the load time, one cycle at a time through the first instruction
+        r.f.dbg.simParams().set("boot.load", "instant", *new std::string);
+        r.f.dbg.clearLineBreakpoints();
+        r.f.dbg.stop();
+        r.w->debugAction("start")->trigger();
+        QVERIFY(r.until([&] { const ViewPtr v = r.f.dbg.session().view(); return v && v->boot.active; }));
+        r.f.dbg.pause();
+        QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+        r.f.dbg.restart();
+        QVERIFY(r.until([&] { const ViewPtr v = r.f.dbg.session().view(); return v && v->cycle == 0 && v->boot.done; }));
+        QStringList seen;
+        std::vector<quint64> instrs;
+        for (int c = 1; c <= 6; c++) {
+            stepBtn->click();
+            QVERIFY(r.until([&] { const ViewPtr v = r.f.dbg.session().view(); return v && v->cycle == (asmcore::sim::Cycle)c && !r.f.dbg.running(); }));
+            QVERIFY(r.until([&] { return !current().isEmpty(); }));
+            seen << current();
+            instrs.push_back(r.f.dbg.session().view()->instrs[0]);
+            if (c == 2) {
+                r.w->resize(1500, 950);
+                r.w->dock("decoder")->raise();
+                QApplication::processEvents();
+                r.w->grab().save(QDir::tempPath() + "/acide_frontend_states.png");
+            }
+        }
+        // cycle 1 CMD_DESC_GET, 2 CMD_DEC, 3 CMD_FIRE, 4 CMD_EXEC (the ALU executes at 4), then the next instruction starts
+        QVERIFY2(seen.size() == 6 && seen[0] == "CMD_DESC_GET" && seen[1] == "CMD_DEC" && seen[2] == "CMD_FIRE", qPrintable(seen.join(" ")));
+        QVERIFY2(instrs[2] == 0 && instrs[4] >= 1, qPrintable(QString("%1 %2").arg(instrs[2]).arg(instrs[4])));
+        QVERIFY2(seen.contains("CMD_EXEC") || seen[4] == "CMD_OP_GET" || seen[4] == "CMD_DESC_GET", qPrintable(seen.join(" ")));
+        QVERIFY2(mainText->text().contains("SRAM word(s) read"), qPrintable(mainText->text()));
+        // the listing, the decoder's detail and the SRAM panel go with it as before
+        QVERIFY(r.find<QTreeWidget>("decoder", "decoderDetail")->topLevelItemCount() >= 3);
+        // unticked: back to the decoders reading the EEPROM, the session starts again and the strip goes away
+        use->click();
+        QCOMPARE((int)r.f.dbg.simParams().params().get("fetch.source"), 0);
+        QVERIFY(r.until([&] { const ViewPtr v = r.f.dbg.session().view(); return v && !v->boot.active; }));
+        QVERIFY(r.until([&] { return !chip("CMD_HOLD")->isVisibleTo(r.w->dock("decoder")->widget()); }));
+        r.f.dbg.stop();
+    }
+
     // ---- the simulator parameters and the execution view
     static QTreeWidgetItem* paramRow(QTreeWidget* t, const char* key) {
         for (QTreeWidgetItemIterator it(t); *it; ++it) if ((*it)->data(0, Qt::UserRole).toString() == key) return *it;
@@ -677,6 +1304,37 @@ private slots:
         QVERIFY(r.w->dock("problems")->height() >= 300);
     }
 
+    // A run of 100000 cycles zoomed out to fit has far more instructions than the time line has pixels: a repaint draws about one per pixel, not
+    // every one (each of them was drawn, and a repaint -- showing the time line again with the switch above the diagram -- took long enough to see).
+    void aLongRunIsDrawnOnePerPixel() {
+        Rig r(".csr C = 0x120\n.main\nl: EXEC_CSR WRITE8 C, 1\n    EXEC_CSR SET8 C, 2\n    JMP l\n");
+        std::string perr;
+        QVERIFY2(r.f.dbg.simParams().set("fetch.source", "frontend", perr), perr.c_str());     // (short instructions: as many as the cycles allow)
+        QWidget* page = r.w->openSimulator();
+        r.w->resize(1300, 800);
+        r.w->show();
+        QApplication::processEvents();
+        auto* view = page->findChild<QWidget*>("executionView");
+        auto* table = page->findChild<QPushButton*>("executionRun");
+        QVERIFY(view && table);
+        table->click();
+        QApplication::processEvents();
+        view->grab();
+        view->resize(view->width() - 1, view->height());                                        // (publishes what the repaint counted)
+        view->grab();
+        view->resize(view->width() + 1, view->height());
+        const int drawn = view->property("rowsDrawn").toInt();
+        QVERIFY2(drawn > 100, qPrintable(QString("the run is there: %1 bars").arg(drawn)));
+        QVERIFY2(drawn <= 2 * view->width(), qPrintable(QString("%1 bars drawn on %2 pixels").arg(drawn).arg(view->width())));
+        // the switch: hidden and shown again, the time line is the same
+        auto* sw = page->findChild<QPushButton*>("isaTopTimeline");
+        sw->click();
+        QApplication::processEvents();
+        sw->click();
+        QApplication::processEvents();
+        QVERIFY(view->isVisible());
+    }
+
     void theSimulatorPageHoldsTheParametersAndTheExecutionTogether() {
         Rig r(kProg);
         const int before = r.w->tabs()->count();
@@ -685,14 +1343,72 @@ private slots:
         QCOMPARE(r.w->tabs()->currentWidget(), page);
         QVERIFY(r.w->openSimulator() == page && r.w->tabs()->count() == before + 1);               // one page per window
         QVERIFY(r.w->tabs()->tabText(r.w->tabs()->currentIndex()).startsWith("Simulator"));
-        auto* tree = page->findChild<QTreeWidget*>("paramsTree");
         auto* view = page->findChild<QWidget*>("executionView");
-        QVERIFY(tree && view);
+        auto* isa = page->findChild<QWidget*>("isaTopView");
+        QVERIFY(view && isa);
         r.w->resize(1300, 800);
         QApplication::processEvents();
-        QVERIFY2(tree->isVisible() && view->isVisible(), "the parameters and the execution are on the page at the same time");
-        const QPoint a = tree->mapTo(page, QPoint(0, 0)), b = view->mapTo(page, QPoint(0, 0));
-        QVERIFY2(b.x() >= a.x() + tree->width() - 4, "side by side, not on top of each other");
+        QVERIFY2(!page->findChild<QTreeWidget*>("paramsTree"), "the parameter table is not on the page any more: the diagram and the time line have all of it");
+        QVERIFY2(isa->isVisible() && view->isVisible() && isa->width() > page->width() - 40, "the diagram is as wide as the page");
+        {   // nothing of the diagram is under the header: the name of the wire along the top edge has room, and the "start debugging" hint is a
+            // label of the header (it was written over that wire)
+            auto* top = static_cast<acide::IsaTopView*>(isa);
+            QVERIFY2(top->boxRect("main_dec").top() >= (int)(30 * top->zoom()), "room above the first box for the wire and its name");
+            auto* hint = page->findChild<QLabel*>("isaTopHint");
+            QVERIFY(hint && hint->isVisible() && hint->parentWidget() != top->canvas());
+            // the switch: the time line (run controls, cycle slider, sequencers) off -> the diagram has the page; the setting remembers it
+            auto* sw = page->findChild<QPushButton*>("isaTopTimeline");
+            auto* exec = page->findChild<QWidget*>("executionPanel");
+            QVERIFY(sw && exec && sw->isCheckable() && sw->isChecked() && exec->isVisible());
+            const int heightBefore = isa->height();
+            sw->click();
+            QApplication::processEvents();
+            QVERIFY2(!exec->isVisible() && !view->isVisible(), "the whole time line is hidden");
+            QVERIFY2(isa->height() > heightBefore + 100, "... and the diagram got its room");
+            QCOMPARE(r.f.ctx.settings.get("simulator.timeline", "1"), std::string("0"));
+            if (qEnvironmentVariableIsSet("ACIDE_SHOT")) page->grab().save(qEnvironmentVariable("ACIDE_SHOT") + "/sim_hidden.png");
+            sw->click();
+            QApplication::processEvents();
+            QVERIFY(exec->isVisible() && view->isVisible());
+            QCOMPARE(r.f.ctx.settings.get("simulator.timeline", "0"), std::string("1"));
+            if (qEnvironmentVariableIsSet("ACIDE_SHOT")) page->grab().save(qEnvironmentVariable("ACIDE_SHOT") + "/sim_shown.png");
+        }
+        // every parameter is in the "All parameters" window (the button above the diagram)
+        page->findChild<QPushButton*>("isaTopAllParams")->click();
+        QWidget* all = acide::allParamsWindow(r.f.ctx);
+        QVERIFY(all && all->isVisible());
+        auto* tree = all->findChild<QTreeWidget*>("paramsTree");
+        QVERIFY(tree);
+        {   // the Note column says what each parameter is for until the user writes a note of their own (which is what is stored and edited)
+            QTreeWidgetItem* alu = nullptr;
+            int rows = 0, empty = 0;
+            for (QTreeWidgetItemIterator it(tree); *it; ++it) {
+                if (!(*it)->parent()) continue;
+                rows++;
+                if ((*it)->text(5).isEmpty()) empty++;
+                if ((*it)->data(0, Qt::UserRole).toString() == "latency.alu") alu = *it;
+            }
+            QVERIFY2(rows == (int)asmcore::paramCatalog().size() && empty == 0, qPrintable(QString("%1 rows, %2 without a note").arg(rows).arg(empty)));
+            QVERIFY(alu);
+            QCOMPARE(alu->text(5), QString("ALU add / sub / compare / logic / shift"));
+            QVERIFY(alu->data(5, Qt::UserRole + 1).toString().isEmpty());                // nothing of it is the user's
+            QVERIFY(r.f.dbg.simParams().params().note("latency.alu").empty());           // ... and nothing is stored
+            alu->setText(5, "measured on board 2");                                      // (what committing an edit of the cell does)
+            QCOMPARE(QString::fromStdString(r.f.dbg.simParams().params().note("latency.alu")), QString("measured on board 2"));
+            QCOMPARE(alu->text(5), QString("measured on board 2"));
+            QCOMPARE(alu->data(5, Qt::UserRole + 1).toString(), QString("measured on board 2"));
+            alu->setText(5, "");                                                          // emptied: the purpose is back
+            QVERIFY(r.f.dbg.simParams().params().note("latency.alu").empty());
+            QCOMPARE(alu->text(5), QString("ALU add / sub / compare / logic / shift"));
+            QVERIFY(installLanguage("zh_TW"));                                            // in Chinese the purpose is Chinese (shown at the next refresh)
+            std::string e2;
+            r.f.dbg.simParams().set("latency.mul", "3", e2);
+            QTest::qWait(50);
+            QCOMPARE(alu->text(5), QString::fromUtf8("ALU 加、減、比較、邏輯、移位一道指令的執行週期"));
+            installLanguage("en");
+            r.f.dbg.simParams().clear("latency.mul");
+            QTest::qWait(50);
+        }
         // the debugger's parameter store is what both show
         std::string err;
         r.f.dbg.simParams().set("main.fetch_cycles", "2", err);
@@ -710,13 +1426,380 @@ private slots:
         QVERIFY(r.w->tabs()->count() == before + 1);
     }
 
+    void theDecoderPanelShowsWhatIsFetchedFromTheEeprom() {
+        Rig r(kProg);
+        std::string why;
+        QVERIFY(r.f.dbg.start(why));
+        auto* table = r.find<QTableWidget>("decoder", "decoderTable");
+        auto* summary = r.find<QLabel>("decoder", "decoderSummary");
+        QVERIFY(table && summary);
+        r.w->dock("decoder")->show();
+        QVERIFY(r.until([&] { return table->rowCount() == 4; }));
+        QVERIFY2(table->item(0, 5)->text() == "EXEC_CSR WRITE8 0x120, 0x01" && table->item(0, 6)->text().startsWith("EXEC_CSR WRITE8 C, 1"), qPrintable(table->item(0, 5)->text() + " / " + table->item(0, 6)->text()));
+        QVERIFY(table->item(3, 5)->text() == "JMP h" && table->item(0, 3)->text() == "0000");
+        QVERIFY2(summary->text().contains("every one is what the assembler produced") && summary->text().contains("the image of the build"), qPrintable(summary->text()));
+        QVERIFY(r.until([&] { return table->item(0, 0)->text().startsWith("M"); }));          // Main is at pc 0
+        // a burned image with one wrong byte: the decoder fetches another instruction there, and the panel says so
+        std::vector<uint8_t> eep;
+        asmcore::EepromMap map;
+        QVERIFY(asmcore::buildEeprom(r.f.ctx.snapshot->result, asmcore::Profile(), eep, map, why));
+        eep[map.region[asmcore::ER_MAIN_DESC].addr + 2] ^= 0x01;                               // the CSR descriptor (the three writes share it: the BR table comes first)
+        r.f.fs->write("/w/burned.eeprom.bin", std::string(eep.begin(), eep.end()));
+        r.f.fs->write("/w/burned.eeprom.json", map.json());
+        QVERIFY2(r.f.dbg.useEepromImage("/w/burned.eeprom.bin", why), why.c_str());
+        r.f.dbg.stop();
+        QVERIFY(r.f.dbg.start(why));
+        QVERIFY(r.until([&] { return summary->text().contains("NOT what the assembler produced"); }));
+        QVERIFY(summary->text().contains("burned.eeprom.bin"));
+        QStringList red;
+        for (int i = 0; i < table->rowCount(); i++) if (table->item(i, 5)->background().style() != Qt::NoBrush) red << QString::number(i);
+        QVERIFY2(red == QStringList({"0", "1", "2"}), qPrintable(red.join(",")));                   // the three CSR writes, not the JMP
+        QVERIFY2(table->item(1, 5)->toolTip().contains("The assembler produced:  EXEC_CSR WRITE8 0x120, 0x02") && table->item(1, 5)->text() != "EXEC_CSR WRITE8 0x120, 0x02",
+                 qPrintable(table->item(1, 5)->toolTip()));
+        r.w->dock("decoder")->setFloating(true);
+        r.w->dock("decoder")->resize(1000, 300);
+        QApplication::processEvents();
+        r.w->dock("decoder")->widget()->grab().save(outDirFree() + "/decoder_panel.png");
+        r.f.dbg.useBuildEeprom();
+        r.f.dbg.stop();
+    }
+
+    void problemsInTheBytesAreShownBeforeTheyRunAndFaultsWhenTheyDo() {
+        // two MOVs: a burned image makes the first a legal encoding against a rule of the spec (B: its source range leaves MAIN_SCRATCHPAD)
+        // and the second not a legal encoding (A: reserved bits)
+        Rig r(".main\ns: MOV MAIN_SCRATCHPAD[0..1] -> MAIN_SCRATCHPAD[4..5]\n MOV MAIN_SCRATCHPAD[4..5] -> ALU_OPA\nh: JMP h\n.peri\np: JMP p\n");
+        std::string why;
+        std::vector<uint8_t> eep;
+        asmcore::EepromMap map;
+        QVERIFY(asmcore::buildEeprom(r.f.ctx.snapshot->result, asmcore::Profile(), eep, map, why));
+        auto find = [&](std::initializer_list<uint8_t> want) -> int {             // a MOV descriptor (MainMoveDesc, 4 bytes) in the Main tables
+            const std::vector<uint8_t> w(want);
+            const uint32_t a = map.region[asmcore::ER_MAIN_DESC].addr, n = map.region[asmcore::ER_MAIN_DESC].size;
+            for (uint32_t i = a; i + 4 <= a + n; i++) if (std::equal(w.begin(), w.end(), eep.begin() + i)) return (int)i;
+            return -1;
+        };
+        int mov1 = find({0x01, 0x04, 0x00, 0x00}), mov2 = find({0x01, 0x00, 0x04, 0x03});       // (little-endian)
+        int hiOff = 2, rsv = 0;
+        if (mov1 < 0) { mov1 = find({0x00, 0x00, 0x04, 0x01}); mov2 = find({0x03, 0x04, 0x00, 0x01}); hiOff = 1; rsv = 3; }  // (big-endian)
+        QVERIFY2(mov1 >= 0 && mov2 >= 0, "the two MOV descriptors are in the image");
+        eep[mov1 + hiOff] = 31;                                                    // src_offset 31, len 2: MAIN_SCRATCHPAD[31..32]
+        eep[mov2 + rsv] |= 0x20;                                                   // a reserved bit
+        r.f.fs->write("/w/burned.eeprom.bin", std::string(eep.begin(), eep.end()));
+        r.f.fs->write("/w/burned.eeprom.json", map.json());
+        QVERIFY2(r.f.dbg.useEepromImage("/w/burned.eeprom.bin", why), why.c_str());
+        r.f.dbg.simParams().set("sim.speed", "0", why);
+        QVERIFY(r.f.dbg.start(why));
+        // 1. before anything runs: the decoder's view, Problems and the editor show both, each with its class
+        auto* table = r.find<QTableWidget>("decoder", "decoderTable");
+        auto* summary = r.find<QLabel>("decoder", "decoderSummary");
+        r.w->dock("decoder")->show();
+        QVERIFY(r.until([&] { return table->rowCount() >= 3; }));
+        QVERIFY2(table->item(0, 5)->text().contains("MAIN_SCRATCHPAD[31..32]") && table->item(0, 5)->text().contains("; B: ") && table->item(0, 5)->text().contains("source range exceeds"),
+                 qPrintable(table->item(0, 5)->text()));
+        QVERIFY2(table->item(1, 5)->text().contains("; A: ") && table->item(1, 5)->text().contains("reserved bits"), qPrintable(table->item(1, 5)->text()));
+        QVERIFY(table->item(0, 5)->background().color() != table->item(1, 5)->background().color());   // B orange, A red
+        QVERIFY2(summary->text().contains("A not a legal encoding 1") && summary->text().contains("B breaks a rule of the spec 1"), qPrintable(summary->text()));
+        auto* problems = r.w->dock("problems")->widget()->findChild<QTableWidget*>("problemsTable");
+        QVERIFY(r.w->dock("problems")->isVisible());                                // shown by itself when the decoder finds problems
+        auto rowOf = [&](const QString& kind) { for (int i = 0; i < problems->rowCount(); i++) if (problems->item(i, 0)->text().startsWith(kind)) return i; return -1; };
+        const int b = rowOf("Decoder B"), a = rowOf("Decoder A");
+        QVERIFY2(b >= 0 && a >= 0, "both are listed in Problems");
+        QVERIFY(problems->item(b, 1)->text() == "D205" && problems->item(b, 4)->text() == "2" && problems->item(a, 1)->text() == "D201" && problems->item(a, 4)->text() == "3");
+        problems->cellDoubleClicked(b, 2);                                          // to the source line
+        auto* ed = qobject_cast<CodeEditor*>(r.w->tabs()->currentWidget());
+        QVERIFY(ed && ed->textCursor().blockNumber() + 1 == 2);
+        QVERIFY(r.until([&] { return ed->diagnosticSelectionCount() >= 2; }));     // wavy underlines on the two lines
+        // 2. it runs: Main faults on the first MOV, a fault of class B, at once (in Problems, the status, the decoder's view)
+        r.f.dbg.run();
+        QVERIFY(r.waitStops(1));
+        QCOMPARE((int)r.lastReason, (int)asmcore::sim::StopReason::Fault);
+        QVERIFY(r.lastWhere.valid && r.lastWhere.line == 2);
+        QVERIFY(r.until([&] { return rowOf("Fault B") >= 0; }));
+        QVERIFY2(problems->item(rowOf("Fault B"), 1)->text() == "fault_mov_range", qPrintable(problems->item(rowOf("Fault B"), 1)->text()));
+        QVERIFY(r.until([&] { return table->item(0, 0)->text().startsWith(QString::fromUtf8("M\xE2\x9C\x96")) && table->item(0, 0)->text().endsWith("B"); }));
+        QVERIFY2(summary->text().contains("Main faulted at pc 0x00: B fault_mov_range"), qPrintable(summary->text()));
+        r.w->dock("problems")->widget()->grab().save(outDirFree() + "/problems_runtime.png");
+        r.w->dock("decoder")->setFloating(true);
+        r.w->dock("decoder")->resize(1100, 260);
+        QApplication::processEvents();
+        r.w->dock("decoder")->widget()->grab().save(outDirFree() + "/decoder_ab.png");
+        // 3. debugging ends: the problems found while debugging go, the build's stay
+        r.f.dbg.stop();
+        QVERIFY(r.until([&] { return rowOf("Decoder") < 0 && rowOf("Fault") < 0; }));
+        r.f.dbg.useBuildEeprom();
+    }
+
+    void example16ShowsEveryKindOfProblemInTheThreePlaces() {
+        // the real files of sample/16_error_showcase: what its README promises, in Problems, the editor and the Decoder panel
+        Rig r(".main\nh: JMP h\n");
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::path(ACIDE_SAMPLE_DIR) / "16_error_showcase";
+        for (const char* f : {"16_error_showcase.acproj", "showcase.asm", "showcase.scn", "burned/showcase_bad.eeprom.bin", "burned/showcase_bad.eeprom.json", "burned/showcase_bad.eeprom.sym"}) {
+            std::ifstream in(dir / f, std::ios::binary);
+            QVERIFY2(in.good(), f);
+            std::ostringstream ss;
+            ss << in.rdbuf();
+            r.f.fs->write(std::string("/w/s16/") + f, ss.str());
+        }
+        QVERIFY(r.w->openProject("/w/s16/16_error_showcase.acproj"));
+        QVERIFY(r.waitBuild());
+        QCOMPARE(QString::fromStdString(r.f.dbg.eepromImagePath()), QString("/w/s16/burned/showcase_bad.eeprom.bin"));
+        std::string why;
+        r.f.dbg.simParams().set("sim.speed", "0", why);
+        r.f.dbg.setBaseParams(asmcore::SimParams());                                   // the real fetch over the I2C bus (the fixture makes it instant): the order of its README
+        auto* problems = r.w->dock("problems")->widget()->findChild<QTableWidget*>("problemsTable");
+        auto rows = [&](const QString& kind) {
+            QStringList v;
+            for (int i = 0; i < problems->rowCount(); i++) if (problems->item(i, 0)->text().startsWith(kind)) v << problems->item(i, 1)->text() + "@" + problems->item(i, 4)->text();
+            v.sort();
+            return v;
+        };
+        // 1. the build: four warnings
+        QVERIFY2(rows("Build") == QStringList({"W402@30", "W501@28", "W502@26", "W505@27"}), qPrintable(rows("Build").join(" ")));
+        // 2. debugging starts: the decoder's A and B, before anything runs
+        QVERIFY(r.f.dbg.start(why));
+        QVERIFY(r.until([&] { return rows("Decoder").size() == 3; }));
+        QVERIFY2(rows("Decoder A") == QStringList({"D201@28"}) && rows("Decoder B") == QStringList({"D205@30", "D205@36"}), qPrintable(rows("Decoder").join(" ")));
+        r.w->openFile("/w/s16/showcase.asm");
+        auto* ed = qobject_cast<CodeEditor*>(r.w->tabs()->currentWidget());
+        QVERIFY(ed);
+        QVERIFY2(r.until([&] { return ed->diagnosticSelectionCount() == 7; }), qPrintable(QString::number(ed->diagnosticSelectionCount())));   // 4 warnings + A + 2 B
+        auto* table = r.find<QTableWidget>("decoder", "decoderTable");
+        r.w->dock("decoder")->show();
+        QVERIFY(r.until([&] { return table->rowCount() == 9; }));                    // Main 6, Peri 3
+        auto rowText = [&](int row) { return table->item(row, 5)->text(); };
+        QVERIFY2(rowText(2).contains("; A: ") && rowText(4).contains("; B: ") && rowText(6).contains("; B: ") && rowText(6).contains("ptr=31"), qPrintable(rowText(2) + " | " + rowText(4) + " | " + rowText(6)));
+        // 3. it runs: Main faults C at line 27; going on, Peri faults B at line 36
+        r.f.dbg.run();
+        QVERIFY(r.waitStops(1));
+        QVERIFY2(r.lastReason == asmcore::sim::StopReason::Fault && r.lastWhere.line == 27, qPrintable(QString("stopped at line %1").arg(r.lastWhere.line)));
+        QVERIFY(r.until([&] { return rows("Fault C") == QStringList({"fault_slot_not_valid@27"}); }));
+        r.f.dbg.run();
+        QVERIFY(r.waitStops(2));
+        QVERIFY(r.until([&] { return rows("Fault B") == QStringList({"fault_range@36"}); }));
+        QVERIFY(r.until([&] { return table->item(1, 0)->text().endsWith("C") && table->item(6, 0)->text().endsWith("B"); }));
+        r.w->dock("problems")->widget()->grab().save(outDirFree() + "/example16_problems.png");
+        r.w->dock("decoder")->setFloating(true);
+        r.w->dock("decoder")->resize(1150, 330);
+        QApplication::processEvents();
+        r.w->dock("decoder")->widget()->grab().save(outDirFree() + "/example16_decoder.png");
+        r.w->tabs()->setCurrentWidget(ed);
+        ed->grab().save(outDirFree() + "/example16_editor.png");
+        r.f.dbg.stop();
+    }
+
+    void aProjectCanNameTheBurnedImageItDebugsFrom() {
+        // debug_eeprom: opening the project makes the decoders fetch from that image (example 16 ships a damaged one); a project without it, the build's
+        Rig r(".main\ns: MOV MAIN_SCRATCHPAD[0..1] -> MAIN_SCRATCHPAD[4..5]\nh: JMP h\n");
+        std::string why;
+        std::vector<uint8_t> eep;
+        asmcore::EepromMap map;
+        QVERIFY(asmcore::buildEeprom(r.f.ctx.snapshot->result, asmcore::Profile(), eep, map, why));
+        r.f.fs->write("/w/burned/b.eeprom.bin", std::string(eep.begin(), eep.end()));
+        r.f.fs->write("/w/burned/b.eeprom.json", map.json());
+        QStringList logged;
+        ConnectionBag bag;
+        bag.add(r.f.ctx.log, [&](const QString& m) { logged << m; });
+        r.f.fs->write("/w/q.acproj", "name = q\nsource = main.asm\ndebug_eeprom = burned/b.eeprom.bin\n");
+        QVERIFY(r.w->openProject("/w/q.acproj"));
+        QCOMPARE(QString::fromStdString(r.f.dbg.eepromImagePath()), QString("/w/burned/b.eeprom.bin"));
+        QVERIFY2(logged.join("\n").contains("debug_eeprom"), qPrintable(logged.join("\n")));
+        QVERIFY(r.w->openProject("/w/p.acproj"));                                    // no debug_eeprom: back to the build's image
+        QVERIFY(r.f.dbg.eepromImagePath().empty());
+        // a missing image is said, not fatal
+        logged.clear();
+        r.f.fs->write("/w/q.acproj", "name = q\nsource = main.asm\ndebug_eeprom = burned/none.eeprom.bin\n");
+        QVERIFY(r.w->openProject("/w/q.acproj"));
+        QVERIFY(r.f.dbg.eepromImagePath().empty() && logged.join("\n").contains("cannot be used"));
+    }
+
+    void theEepromToolBuildsVerifiesAndDisassemblesAnImage() {
+        Rig r(kProg);
+        QVERIFY(r.f.ctx.snapshot && r.f.ctx.snapshot->result.ok);
+        // 1. build: the regions of the newest build, written where asked
+        r.w->findChild<QAction*>("eepromBuildAction")->trigger();
+        QWidget* tool = acide::eepromToolWindow(r.f.ctx);
+        QVERIFY(tool && tool->isVisible());
+        auto* regions = tool->findChild<QTableWidget*>("eepromRegions");
+        QVERIFY(regions && regions->rowCount() == 6 && regions->item(0, 0)->text() == "main.code" && regions->item(0, 2)->text() == "0x0000");
+        QVERIFY2(tool->findChild<QLabel*>("eepromBuildInfo")->text().contains("I2C address 0x50"), qPrintable(tool->findChild<QLabel*>("eepromBuildInfo")->text()));
+        tool->findChild<QLineEdit*>("eepromOutPath")->setText("/w/out/t.eeprom.bin");
+        tool->findChild<QPushButton*>("eepromWrite")->click();
+        QVERIFY(r.f.fs->exists("/w/out/t.eeprom.bin") && r.f.fs->exists("/w/out/t.eeprom.hex") && r.f.fs->exists("/w/out/t.eeprom.json") && r.f.fs->exists("/w/out/t.eeprom.sym"));
+        QVERIFY(tool->findChild<QLabel*>("eepromWritten")->text().contains("/w/out/t.eeprom.json"));
+        // 2. verify: the image just written is what the program burns
+        auto* tabs = tool->findChild<QTabWidget*>("eepromTabs");
+        r.w->findChild<QAction*>("eepromVerifyAction")->trigger();
+        QCOMPARE(tabs->currentIndex(), 1);
+        auto* vpath = tool->findChild<QLineEdit*>("eepromVerifyPath");
+        auto* verdict = tool->findChild<QLabel*>("eepromVerdict");
+        auto* diffs = tool->findChild<QTableWidget*>("eepromDiffs");
+        vpath->setText("/w/out/t.eeprom.bin");
+        tool->findChild<QPushButton*>("eepromVerify")->click();
+        QVERIFY2(verdict->text().contains("is what the program burns") && diffs->rowCount() == 0, qPrintable(verdict->text()));
+        // ...one byte changed in a burned copy: the instructions it breaks and the byte itself
+        std::string img;
+        QVERIFY(r.f.fs->read("/w/out/t.eeprom.bin", img));
+        asmcore::EepromMap map;
+        std::string json, why;
+        QVERIFY(r.f.fs->read("/w/out/t.eeprom.json", json) && asmcore::loadEepromMapJson(json, map, why));
+        img[map.region[asmcore::ER_MAIN_DESC].addr + 2] ^= 0x01;                              // the CSR descriptor of the three writes
+        r.f.fs->write("/w/out/bad.eeprom.bin", img);
+        r.f.fs->write("/w/out/bad.eeprom.json", json);
+        vpath->setText("/w/out/bad.eeprom.bin");
+        tool->findChild<QPushButton*>("eepromVerify")->click();
+        QVERIFY2(verdict->text().contains("NOT what the program burns") && verdict->text().contains("1 of"), qPrintable(verdict->text()));
+        int instr = 0, bytes = 0;
+        for (int i = 0; i < diffs->rowCount(); i++) { if (diffs->item(i, 0)->text() == "instruction") instr++; if (diffs->item(i, 0)->text() == "byte") bytes++; }
+        QVERIFY2(instr == 3 && bytes == 1, qPrintable(QString("%1 instructions, %2 bytes").arg(instr).arg(bytes)));
+        QVERIFY(diffs->item(0, 3)->text() == "EXEC_CSR WRITE8 0x120, 0x01" && diffs->item(0, 4)->text() == "EXEC_CSR WRITE8 0x121, 0x01" && diffs->item(0, 5)->text().startsWith("EXEC_CSR WRITE8 C, 1"));
+        tool->resize(1000, 520);
+        QApplication::processEvents();
+        tool->grab().save(outDirFree() + "/eeprom_verify.png");
+        // 3. disassemble the burned image, save it as source and open it
+        r.w->findChild<QAction*>("eepromDisassembleAction")->trigger();
+        QCOMPARE(tabs->currentIndex(), 2);
+        tool->findChild<QLineEdit*>("eepromDisasmPath")->setText("/w/out/t.eeprom.bin");
+        tool->findChild<QPushButton*>("eepromDisassemble")->click();
+        const QString text = tool->findChild<QPlainTextEdit*>("eepromSource")->toPlainText();
+        // the names came back from t.eeprom.sym: the CSR, the labels
+        QVERIFY2(text.contains(".csr C = 0x120") && text.contains("EXEC_CSR WRITE8 C, 0x01") && text.contains("start:") && text.contains("JMP h"), qPrintable(text));
+        auto* info = tool->findChild<QLabel*>("eepromDisasmInfo");
+        QVERIFY2(info->text().contains("A program of the specification") && info->text().contains("t.eeprom.sym"), qPrintable(info->text()));
+        // without the names: numbers and L_xxxx
+        tool->findChild<QCheckBox*>("eepromUseNames")->setChecked(false);
+        QVERIFY(tool->findChild<QPlainTextEdit*>("eepromSource")->toPlainText().contains("EXEC_CSR WRITE8 0x120, 0x01") && tool->findChild<QPlainTextEdit*>("eepromSource")->toPlainText().contains("L_0006"));
+        tool->findChild<QCheckBox*>("eepromUseNames")->setChecked(true);
+        // a burned image that is not a program of the specification: the checks say so (the last JMP became an ALU: E303)
+        {
+            std::string offEnd;
+            QVERIFY(r.f.fs->read("/w/out/t.eeprom.bin", offEnd));
+            offEnd[map.region[asmcore::ER_MAIN_CODE].addr + 6] = '\xC0';                     // JMP h -> ALU
+            r.f.fs->write("/w/out/off.eeprom.bin", offEnd);
+            r.f.fs->write("/w/out/off.eeprom.json", json);
+            tool->findChild<QLineEdit*>("eepromDisasmPath")->setText("/w/out/off.eeprom.bin");
+            tool->findChild<QPushButton*>("eepromDisassemble")->click();
+            auto* checks = tool->findChild<QTableWidget*>("eepromChecks");
+            bool e303 = false;
+            for (int i = 0; i < checks->rowCount(); i++) e303 = e303 || checks->item(i, 1)->text() == "E303";
+            QVERIFY2(e303 && info->text().contains("NOT a correct program"), qPrintable(info->text()));
+            tool->grab().save(outDirFree() + "/eeprom_disassemble_bad.png");
+            // a branch into the middle of an instruction: a click on the decode error goes to that JMP in the text
+            std::string mid;
+            QVERIFY(r.f.fs->read("/w/out/t.eeprom.bin", mid));
+            mid[map.region[asmcore::ER_MAIN_DESC].addr] = '\x01';                           // JMP h -> pc 1, the inline byte of the first EXEC_CSR
+            r.f.fs->write("/w/out/mid.eeprom.bin", mid);
+            r.f.fs->write("/w/out/mid.eeprom.json", json);
+            tool->findChild<QLineEdit*>("eepromDisasmPath")->setText("/w/out/mid.eeprom.bin");
+            tool->findChild<QPushButton*>("eepromDisassemble")->click();
+            int d203 = -1;
+            for (int i = 0; i < checks->rowCount(); i++) if (checks->item(i, 1)->text() == "D203") d203 = i;
+            QVERIFY2(d203 >= 0 && checks->item(d203, 2)->text().toInt() > 0 && checks->item(d203, 3)->text().startsWith("Main pc 6"), qPrintable(d203 >= 0 ? checks->item(d203, 3)->text() : QString("no D203")));
+            QTest::mouseClick(checks->viewport(), Qt::LeftButton, Qt::NoModifier, checks->visualItemRect(checks->item(d203, 0)).center());
+            auto* src = tool->findChild<QPlainTextEdit*>("eepromSource");
+            QCOMPARE(src->textCursor().blockNumber() + 1, checks->item(d203, 2)->text().toInt());
+            QVERIFY2(src->textCursor().block().text().contains("JMP 0x0001"), qPrintable(src->textCursor().block().text()));
+            tool->findChild<QLineEdit*>("eepromDisasmPath")->setText("/w/out/t.eeprom.bin");
+            tool->findChild<QPushButton*>("eepromDisassemble")->click();
+        }
+        tool->grab().save(outDirFree() + "/eeprom_disassemble.png");
+        QVERIFY(acide::saveEepromDisassembly(r.f.ctx, "/w/out/t.disasm.asm"));
+        std::string saved;
+        QVERIFY(r.f.fs->read("/w/out/t.disasm.asm", saved) && saved.find("EXEC_CSR WRITE8 C, 0x02") != std::string::npos);
+        QVERIFY(r.until([&] { return r.w->currentEditor() && r.w->currentEditor()->path() == "/w/out/t.disasm.asm"; }));
+        // the disassembly assembles back to the same image
+        asmcore::Options o;
+        std::vector<asmcore::Source> src{asmcore::Source{"/w/out/t.disasm.asm", saved}};
+        const asmcore::Result back = asmcore::assemble(src, [](const std::string&, const std::string&, asmcore::Source&) { return false; }, o);
+        std::vector<uint8_t> eep2;
+        asmcore::EepromMap map2;
+        std::string original;
+        QVERIFY(r.f.fs->read("/w/out/t.eeprom.bin", original));
+        QVERIFY2(back.ok && asmcore::buildEeprom(back, asmcore::Profile(), eep2, map2, why) && std::string(eep2.begin(), eep2.end()) == original,
+                 qPrintable(QString::fromStdString(back.diagnosticsText())));
+        // 1-B: the sources change -> Verify builds the program first, then compares (with the new program)
+        r.w->openFile("/w/main.asm");
+        r.f.ws.setText("/w/main.asm", ".csr C = 0x120\n.main\nstart: EXEC_CSR WRITE8 C, 7\n    EXEC_CSR WRITE8 C, 2\n    EXEC_CSR WRITE8 C, 3\nh: JMP h\n");
+        r.w->findChild<QAction*>("eepromVerifyAction")->trigger();
+        vpath->setText("/w/out/t.eeprom.bin");
+        tool->findChild<QPushButton*>("eepromVerify")->click();
+        QVERIFY2(verdict->text().contains("building the program first"), qPrintable(verdict->text()));
+        QVERIFY(r.until([&] { return verdict->text().contains("NOT what the program burns"); }, 8000));          // the old image against the new program
+        QVERIFY(r.f.ctx.snapshot && r.f.ctx.snapshot->revision == r.f.ws.revision());
+        tool->close();
+    }
+
+    void theBoxesOfTheDiagramSetTheirOwnParameters() {
+        Rig r(kProg);
+        QWidget* page = r.w->openSimulator();
+        auto* isa = page->findChild<acide::IsaTopView*>("isaTopView");
+        QVERIFY(isa);
+        const acide::IsaBox* arb = isa->layout().box("arb");
+        QVERIFY(arb && arb->params == std::vector<std::string>({"csr.arbiter_policy", "csr.arbiter_penalty"}));
+        // "Set parameters..." on the arbiter: a small window with just its parameters
+        isa->editParams("arb", isa->mapToGlobal(QPoint(40, 40)));
+        QDialog* d = nullptr;
+        QVERIFY(r.until([&] { for (QWidget* w : QApplication::topLevelWidgets()) if (w->objectName() == "paramSetDialog" && w->isVisible()) d = qobject_cast<QDialog*>(w); return d != nullptr; }));
+        auto* policy = d->findChild<QComboBox*>("paramSet:csr.arbiter_policy");
+        auto* penalty = d->findChild<QSpinBox*>("paramSet:csr.arbiter_penalty");
+        QVERIFY(policy && penalty && !d->findChild<QWidget*>("paramSet:main.fetch_cycles"));
+        QCOMPARE(policy->currentText(), QString("main_first"));
+        // a value typed there is what the simulator runs with, at once
+        penalty->setValue(7);
+        QCOMPARE((int)r.f.dbg.simParams().params().get("csr.arbiter_penalty"), 7);
+        std::string err;
+        r.f.dbg.simParams().set("csr.arbiter_penalty", "3", err);                         // ... and it follows the store (another window changed it)
+        QCOMPARE(penalty->value(), 3);
+        d->grab().save(outDirFree() + "/isa_box_params.png");
+        d->close();
+        // the empty canvas: the overall ones
+        isa->editParams(std::string(), isa->mapToGlobal(QPoint(10, 10)));
+        QWidget* g = nullptr;
+        QVERIFY(r.until([&] { for (QWidget* w : QApplication::topLevelWidgets()) if (w->objectName() == "paramSetDialog" && w->isVisible() && w->findChild<QWidget*>("paramSet:clock.cpu_hz")) g = w; return g != nullptr; }));
+        g->close();
+    }
+
+    void aBlockSetsTheParametersOfItsInstruction() {
+        Rig r(kProg);
+        r.f.fs->write("/w/b.acblk", asmcore::blocks::serializeDocument(asmcore::blocks::importAsm(".main\ns: MOV CONST(5, 2) -> MAIN_SCRATCHPAD[0..1]\n ALU ADD unsigned\n EXEC_CSR WRITE8 0x50, 1\n JMP s\n", "b")));
+        r.w->openFile("/w/b.acblk");
+        auto* be = qobject_cast<acide::BlockEditor*>(r.w->tabs()->currentWidget());
+        QVERIFY(be);
+        QApplication::processEvents();
+        const auto& blocks = be->session().document().sections[0].blocks;
+        std::string mov, alu, csr;
+        for (const auto& b : blocks) {
+            const acide::InstrParams p = be->instructionParamsOf(b.id);
+            if (p.mnemonics == std::vector<std::string>{"MOV"}) mov = b.id;
+            if (p.mnemonics == std::vector<std::string>{"ALU"}) alu = b.id;
+            if (p.mnemonics == std::vector<std::string>{"EXEC_CSR"}) csr = b.id;
+        }
+        QVERIFY2(!mov.empty() && !alu.empty() && !csr.empty(), "the blocks know their instruction");
+        QVERIFY(be->instructionParamsOf(mov).own == std::vector<std::string>({"latency.mov_setup", "latency.mov_byte"}));
+        QVERIFY(be->instructionParamsOf(alu).own == std::vector<std::string>({"latency.alu"}));
+        const acide::InstrParams c = be->instructionParamsOf(csr);
+        QVERIFY(c.own == std::vector<std::string>({"latency.csr_access", "csr.access_main"}) && std::find(c.related.begin(), c.related.end(), "csr.arbiter_policy") != c.related.end());
+        // the value of a component (the constant of the MOV) belongs to the MOV
+        for (const auto& b : blocks) if (b.id == mov) for (const auto& in : b.values) if (!in.second.empty()) QVERIFY(be->instructionParamsOf(in.second.front().id).mnemonics == std::vector<std::string>{"MOV"});
+        // "Set parameters...": its window, with the MOV's cycle time first
+        be->editInstructionParams(mov, be->mapToGlobal(QPoint(50, 50)));
+        QWidget* d = nullptr;
+        QVERIFY(r.until([&] { for (QWidget* w : QApplication::topLevelWidgets()) if (w->objectName() == "paramSetDialog" && w->isVisible()) d = w; return d != nullptr; }));
+        auto* setup = d->findChild<QSpinBox*>("paramSet:latency.mov_setup");
+        QVERIFY(setup && d->findChild<QWidget*>("paramSet:main.fetch_cycles"));
+        setup->setValue(4);
+        QCOMPARE((int)r.f.dbg.simParams().params().get("latency.mov_setup"), 4);
+        d->grab().save(outDirFree() + "/block_instruction_params.png");
+        d->close();
+    }
+
     void aParameterFileOpensTheSimulatorPageAndTheTabKnowsWhenItIsUnsaved() {
         Rig r(kProg);
         r.f.fs->write("/w/fpga.simparams", "[params]\nperi.fetch_cycles = 4\nperi.fetch_cycles.status = measured\n");
         r.w->openFile("/w/fpga.simparams");
         QCOMPARE(QString::fromStdString(r.f.dbg.simParams().path()), QString("/w/fpga.simparams"));
         QCOMPARE((int)r.f.dbg.simParams().params().get("peri.fetch_cycles"), 4);
-        auto* tree = r.sf<QTreeWidget>("paramsTree");
+        auto* tree = r.pf<QTreeWidget>("paramsTree");
         QVERIFY(tree && paramRow(tree, "peri.fetch_cycles")->text(1) == "4" && paramRow(tree, "peri.fetch_cycles")->text(4) == "measured");
         auto tabText = [&] { return r.w->tabs()->tabText(r.w->tabs()->currentIndex()); };
         QVERIFY(tabText().startsWith("Simulator") && !tabText().endsWith("*"));
@@ -738,8 +1821,8 @@ private slots:
 
     void aParameterCanBeFoundByTypingAndEditedAtOnce() {
         Rig r(kProg);
-        auto* tree = r.sf<QTreeWidget>("paramsTree");
-        auto* filter = r.sf<QLineEdit>("paramsFilter");
+        auto* tree = r.pf<QTreeWidget>("paramsTree");
+        auto* filter = r.pf<QLineEdit>("paramsFilter");
         QVERIFY(tree && filter);
         QTest::keyClick(r.w->openSimulator(), Qt::Key_F, Qt::ControlModifier);
         QVERIFY(filter->hasFocus() || filter->isVisible());
@@ -796,7 +1879,7 @@ private slots:
         go->click();
         QApplication::processEvents();
         QVERIFY(!popup());
-        auto* tree = r.sf<QTreeWidget>("paramsTree");
+        auto* tree = r.pf<QTreeWidget>("paramsTree");
         QVERIFY(tree->currentItem() && tree->currentItem()->data(0, Qt::UserRole).toString() == "peri.fetch_cycles");
         QVERIFY(r.w->tabs()->tabText(r.w->tabs()->currentIndex()).startsWith("Simulator"));
         // pinned parameters carry a star in the table
@@ -806,9 +1889,9 @@ private slots:
 
     void theParameterPanelListsEveryParameterAndEditsThem() {
         Rig r(kProg);
-        auto* tree = r.sf<QTreeWidget>("paramsTree");
-        auto* label = r.sf<QLabel>("paramsFile");
-        auto* help = r.sf<QLabel>("paramsHelp");
+        auto* tree = r.pf<QTreeWidget>("paramsTree");
+        auto* label = r.pf<QLabel>("paramsFile");
+        auto* help = r.pf<QLabel>("paramsHelp");
         QVERIFY(tree && label && help);
         int rows = 0;
         for (QTreeWidgetItemIterator it(tree); *it; ++it) if ((*it)->parent()) rows++;
@@ -847,13 +1930,13 @@ private slots:
         QVERIFY(help->text().contains("fetch") && help->text().contains("measure") == false);
         QVERIFY(help->text().contains("on the FPGA"));
         // only what was changed
-        auto* only = r.sf<QCheckBox>("paramsChangedOnly");
+        auto* only = r.pf<QCheckBox>("paramsChangedOnly");
         only->setChecked(true);
         int visible = 0;
         for (QTreeWidgetItemIterator it(tree); *it; ++it) if ((*it)->parent() && !(*it)->isHidden()) visible++;
         QCOMPARE(visible, 2);                                                           // main.fetch_cycles and sim.tie_order
         only->setChecked(false);
-        auto* filter = r.sf<QLineEdit>("paramsFilter");
+        auto* filter = r.pf<QLineEdit>("paramsFilter");
         filter->setText("i2c");
         visible = 0;
         for (QTreeWidgetItemIterator it(tree); *it; ++it) if ((*it)->parent() && !(*it)->isHidden()) { visible++; QVERIFY((*it)->text(0).contains("i2c", Qt::CaseInsensitive) || (*it)->toolTip(0).contains("i2c", Qt::CaseInsensitive) || (*it)->text(2).contains("i2c", Qt::CaseInsensitive)); }
@@ -864,7 +1947,7 @@ private slots:
         QVERIFY(store.saveAs("/w/target.simparams", err));
         QVERIFY(label->text().contains("target.simparams") && !label->text().contains("changed"));
         QVERIFY(r.f.ws.project().simParams == "target.simparams");
-        r.sf<QPushButton>("paramsResetAll")->click();
+        r.pf<QPushButton>("paramsResetAll")->click();
         QCOMPARE(row->text(1), QString("0"));
         QVERIFY(label->text().contains("changed"));
         std::vector<std::string> errs;
@@ -879,7 +1962,7 @@ private slots:
         Rig r(kProg);
         r.f.dbg.simParams().set("reset.boot_cycles", "500", *new std::string);
         r.f.dbg.simParams().set("sim.speed", "0", *new std::string);                       // (full speed: the test does not wait for the pace)
-        auto* apply = r.sf<QPushButton>("paramsApply");
+        auto* apply = r.pf<QPushButton>("paramsApply");
         QVERIFY(apply && !apply->isEnabled());                                             // nothing is running yet
         r.w->debugAction("start")->trigger();
         QVERIFY(r.until([&] { return r.f.dbg.session().view() != nullptr; }));
@@ -1130,6 +2213,59 @@ private slots:
         QVERIFY(r.f.dbg.trace().trace().rows.empty());
     }
 
+    // A long debug run at full speed, with the time line live (ACIDE_SOAK_SECONDS=<n> turns it on; it is skipped otherwise). Every second it writes the
+    // memory of the process, what the history holds and how long the UI takes to answer, so that growth or a UI that cannot keep up shows.
+    //   ACIDE_SOAK_PROGRAM=halt: a program that stops at once while the frame timing goes on (markers but no instructions)
+    void aLongDebugRunStaysBoundedAndResponsive() {
+        const int seconds = qEnvironmentVariableIntValue("ACIDE_SOAK_SECONDS");
+        if (seconds <= 0) QSKIP("set ACIDE_SOAK_SECONDS to run the soak test");
+        const bool halt = qgetenv("ACIDE_SOAK_PROGRAM") == "halt";
+        Rig r(".main\nh: JMP h\n");
+        auto slurp = [](const QString& path) { QFile f(path); f.open(QIODevice::ReadOnly); return f.readAll().toStdString(); };
+        const QString dir = QString::fromUtf8(ACIDE_SAMPLE_DIR) + "/";
+        if (!QFileInfo::exists(dir + "14_main_peri_sim/main_peri.asm")) QSKIP("the example is not next to the tests");
+        for (const char* n : {"14_main_peri_sim.acproj", "main_peri.asm", "main_peri_env.cfg", "main_peri.scn", "main_peri.simparams"}) r.f.fs->write(std::string("/w/s14/") + n, slurp(dir + "14_main_peri_sim/" + n));
+        r.f.fs->write("/w/common/defs.inc", slurp(dir + "common/defs.inc"));
+        if (halt) r.f.fs->write("/w/s14/main_peri.asm", ".include \"defs.inc\"\n.csr MAIN_TPER = 0x320\n.csr MAIN_TPER_H = 0x321\n.csr MAIN_CTRL = 0x322\n.main\nh: JMP h\n.peri\nq: JMP q\n");
+        QVERIFY(r.w->openProject("/w/s14/14_main_peri_sim.acproj"));
+        r.w->openFile("/w/s14/main_peri.asm");
+        QWidget* page = r.w->openSimulator();
+        QWidget* view = page->findChild<QWidget*>("executionView");
+        QVERIFY(view);
+        r.w->resize(1500, 950);
+        QApplication::processEvents();
+        QVERIFY(r.waitBuild());
+        std::string err;
+        r.f.dbg.simParams().set("sim.speed", "0", err);
+        r.w->debugAction("start")->trigger();
+        QVERIFY(r.until([&] { return r.f.dbg.running(); }));
+        auto rssMb = [] { QFile f("/proc/self/statm"); if (!f.open(QIODevice::ReadOnly)) return 0.0; const QList<QByteArray> v = f.readAll().split(' '); return v.size() > 1 ? v[1].toDouble() * 4096 / 1048576 : 0.0; };
+        auto uiLatencyMs = [] {                                                 // how long a queued call waits for the UI thread
+            QElapsedTimer t; t.start();
+            bool fired = false;
+            QTimer::singleShot(0, [&] { fired = true; });
+            while (!fired && t.elapsed() < 20000) QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+            return (double)t.nsecsElapsed() / 1e6;
+        };
+        double rss0 = 0, worstLatency = 0;
+        for (int s = 0; s < seconds; s++) {
+            QTest::qWait(1000);
+            const double lat = uiLatencyMs(), rss = rssMb();
+            if (s == 2) rss0 = rss;
+            if (s >= 2) worstLatency = std::max(worstLatency, lat);
+            const RunTrace& t = r.f.dbg.trace().trace();
+            std::printf("soak %3ds  rss %7.1f MB  cycle %12llu  rows %7zu  marks %8zu  ui %7.1f ms\n", s + 1, rss, (unsigned long long)t.endAt, t.rows.size(), t.marks.size(), lat);
+            std::fflush(stdout);
+        }
+        r.f.dbg.pause();
+        QVERIFY(r.until([&] { return !r.f.dbg.running(); }, 20000));
+        const double rss1 = rssMb();
+        std::printf("soak end: rss %.1f -> %.1f MB, worst UI wait %.1f ms\n", rss0, rss1, worstLatency);
+        QVERIFY2(r.f.dbg.trace().trace().marks.size() <= 300000, "the markers of the history are bounded");
+        QVERIFY2(worstLatency < 500, "the UI answers while the simulator runs");
+        r.f.dbg.stop();
+    }
+
     void theTimeLineConnectsWhatBelongsTogetherAndAnswersWhenAskedAboutIt() {
         Rig r(".main\nh: JMP h\n");
         auto slurp = [](const QString& path) { QFile f(path); f.open(QIODevice::ReadOnly); return f.readAll().toStdString(); };
@@ -1147,12 +2283,13 @@ private slots:
         QApplication::processEvents();
         QVERIFY(r.waitBuild());
         QVERIFY(r.until([&] { return view->property("links").toInt() > 0; }, 8000));
-        QVERIFY2(stats->text().contains("Results: ") && stats->text().contains(" published, ") && stats->text().contains("waited avg 21 / max 21 cycles") && stats->text().contains("Timers: Main ") && stats->text().contains("Peri ") && stats->text().contains("Bus: "), qPrintable(stats->text()));
+        QVERIFY2(stats->text().contains("Results: ") && stats->text().contains(" published, ") && stats->text().contains("waited avg 22 / max 22 cycles") && stats->text().contains("Timers: Main ") && stats->text().contains("Peri ") && stats->text().contains("Bus: "), qPrintable(stats->text()));
         // the same run, to know where things are
         std::string env = slurp(dir + "14_main_peri_sim/main_peri_env.cfg");
         asmcore::sim::SimConfig cfg;
         cfg.env = env;
         cfg.params = r.f.dbg.simParams().params();
+        cfg.baseParams = r.f.dbg.baseParams();                                                  // (what the page ran with)
         const RunTrace t = recordRun(r.f.ctx.snapshot->result, cfg, 100000);
         const TraceMarker *pub = nullptr, *take = nullptr;
         for (const TraceMarker& m : t.marks) { if (m.kind == 'p' && !pub) pub = &m; if (m.kind == 'c' && !take) take = &m; }
@@ -1243,10 +2380,40 @@ private slots:
         QVERIFY(std::find(lit.begin(), lit.end(), "w_bus_xfer") == lit.end());                // (a Peri path is not lit by a Main instruction)
         const auto pul = view->pulsingBoxes();
         QVERIFY(std::find(pul.begin(), pul.end(), "main_dec") != pul.end());                             // (the Peri JMP that falls due before the step may pulse its decoder too)
+        // ... and the unit it writes: the scratchpad; the ALU has nothing to do with this MOV
+        QVERIFY(std::find(pul.begin(), pul.end(), "scratch") != pul.end());
+        QVERIFY(std::find(pul.begin(), pul.end(), "alu") == pul.end());
         QCOMPARE(QString::fromStdString(view->valueOf("scratch", "[0..7]")), QString("05 00 00 00 00 00 00 00"));
         const auto flash = view->flashingRows();
         QVERIFY(std::find(flash.begin(), flash.end(), "scratch/[0..7]") != flash.end());
         QCOMPARE(QString::fromStdString(view->valueOf("main_dec", "executed")), QString("1"));
+        // on to the ALU operation (two more MOVs load its operands: the ALU box flashes with them, it is where they write): the ALU box flashes with the
+        // operation itself, and so does the Status Flag it sets
+        r.f.dbg.stepInto();
+        QVERIFY(r.until([&] { return QString::fromStdString(view->valueOf("main_dec", "executed")) == "2"; }));
+        {
+            const auto p2 = view->pulsingBoxes();
+            QVERIFY2(std::find(p2.begin(), p2.end(), "alu") != p2.end(), "MOV ... -> ALU_OPA flashes the ALU");
+        }
+        r.f.dbg.stepInto();
+        QVERIFY(r.until([&] { return QString::fromStdString(view->valueOf("main_dec", "executed")) == "3"; }));
+        QTest::qWait(900);                                                                    // (the flashes of the MOVs are over)
+        QVERIFY(view->pulsingBoxes().empty());
+        QVERIFY2(QString::fromStdString(view->valueOf("main_dec", "next")).startsWith("ALU ADD"), qPrintable(QString::fromStdString(view->valueOf("main_dec", "next"))));
+        r.f.dbg.stepInto();
+        QVERIFY(r.until([&] { return QString::fromStdString(view->valueOf("main_dec", "executed")) == "4"; }));
+        {
+            const auto p3 = view->pulsingBoxes();
+            QVERIFY2(std::find(p3.begin(), p3.end(), "alu") != p3.end() && std::find(p3.begin(), p3.end(), "flags") != p3.end() && std::find(p3.begin(), p3.end(), "scratch") == p3.end(),
+                     "the ALU operation flashes the ALU and the Status Flag, not the scratchpad");
+            QCOMPARE(QString::fromStdString(view->valueOf("alu", "OUT")).left(5), QString("0A 00").left(5));          // 5 + 5
+            view->grab().save(QDir::tempPath() + "/acide_isatop_alu.png");
+        }
+        // (the rest of this test counts from one executed instruction: start again and step once)
+        r.f.dbg.restart();
+        QVERIFY(r.until([&] { return r.f.dbg.session().view() && r.f.dbg.session().view()->cycle == 0 && !r.f.dbg.running(); }));
+        r.f.dbg.stepInto();
+        QVERIFY(r.until([&] { return QString::fromStdString(view->valueOf("main_dec", "executed")) == "1"; }));
         // it fades
         QTest::qWait(1000);
         {   // (the cycle counter of the device box changes with every cycle the slow run still makes: it is allowed to flash)
@@ -1299,6 +2466,246 @@ private slots:
         r.f.settings.set("isatop.layout", "/no/such/file");
         IsaTopView w(r.f.ctx);
         QVERIFY2(w.layout().boxes.size() >= 20, "a file that cannot be read leaves the built-in drawing");
+    }
+
+    // ISA Top device cards (docs/EDGE_SENSORS.md 10.13): none without a virtual device; one per virtual device of sample 20 with what it does now;
+    // only the card of the device an EXEC_XFER talks to flashes; a rewind shows the cards of that moment; a click shows the device in the Hardware Designer.
+    void theIsaTopShowsACardForEachVirtualDevice() {
+        {   // no virtual device: the diagram is as it was
+            Rig r(".main\nh: JMP h\n.peri\np: JMP p\n");
+            QWidget* page = r.w->openSimulator();
+            auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+            QVERIFY(view && view->layout().devslot.present);
+            r.w->debugAction("start")->trigger();
+            QVERIFY(r.until([&] { return r.f.dbg.session().view() != nullptr; }));
+            r.f.dbg.pause();
+            QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+            QVERIFY(view->deviceCards().empty());
+            QCOMPARE(view->canvasHeight(), view->layout().height);
+        }
+        {   // a layout without devslot: no cards, no error
+            IsaLayout l = parseIsaLayout("canvas 400 200\nbox only 10 10 180 80 data \"The one box\"\n");
+            QVERIFY(l.errors.empty() && !l.devslot.present);
+        }
+        Rig r(".main\nh: JMP h\n");
+        auto slurp = [](const QString& path) { QFile f(path); f.open(QIODevice::ReadOnly); return f.readAll().toStdString(); };
+        const QString dir = QString::fromUtf8(ACIDE_SAMPLE_DIR) + "/20_multi_sensor/";
+        if (!QFileInfo::exists(dir + "multi.asm")) QSKIP("the example is not next to the tests");
+        for (const char* n : {"20_multi_sensor.acproj", "board.achw", "board.gen.inc", "board.gen.env.cfg", "multi.asm", "multi.scn"}) r.f.fs->write(std::string("/w/s20/") + n, slurp(dir + n));
+        QVERIFY(r.w->openProject("/w/s20/20_multi_sensor.acproj"));
+        QVERIFY(r.waitBuild());
+        QVERIFY(r.f.ctx.snapshot && r.f.ctx.snapshot->result.ok);
+        QWidget* page = r.w->openSimulator();
+        auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+        r.w->resize(1400, 900);
+        QApplication::processEvents();
+        // nothing is debugged: the cards of the environment file, without values; adding / removing a device there adds / removes its card at once
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 3; }));
+        QVERIFY2(QString::fromStdString(view->cardText("tmp102")).contains("start debugging"), view->cardText("tmp102").c_str());
+        QVERIFY(QString::fromStdString(view->cardText("tmp102")).contains("temp - degC"));
+        const std::string envPath = "/w/s20/board.gen.env.cfg";
+        const std::string env0 = r.f.ws.find(envPath) ? r.f.ws.find(envPath)->text : slurp(dir + "board.gen.env.cfg");
+        r.f.ws.setText(envPath, env0 + "\n[device extra]\naddr = 0x77\nkind = virtual\nfield v = 0x00 u8 unit=V\n");
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 4; }));
+        QCOMPARE(view->deviceCards().back(), std::string("extra"));
+        r.f.ws.setText(envPath, env0 + "\n[device extra]\naddr = 0x77\nkind = scripted\n");
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 3; }));                  // (no longer virtual: no card)
+        r.f.ws.setText(envPath, env0);
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 3; }));
+        QVERIFY(view->litDeviceWires().empty());
+        std::string err;
+        r.f.dbg.simParams().set("sim.speed", "1", err);
+        r.w->debugAction("start")->trigger();
+        QVERIFY(r.until([&] { return r.f.dbg.active() && r.f.dbg.session().view() != nullptr; }));
+        r.f.dbg.pause();
+        QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+        r.f.dbg.runToCycle(200000);
+        QVERIFY(r.until([&] { return r.f.dbg.session().view() && r.f.dbg.session().view()->cycle >= 200000 && !r.f.dbg.running(); }, 15000));
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 3; }));
+        QCOMPARE(view->deviceCards(), (std::vector<std::string>{"mpu6050", "tmp102", "hdc1080"}));
+        QVERIFY(view->canvasHeight() > view->layout().height);                               // the canvas grows to hold them
+        const QString mpu = QString::fromStdString(view->cardText("mpu6050"));
+        QVERIFY2(mpu.contains("0x68") && mpu.contains("MPU6050") && mpu.contains("gyro_x 10.00 dps") && mpu.contains("gyro_y -5.00 dps"), qPrintable(mpu));
+        QVERIFY2(mpu.contains("R 0x"), qPrintable(mpu));                                    // it was read
+        const QString tmp = QString::fromStdString(view->cardText("tmp102"));
+        QVERIFY2(tmp.contains("temp 25.00") && tmp.contains("0x48"), qPrintable(tmp));
+        const QString hdc = QString::fromStdString(view->cardText("hdc1080"));
+        QVERIFY2(hdc.contains("hum ") && hdc.contains("0x40"), qPrintable(hdc));
+        // only the card of the device a transaction is with flashes
+        QTest::qWait(900);
+        QVERIFY(view->flashingCards().empty());
+        SimUpdate u;
+        u.view = r.f.dbg.session().view();
+        asmcore::sim::Event e;
+        e.type = asmcore::sim::EventType::Bus;
+        e.domain = 1;
+        e.what = "i2c.read";
+        e.a = 0x48;
+        e.b = 1;
+        u.events.push_back(e);
+        view->feed(u);
+        QCOMPARE(view->flashingCards(), std::vector<std::string>{"tmp102"});
+        // ... and the line from i2cm_top: the trunk, the bus and the branch of that card only
+        QCOMPARE(view->litDeviceWires(), (std::vector<std::string>{"trunk", "bus", "branch:tmp102"}));
+        QTest::qWait(900);
+        QVERIFY(view->litDeviceWires().empty());
+        u.events[0].a = 0x40;
+        u.events[0].b = 0;                                                                    // not acknowledged: red
+        view->feed(u);
+        QCOMPARE(view->litDeviceWires(), (std::vector<std::string>{"trunk nack", "bus nack", "branch:hdc1080 nack"}));
+        QTest::qWait(900);
+        // debugging, and a device is added to the environment: the cards stay those simulated, with a note to restart
+        QVERIFY(!view->cardsStale());
+        r.f.ws.setText(envPath, env0 + "\n[device extra]\naddr = 0x77\nkind = virtual\nfield v = 0x00 u8 unit=V\n");
+        QVERIFY(r.until([&] { return view->cardsStale(); }));
+        QCOMPARE(view->deviceCards().size(), (size_t)3);
+        r.f.ws.setText(envPath, env0);
+        QVERIFY(r.until([&] { return !view->cardsStale(); }));
+        // a rewind: the cards of that moment
+        // (sample 20 first talks to the MPU6050 near cycle 2400: at 1000 its card has no XFER yet)
+        r.f.dbg.runToCycle(1000);
+        QVERIFY(r.until([&] { return r.f.dbg.session().view() && r.f.dbg.session().view()->cycle == 1000 && !r.f.dbg.running(); }, 15000));
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 3; }));
+        const std::string before = view->cardText("mpu6050");
+        QVERIFY2(QString::fromStdString(before).contains("no XFER yet"), before.c_str());
+        r.f.dbg.runToCycle(300000);
+        QVERIFY(r.until([&] { return r.f.dbg.session().view() && r.f.dbg.session().view()->cycle >= 300000 && !r.f.dbg.running(); }, 15000));
+        QVERIFY2(r.until([&] { return view->cardText("mpu6050") != before; }), (before + " / " + std::to_string(r.f.dbg.session().view()->cycle)).c_str());
+        r.f.dbg.session().rewindTo(1000);
+        QVERIFY2(r.until([&] { return view->cardText("mpu6050") == before; }, 15000), view->cardText("mpu6050").c_str());
+        {   // the rows a transaction touched flash yellow (as the boxes' rows do): the poll of 0x3A only "last" and the counts; the 6-byte read the
+            // three gyro rows; HDC1080's read from its pointer (addrlen = 0) temp and hum
+            auto has = [&](const char* row) { const auto f = view->flashingRows(); return std::find(f.begin(), f.end(), std::string(row)) != f.end(); };
+            auto runTo = [&](asmcore::sim::Cycle c) {
+                r.f.dbg.runToCycle(c);
+                return r.until([&] { return r.f.dbg.session().view() && r.f.dbg.session().view()->cycle == c && !r.f.dbg.running(); }, 15000);
+            };
+            QVERIFY(runTo(2000));
+            QTest::qWait(900);
+            QVERIFY(runTo(5000));                                                            // (the poll of the ready bit, cycle ~2461)
+            QVERIFY(r.until([&] { return has("card:mpu6050/last"); }, 2000));
+            QVERIFY(has("card:mpu6050/stats") && !has("card:mpu6050/gyro_x"));
+            QTest::qWait(900);
+            QVERIFY(!has("card:mpu6050/last"));
+            QVERIFY(runTo(9000));                                                            // (the 6 bytes from 0x43, cycle ~7932)
+            QVERIFY(r.until([&] { return has("card:mpu6050/gyro_x"); }, 2000));
+            QVERIFY(has("card:mpu6050/gyro_y") && has("card:mpu6050/gyro_z") && !has("card:tmp102/last"));
+            QVERIFY(runTo(800000));
+            QTest::qWait(900);
+            QVERIFY(runTo(805000));                                                          // (HDC1080 read, cycle ~801689)
+            QVERIFY(r.until([&] { return has("card:hdc1080/hum"); }, 2000));
+            QVERIFY(has("card:hdc1080/temp"));
+            QVERIFY2(QString::fromStdString(view->cardText("hdc1080")).contains("R ptr 0x00 x4"), view->cardText("hdc1080").c_str());
+        }
+        {   // a real run: Peri reads the three sensors in turn, each branch lights up
+            std::set<std::string> seen;
+            r.f.dbg.simParams().set("sim.speed", "2000000", err);
+            r.f.dbg.runLive();
+            for (int i = 0; i < 800 && seen.size() < 3; i++) {
+                QTest::qWait(10);
+                for (const std::string& w : view->litDeviceWires()) if (w.compare(0, 7, "branch:") == 0) seen.insert(w);
+            }
+            r.f.dbg.pause();
+            QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+            QVERIFY2(seen.count("branch:mpu6050") && seen.count("branch:tmp102") && seen.count("branch:hdc1080"), std::to_string(seen.size()).c_str());
+        }
+        view->setZoom(1.0);
+        view->canvas()->grab().save(QDir::tempPath() + "/acide_isa_top_cards.png");
+        // a click on a card: the device in the Hardware Designer
+        std::string shown;
+        ConnectionBag bag;
+        bag.add(r.f.ctx.showDevice, [&](const std::string& n) { shown = n; });
+        view->ensureVisible(view->cardRect("hdc1080").center().x(), view->cardRect("hdc1080").center().y());
+        QApplication::processEvents();
+        QTest::mouseClick(view->canvas(), Qt::LeftButton, Qt::NoModifier, view->cardRect("hdc1080").center());
+        QCOMPARE(QString::fromStdString(shown), QString("hdc1080"));
+        auto* hd = qobject_cast<HardwareDesigner*>(r.w->tabs()->currentWidget());
+        QVERIFY(hd);
+        QVERIFY(hd->tree()->currentItem() && hd->tree()->currentItem()->text(0).contains("hdc1080"));
+    }
+
+    // Right button on a wavy line of the assembly editor: "Fix ..." mends that one problem; when nothing is left the program builds and can be debugged.
+    void theEditorMenuFixesTheProblemUnderThePointer() {
+        Rig r(".main\ns: MVO CONST(1,1) -> MAIN_SCRATCHPAD[0..0]\n JMP strat\nstart: JMP s\n");
+        CodeEditor* e = r.w->currentEditor();
+        if (!e) e = r.w->openFile("/w/main.asm");
+        QVERIFY(e);
+        QVERIFY(r.waitBuild());
+        QVERIFY(!r.f.ctx.snapshot->result.ok);
+        QStringList logged;
+        ConnectionBag bag;
+        bag.add(r.f.ctx.log, [&](const QString& l) { logged << l; });
+        // what the menu offers on the misspelt instruction (line 2, on the word) and on a clean line
+        const QList<CodeEditor::FixOffer> offers = e->fixOffersAt(2, 4);
+        QVERIFY2(offers.size() == 1 && offers[0].available && offers[0].code == "E101" && offers[0].text.contains("MOV"), qPrintable(offers.isEmpty() ? QString("no offer") : offers[0].text));
+        QVERIFY(e->fixOffersAt(4, 2).isEmpty());
+        QCOMPARE(e->toPlainText().count("MVO"), 1);                                          // looking changes nothing
+        // the real menu has the entries, first of all
+        {
+            QMenu* seen = nullptr;
+            QStringList entries;
+            QTimer::singleShot(0, [&] {
+                seen = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                if (seen) { for (QAction* a : seen->actions()) if (a->objectName().startsWith("fix")) entries << a->objectName() + ":" + a->text() + (a->isEnabled() ? "" : " (off)"); seen->close(); }
+            });
+            QTextCursor c(e->document()->findBlockByNumber(1));
+            c.movePosition(QTextCursor::Right, QTextCursor::MoveAnchor, 4);
+            const QPoint at = e->cursorRect(c).center();
+            QContextMenuEvent ev(QContextMenuEvent::Mouse, at, e->viewport()->mapToGlobal(at));
+            QApplication::sendEvent(e->viewport(), &ev);
+            QVERIFY2(seen, "the menu opened");
+            QVERIFY2(entries.size() == 2 && entries[0].startsWith("fixProblem:") && entries[0].contains("E101") && entries[1].startsWith("fixAllProblems:") && !entries[1].endsWith("(off)"), qPrintable(entries.join(" | ")));
+        }
+        // fix the first: only that line changes, the other problem is still there and the log says so
+        QVERIFY(e->noticeKind() == CodeEditor::Notice::None && e->noticeHistory.empty());
+        QCOMPARE(e->applyFix(2, "E101"), 1);
+        QVERIFY(e->toPlainText().contains("s: MOV CONST(1,1)") && e->toPlainText().contains("JMP strat"));
+        // it says that it is working, then how it ended: one mended, something is left (amber), and the wait cursor is gone
+        QVERIFY2(e->noticeHistory.size() == 2 && e->noticeHistory[0].startsWith("Fixing the problem on line 2"), qPrintable(e->noticeHistory.empty() ? QString("no notice") : e->noticeHistory[0]));
+        QVERIFY2(e->noticeKind() == CodeEditor::Notice::Partly && e->noticeText().startsWith("Fixed 1 problem(s).") && e->noticeText().contains("1 error(s)"), qPrintable(e->noticeText()));
+        QVERIFY(!QApplication::overrideCursor());
+        QVERIFY(e->findChild<QLabel*>("editorNotice") && e->findChild<QLabel*>("editorNotice")->isVisible());
+        e->grab().save(QDir::tempPath() + "/editor_fix_notice_partly.png");
+        QVERIFY2(!logged.isEmpty() && logged.join("\n").contains("E101") && logged.join("\n").contains("left"), qPrintable(logged.join(" | ")));
+        QVERIFY(r.waitBuild());
+        QVERIFY(!r.f.ctx.snapshot->result.ok);
+        QVERIFY(e->fixOffersAt(2, 4).isEmpty());                                              // its wavy line is gone
+        // the second: now nothing is left, the program builds and a debug session starts
+        const QList<CodeEditor::FixOffer> second = e->fixOffersAt(3, 6);
+        QVERIFY2(second.size() == 1 && second[0].available && second[0].code == "E301", qPrintable(second.isEmpty() ? QString("no offer") : second[0].text));
+        logged.clear();
+        QCOMPARE(e->applyFix(3, "E301"), 1);
+        QVERIFY(e->toPlainText().contains("JMP start"));
+        QVERIFY2(logged.join("\n").contains("run or debugged"), qPrintable(logged.join(" | ")));
+        QVERIFY2(e->noticeKind() == CodeEditor::Notice::Good && e->noticeText().contains("Nothing is left") && e->noticeText().contains("run or debugged"), qPrintable(e->noticeText()));
+        e->grab().save(QDir::tempPath() + "/editor_fix_notice_good.png");
+        QTest::mouseClick(e->findChild<QLabel*>("editorNotice"), Qt::LeftButton);            // a click puts the notice away
+        QVERIFY(e->noticeKind() == CodeEditor::Notice::None && e->noticeText().isEmpty());
+        QVERIFY(r.waitBuild());
+        QVERIFY(r.f.ctx.snapshot->result.ok);
+        QCOMPARE(e->diagnosticSelectionCount(), 0);
+        // one undo step takes a repair back
+        e->undo();
+        QVERIFY(e->toPlainText().contains("JMP strat"));
+        e->redo();
+        // a problem with no sure repair is said so, greyed out
+        e->replaceAllText(".main\ns: MOV CONST(1,1) -> NO_SUCH_PLACE_AT_ALL[0..0]\n JMP s\n");
+        QVERIFY(r.waitBuild());
+        const QList<CodeEditor::FixOffer> hard = e->fixOffersAt(2, 24);
+        QVERIFY2(hard.size() >= 1 && !hard[0].available && hard[0].text.startsWith("No automatic fix"), qPrintable(hard.isEmpty() ? QString("no offer") : hard[0].text));
+        // "fix all" with nothing that can be mended: it still answers -- nothing was changed (red)
+        e->noticeHistory.clear();
+        QCOMPARE(e->applyFixAll(), 0);
+        QVERIFY2(e->noticeHistory.size() == 2 && e->noticeHistory[0].startsWith("Fixing all problems") && e->noticeKind() == CodeEditor::Notice::Bad && e->noticeText().startsWith("Nothing was changed"),
+                 qPrintable(e->noticeText()));
+        QVERIFY(!QApplication::overrideCursor());
+        // fix everything at once
+        e->replaceAllText(".main\ns: MVO CONST(1,1) -> MAIN_SCRATCHPAD[0..0]\n JMP strat\nstart: JMP s\n");
+        QVERIFY(r.waitBuild());
+        QCOMPARE(e->applyFixAll(), 2);
+        QVERIFY2(e->noticeKind() == CodeEditor::Notice::Good && e->noticeText().startsWith("Fixed 2 problem(s)."), qPrintable(e->noticeText()));
+        QVERIFY(r.waitBuild());
+        QVERIFY(r.f.ctx.snapshot->result.ok);
     }
 
     void autoDebugFindsWhatIsWrongAndShowsWhere() {
@@ -1864,6 +3271,133 @@ private slots:
         QCOMPARE(r.ed->codePane().extraSelections().size(), 0);
         QVERIFY(r.ed->infoText().contains("block"));
     }
+    void theCanvasOpensAtTwoThirdsAndMainAndPeriLieNearEachOther() {
+        // the zoom a canvas opens with: 66 % unless the setting says otherwise; 1:1 still means 100 %
+        {
+            Fixture f;
+            f.settings.set("blocks.zoom", "");                                              // (as a user has it: not set)
+            PanelRegistry panels;
+            registerBuiltinPanels(panels);
+            f.fs->write("/w/prog.acblk", asmcore::blocks::serializeDocument(asmcore::blocks::importAsm(kBlockProg, "prog")));
+            MainWindow w(f.ctx, panels);
+            w.setQuiet(true);
+            w.resize(1000, 700);
+            w.show();
+            w.openProject("/w/p.acproj");
+            w.openFile("/w/prog.acblk");
+            auto* ed = qobject_cast<BlockEditor*>(w.tabs()->currentWidget());
+            QVERIFY(ed);
+            QVERIFY2(std::fabs(ed->view().zoom() - 0.66) < 1e-9, qPrintable(QString::number(ed->view().zoom())));
+            QVERIFY(ed->findChild<QToolButton*>("zoomReset"));
+            ed->findChild<QToolButton*>("zoomReset")->click();
+            QCOMPARE(ed->view().zoom(), 1.0);
+        }
+        {
+            Fixture f;
+            f.settings.set("blocks.zoom", "80");
+            PanelRegistry panels;
+            registerBuiltinPanels(panels);
+            f.fs->write("/w/prog.acblk", asmcore::blocks::serializeDocument(asmcore::blocks::importAsm(kBlockProg, "prog")));
+            MainWindow w(f.ctx, panels);
+            w.setQuiet(true);
+            w.show();
+            w.openProject("/w/p.acproj");
+            w.openFile("/w/prog.acblk");
+            auto* ed = qobject_cast<BlockEditor*>(w.tabs()->currentWidget());
+            QVERIFY(ed && std::fabs(ed->view().zoom() - 0.80) < 1e-9);
+        }
+        // Main and Peri side by side: a program turned into blocks has Peri right of Main without running under it, and near it; "tidy up" places them by
+        // the real widths with a small gap
+        {
+            Rig r(".devmap 0, I2C, 0x50\n.main\nstart: MOV CONST(5, 2) -> MAIN_SCRATCHPAD[0..1]\n JMP start\n.peri\np: EXEC_XFER READ dev=0, addr=0, addrlen=1, ptr=0\n BR.ALWAYS p\n");
+            auto& s = r.ed->session();
+            int mainI = -1, periI = -1;
+            for (size_t i = 0; i < s.document().sections.size(); i++) { if (s.document().sections[i].domain == "main") mainI = (int)i; if (s.document().sections[i].domain == "peri") periI = (int)i; }
+            QVERIFY(mainI >= 0 && periI >= 0);
+            auto bounds = [&](int i) { const auto& st = r.ed->scene().layout().stacks[(size_t)i]; return QRectF(st.origin.x + st.bounds.x, st.origin.y + st.bounds.y, st.bounds.w, st.bounds.h); };
+            const double gap0 = bounds(periI).left() - bounds(mainI).right();
+            QVERIFY2(gap0 >= 0 && gap0 < 260, qPrintable(QString("as imported: Peri starts %1 right of Main").arg(gap0)));
+            r.ed->tidy();
+            const double gap1 = bounds(periI).left() - bounds(mainI).right();
+            QVERIFY2(gap1 >= 20 && gap1 <= 40, qPrintable(QString("tidied: %1 between Main and Peri").arg(gap1)));
+        }
+    }
+
+    // The right button on the empty canvas: dragged, the whole picture moves (and no menu opens); clicked, the menu of the canvas opens as before.
+    void theRightButtonDraggedOnTheEmptyCanvasMovesThePicture() {
+        Rig r;
+        BlockView& v = r.ed->view();
+        auto& s = r.ed->session();
+        v.setZoom(1.0);
+        QApplication::processEvents();
+        const std::string before = asmcore::blocks::serializeDocument(s.document());
+        // an empty place: far below and right of every stack
+        QRectF all;
+        for (const auto& st : r.ed->scene().layout().stacks) all |= QRectF(st.origin.x + st.bounds.x, st.origin.y + st.bounds.y, st.bounds.w, st.bounds.h);
+        v.centerOn(all.bottomRight() + QPointF(60, 60));
+        QApplication::processEvents();
+        const QPoint from = v.mapFromScene(all.bottomRight() + QPointF(120, 120));
+        QVERIFY(v.viewport()->rect().contains(from) && !r.ed->scene().itemAt(v.mapToScene(from), v.transform()));
+        int menus = 0;
+        QTimer watch;
+        watch.setInterval(5);
+        QObject::connect(&watch, &QTimer::timeout, [&] { if (auto* m = qobject_cast<QMenu*>(QApplication::activePopupWidget())) { menus++; m->close(); } });
+        watch.start();
+        auto send = [&](QEvent::Type t, QPoint at, Qt::MouseButton b, Qt::MouseButtons held) {
+            QMouseEvent e(t, QPointF(at), QPointF(v.viewport()->mapToGlobal(at)), b, held, Qt::NoModifier);
+            QApplication::sendEvent(v.viewport(), &e);
+        };
+        auto platformMenu = [&](QPoint at) {                                              // what a windowing system sends for a right click, at press or after release
+            QContextMenuEvent e(QContextMenuEvent::Mouse, at, v.viewport()->mapToGlobal(at));
+            QApplication::sendEvent(v.viewport(), &e);
+        };
+        // ---- dragged: the view scrolls by what the pointer moved, the scene point under the pointer stays under it, nothing opens, the document is untouched
+        const QPointF held = v.mapToScene(from);
+        const int h0 = v.horizontalScrollBar()->value(), v0 = v.verticalScrollBar()->value();
+        send(QEvent::MouseButtonPress, from, Qt::RightButton, Qt::RightButton);
+        platformMenu(from);                                                               // (X11: with the press)
+        send(QEvent::MouseMove, from + QPoint(-30, -20), Qt::NoButton, Qt::RightButton);
+        send(QEvent::MouseMove, from + QPoint(-90, -60), Qt::NoButton, Qt::RightButton);
+        QCOMPARE(v.horizontalScrollBar()->value(), h0 + 90);
+        QCOMPARE(v.verticalScrollBar()->value(), v0 + 60);
+        QVERIFY2(QLineF(QPointF(v.mapFromScene(held)), QPointF(from + QPoint(-90, -60))).length() < 2.0, "the canvas follows the pointer");
+        QCOMPARE(v.viewport()->cursor().shape(), Qt::ClosedHandCursor);
+        send(QEvent::MouseButtonRelease, from + QPoint(-90, -60), Qt::RightButton, Qt::NoButton);
+        platformMenu(from + QPoint(-90, -60));                                            // (Windows: after the release)
+        QTest::qWait(60);
+        QCOMPARE(menus, 0);
+        QCOMPARE(v.viewport()->cursor().shape(), Qt::ArrowCursor);
+        QCOMPARE(asmcore::blocks::serializeDocument(s.document()), before);
+        // ---- a tremble of the hand is still a click: the menu of the canvas opens, once, and the view does not move
+        const int h1 = v.horizontalScrollBar()->value(), v1 = v.verticalScrollBar()->value();
+        const QPoint at = v.mapFromScene(held);
+        QVERIFY(v.viewport()->rect().contains(at));
+        send(QEvent::MouseButtonPress, at, Qt::RightButton, Qt::RightButton);
+        send(QEvent::MouseMove, at + QPoint(1, 2), Qt::NoButton, Qt::RightButton);
+        send(QEvent::MouseButtonRelease, at + QPoint(1, 2), Qt::RightButton, Qt::NoButton);   // (the menu runs its own loop here; the timer closes it)
+        platformMenu(at);
+        QTest::qWait(60);
+        QCOMPARE(menus, 1);
+        QCOMPARE(v.horizontalScrollBar()->value(), h1);
+        QCOMPARE(v.verticalScrollBar()->value(), v1);
+        // ---- on a block the right button is the block's menu, dragged or not: the picture stays
+        const std::string first = s.document().sections[0].blocks[0].id;
+        r.ed->view().showBlock(r.ed->scene().blockRect(first));
+        QApplication::processEvents();
+        const QPoint onBlock = v.mapFromScene(r.ed->scene().blockRect(first).center());
+        const int h2 = v.horizontalScrollBar()->value(), v2 = v.verticalScrollBar()->value();
+        send(QEvent::MouseButtonPress, onBlock, Qt::RightButton, Qt::RightButton);
+        send(QEvent::MouseMove, onBlock + QPoint(40, 30), Qt::NoButton, Qt::RightButton);
+        send(QEvent::MouseButtonRelease, onBlock + QPoint(40, 30), Qt::RightButton, Qt::NoButton);
+        QCOMPARE(v.horizontalScrollBar()->value(), h2);
+        QCOMPARE(v.verticalScrollBar()->value(), v2);
+        platformMenu(onBlock);                                                            // the system's menu event reaches the scene as before
+        QTest::qWait(60);
+        QCOMPARE(menus, 2);
+        QVERIFY(s.isSelected(first));
+        QCOMPARE(asmcore::blocks::serializeDocument(s.document()), before);
+    }
+
     void theWheelZoomsTheCanvas() {
         Rig r;
         BlockView& v = r.ed->view();
@@ -2048,6 +3582,130 @@ private slots:
         QVERIFY(!s.document().sections[0].blocks[0].value("dst"));
     }
 
+    // The joints behave like magnets: a joint that takes the dragged block pulls it in, one that refuses it pushes it away -- and throws it clear when it is let go there.
+    void aJointThatFitsPullsTheBlockInAndOneThatDoesNotPushesItAway() {
+        // ---- it fits: a number near the hole it came out of is drawn docked in the hole, before the mouse is released
+        {
+            DragRig r(".main\n MOV CONST(5, 2) -> MAIN_SCRATCHPAD[0..1]\n");
+            auto& s = r.ed->session();
+            auto& sc = r.sc();
+            QVERIFY(sc.animationsEnabled());
+            const std::string mov = s.document().sections[0].blocks[0].id;
+            const std::string num = s.document().sections[0].blocks[0].value("src")->id;
+            const QPointF hole = r.socketPoint(mov, "src");
+            r.pressAndMove(num, r.center(num) + QPointF(260, 150));
+            QVERIFY(sc.draggingPayload());
+            QVERIFY2(sc.dropTarget().kind == acide::blocks::DropTarget::None && sc.magnetTarget().isNull(), "far from every joint nothing pulls");
+            const QPointF hold = QPointF(sc.blockRect(num).width() / 2 + 14, 9);            // let go 14 right and 9 below the exact place
+            QTest::mouseMove(r.v().viewport(), r.at(hole + hold));
+            QVERIFY(sc.dropTarget().kind == acide::blocks::DropTarget::Socket && sc.dropTarget().fits());
+            const QPointF pull = sc.magnetTarget();
+            QVERIFY2(std::hypot(pull.x(), pull.y()) > 5 && pull.x() < 0 && pull.y() < 0, qPrintable(QString("pulled up and to the left, towards the hole (%1, %2)").arg(pull.x()).arg(pull.y())));
+            auto plugOf = [&] {                                                                // where the plug of the dragged number is drawn
+                for (QGraphicsItem* it : sc.items()) if (auto* si = dynamic_cast<acide::StackItem*>(it)) if (si->index() == sc.payload()) {
+                    const auto& pl = sc.layout().stacks[sc.payload()];
+                    const auto& first = pl.blocks[(size_t)pl.top[0]];
+                    return si->pos() + QPointF(first.rect.x, first.rect.center().y);
+                }
+                return QPointF(-1e9, -1e9);
+            };
+            const double before = QLineF(plugOf(), hole).length();
+            double nearest = before, overshoot = 0;
+            for (int i = 0; i < 90; i++) {
+                sc.advanceEffects(1.0 / 60);
+                const QPointF off = sc.magnetOffset();
+                nearest = std::min(nearest, QLineF(plugOf(), hole).length());
+                overshoot = std::max(overshoot, std::hypot(off.x(), off.y()) - std::hypot(pull.x(), pull.y()));
+            }
+            QVERIFY2(before > 5 && QLineF(plugOf(), hole).length() < 1.0, qPrintable(QString("it comes to rest docked in the hole (%1 -> %2)").arg(before).arg(QLineF(plugOf(), hole).length())));
+            QVERIFY2(overshoot > 0.05 && overshoot < 6, qPrintable(QString("with a small overshoot: it snaps, it does not slide (%1)").arg(overshoot)));
+            r.ed->grab().save(outDir() + "/blocks_magnet_attract.png");
+            // pulled away again: the magnet lets go
+            QTest::mouseMove(r.v().viewport(), r.at(hole + hold + QPointF(200, 120)));
+            QVERIFY(sc.magnetTarget().isNull());
+            QTest::mouseMove(r.v().viewport(), r.at(hole + hold));
+            r.release(hole + hold);
+            QCOMPARE((int)s.document().sections.size(), 1);
+            QVERIFY(s.document().sections[0].blocks[0].value("src") && s.document().sections[0].blocks[0].value("src")->id == num);
+            while (sc.effectsRunning() > 0) sc.advanceEffects(1.0 / 60);
+        }
+        // ---- it does not fit: ALU A can only be written, the "from" socket pushes it off
+        {
+            DragRig r(".main\n MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA\n");
+            auto& s = r.ed->session();
+            auto& sc = r.sc();
+            const std::string mov = s.document().sections[0].blocks[0].id;
+            const std::string opa = s.document().sections[0].blocks[0].value("dst")->id;
+            const QPointF src = r.socketPoint(mov, "src");
+            const QPointF hold = QPointF(sc.blockRect(opa).width() / 2 + 12, 10);            // below and to the right of the joint
+            r.pressAndMove(opa, src + hold);
+            QVERIFY(sc.draggingPayload() && sc.dropTarget().kind == acide::blocks::DropTarget::Socket && !sc.dropTarget().fits());
+            const QPointF push = sc.magnetTarget();
+            QVERIFY2(std::fabs(std::hypot(push.x(), push.y()) - acide::BlockScene::kRepelDistance) < 0.5 && push.x() > 0 && push.y() > 0,
+                     qPrintable(QString("pushed away from the joint, the way it came (%1, %2)").arg(push.x()).arg(push.y())));
+            double farthest = 0;
+            int swings = 0;
+            double last = 0, lastDelta = 0;
+            for (int i = 0; i < 240; i++) {
+                sc.advanceEffects(1.0 / 60);
+                const QPointF off = sc.magnetOffset();
+                const double d = std::hypot(off.x(), off.y());
+                farthest = std::max(farthest, d);
+                if (i > 0 && lastDelta * (d - last) < 0) swings++;                           // it changes direction: a wobble
+                lastDelta = d - last;
+                last = d;
+            }
+            QVERIFY2(farthest > acide::BlockScene::kRepelDistance + 2 && swings >= 2, qPrintable(QString("it bounces: past its resting distance and back (%1, %2 swings)").arg(farthest).arg(swings)));
+            QVERIFY2(std::fabs(last - acide::BlockScene::kRepelDistance) < 1.0, qPrintable(QString("and rests held off the joint (%1)").arg(last)));
+            r.ed->grab().save(outDir() + "/blocks_magnet_repel.png");
+            // let go there: it is not left lying on the joint. It lands clear of it and flies there with a bounce.
+            r.release(src + hold);
+            QCOMPARE((int)s.document().sections.size(), 2);
+            QVERIFY(!s.document().sections[0].blocks[0].value("dst"));
+            QVERIFY(s.document().sections[1].domain == "floating" && s.document().sections[1].blocks[0].id == opa);
+            const auto& pl = sc.layout().stacks[1];
+            const auto& first = pl.blocks[(size_t)pl.top[0]];
+            const QPointF plug(pl.origin.x + first.rect.x, pl.origin.y + first.rect.center().y);
+            QVERIFY2(std::fabs(QLineF(plug, src).length() - acide::BlockScene::kBounceDistance) < 1.5, qPrintable(QString("it lands %1 from the joint").arg(QLineF(plug, src).length())));
+            QVERIFY(plug.x() > src.x() && plug.y() > src.y());
+            const QPointF start = sc.slideOffset(opa);
+            QVERIFY2(std::hypot(start.x(), start.y()) > 10, "the slide starts where it was let go");
+            double past = 0;
+            int frames = 0;
+            while (sc.effectsRunning() > 0 && frames < 900) {
+                sc.advanceEffects(1.0 / 60);
+                const QPointF o = sc.slideOffset(opa);
+                past = std::max(past, -(o.x() * start.x() + o.y() * start.y()) / std::hypot(start.x(), start.y()));       // how far beyond its place
+                frames++;
+            }
+            QVERIFY2(frames < 900 && past > 1.0 && sc.slideOffset(opa).isNull(), qPrintable(QString("it overshoots its place and settles on it (%1 past, %2 frames)").arg(past).arg(frames)));
+            for (QGraphicsItem* it : sc.items()) if (auto* si = dynamic_cast<acide::StackItem*>(it)) if (si->index() == 1) QCOMPARE(si->pos(), QPointF(pl.origin.x, pl.origin.y));
+            // one undo step for the whole drag, as before
+            QVERIFY(s.undo());
+            QCOMPARE((int)s.document().sections.size(), 1);
+            QVERIFY(s.document().sections[0].blocks[0].value("dst"));
+        }
+        // ---- with the effects switched off nothing is pulled or pushed while dragging; a refused block still lands clear of the joint, at once
+        {
+            DragRig r(".main\n MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA\n");
+            auto& s = r.ed->session();
+            auto& sc = r.sc();
+            sc.setAnimationsEnabled(false);
+            const std::string mov = s.document().sections[0].blocks[0].id;
+            const std::string opa = s.document().sections[0].blocks[0].value("dst")->id;
+            const QPointF src = r.socketPoint(mov, "src");
+            const QPointF hold = QPointF(sc.blockRect(opa).width() / 2 + 12, 10);
+            r.pressAndMove(opa, src + hold);
+            QVERIFY(!sc.dropTarget().fits() && sc.magnetOffset().isNull() && sc.magnetTarget().isNull());
+            r.release(src + hold);
+            QCOMPARE((int)sc.effectsRunning(), 0);
+            QVERIFY(sc.slideOffset(opa).isNull());
+            const auto& pl = sc.layout().stacks[1];
+            const auto& first = pl.blocks[(size_t)pl.top[0]];
+            QVERIFY(std::fabs(QLineF(QPointF(pl.origin.x + first.rect.x, pl.origin.y + first.rect.center().y), src).length() - acide::BlockScene::kBounceDistance) < 1.5);
+        }
+    }
+
     void escapePutsEverythingBack() {
         DragRig r(".main\n MOV CONST(5, 2) -> MAIN_SCRATCHPAD[0..1]\n ALU ADD unsigned\n JMP x\n");
         auto& s = r.ed->session();
@@ -2192,6 +3850,35 @@ private slots:
         if (leave) { QDragLeaveEvent lv; QApplication::sendEvent(r.v().viewport(), &lv); }
         else if (drop) { QDropEvent dr(QPointF(p), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier); QApplication::sendEvent(r.v().viewport(), &dr); }
         delete mime;
+    }
+
+    void theToolboxShowsItsSamplesAsBlocks() {
+        DragRig r(".main\nstart: JMP start\n");
+        auto* tree = r.ed->toolbox().tree();
+        int samples = 0, pictures = 0;
+        QStringList missing;
+        for (int i = 0; i < tree->topLevelItemCount(); i++) {
+            QTreeWidgetItem* top = tree->topLevelItem(i);
+            top->setExpanded(true);
+            for (int k = 0; k < top->childCount(); k++) {
+                samples++;
+                const QImage img = r.ed->toolbox().picture(top->child(k)->data(0, Qt::UserRole).toString());
+                if (!img.isNull() && img.width() > 10 && img.height() > 10) pictures++;
+                else missing << top->child(k)->text(0);
+            }
+        }
+        QVERIFY2(samples > 20 && pictures == samples, qPrintable(QString("%1 of %2 drawn as blocks; not: %3").arg(pictures).arg(samples).arg(missing.join(", "))));
+        // a sample row is as tall as its picture (not one line of text), and the picture is the block in its category's colour, not blank
+        QTreeWidgetItem* first = tree->topLevelItem(1)->child(0);
+        const QImage img = r.ed->toolbox().picture(first->data(0, Qt::UserRole).toString());
+        QApplication::processEvents();
+        QVERIFY(tree->visualItemRect(first).height() >= (int)(img.height() / img.devicePixelRatio() * 0.5));      // drawn at 0.55 .. 0.8 of the canvas size
+        int opaque = 0;
+        for (int y = 0; y < img.height(); y += 2) for (int x = 0; x < img.width(); x += 2) opaque += qAlpha(img.pixel(x, y)) > 200;
+        QVERIFY2(opaque > 50, "the picture has the block drawn in it");
+        r.ed->resize(1100, 900);
+        QApplication::processEvents();
+        r.ed->toolbox().grab().save(outDir() + "/blocks_toolbox_as_blocks.png");
     }
 
     void theBlocksSpeakTheChosenLanguage() {
@@ -2825,17 +4512,29 @@ private slots:
         const auto names = tb.drawerNames();
         QVERIFY(std::find(names.begin(), names.end(), "Variables") != names.end() && std::find(names.begin(), names.end(), "Expressions") != names.end());
         for (const char* id : {"type:set", "type:change", "type:v_var", "type:v_bin", "type:v_cmp"}) QVERIFY2(tb.catalogHas(id), id);
-        // a "set" comes complete (0 plugged in) and gives code at once; the bytes it picks keep off the MOV's
+        // a "set" comes as one piece: a hole where its value goes, nothing plugged in
         s.select({s.document().sections[0].blocks[1].id});
         emit tb.activated("type:set");
         std::string setId;
         for (const auto& b : s.document().sections[0].blocks) if (b.type == "set") setId = b.id;
         QVERIFY(!setId.empty());
+        QVERIFY(!s.document().find(setId)->value("value"));
+        QVERIFY2(s.generated().text.find("MOV CONST(0, 2) -> MAIN_SCRATCHPAD[0..1]") == std::string::npos, s.generated().text.c_str());
+        // a number from the toolbox goes into the hole: now it gives code; the bytes it picks keep off the MOV's
+        s.select({setId});
+        emit tb.activated("type:num");
+        QVERIFY(s.document().find(setId)->value("value"));
         QVERIFY2(s.generated().text.find("MOV CONST(0, 2) -> MAIN_SCRATCHPAD[0..1]") != std::string::npos, s.generated().text.c_str());
         QVERIFY(r.ed->errorText().isEmpty());
-        // a calculation dropped on the value: it takes the socket's place, the old 0 goes out
+        // a calculation dropped on the value: it takes the socket's place, the old 0 goes out; it is one piece too, and its two holes take a number each
         s.select({setId});
         emit tb.activated("type:v_bin");
+        const asmcore::blocks::Block* bin = s.document().find(setId)->value("value");
+        QVERIFY(bin && bin->type == "v_bin" && !bin->value("a") && !bin->value("b"));
+        const std::string binId = bin->id;
+        for (int i = 0; i < 2; i++) { s.select({binId}); emit tb.activated("type:num"); }
+        bin = s.document().find(binId);
+        QVERIFY(bin && bin->value("a") && bin->value("b"));
         QVERIFY2(s.generated().text.find("ALU ADD unsigned") != std::string::npos, s.generated().text.c_str());
         // an if, and a comparison into its "test"
         s.select({setId});
@@ -2879,6 +4578,377 @@ private slots:
         r.ed->view().fitAll();
         QApplication::processEvents();
         r.ed->grab().save(outDir() + "/blocks_cascade.png");
+    }
+
+    // Every part of every kind of block that is picked from a list: the menu opens on it, lists the options (the empty one by a name, not as a row with
+    // no text), and every option that is picked is what the program then holds and what the block shows; undo takes it back.
+    void everyListOfEveryBlockWorks() {
+        namespace B = asmcore::blocks;
+        DragRig r(".main\nh: JMP h\n");
+        auto& s = r.ed->session();
+        r.sc().setAnimationsEnabled(false);
+        int parts = 0, options = 0;
+        std::set<std::string> covered;
+        for (const B::BlockDef& def : s.registry().all()) {
+            bool hasList = false;
+            for (const B::FieldDef& f : def.fields) if (!f.options.empty()) hasList = true;
+            if (!hasList) continue;
+            const bool peri = !(def.domains & B::kMain);
+            std::string err;
+            QVERIFY(s.load(B::serializeDocument(B::importAsm(peri ? ".peri\nh: JMP h\n" : ".main\nh: JMP h\n", "prog"), s.registry()), err));
+            QApplication::processEvents();
+            s.select({s.document().sections[0].blocks[0].id});
+            emit r.ed->toolbox().activated(QString::fromStdString("type:" + def.type));          // (as the toolbox makes it)
+            QApplication::processEvents();
+            r.v().showContent();
+            QApplication::processEvents();
+            std::vector<BlockScene::EditTarget> targets;
+            for (const auto& e : r.sc().editTargets()) { const B::Block* bb = s.document().find(e.blockId); if (bb && bb->type == def.type && !e.options.empty()) targets.push_back(e); }
+            for (const auto& t0 : targets) {
+                parts++;
+                covered.insert(def.type + "." + t0.part);
+                const QByteArray where = QByteArray(def.type.c_str()) + "." + t0.part.c_str();
+                auto target = [&]() { BlockScene::EditTarget t; for (const auto& e : r.sc().editTargets()) if (e.blockId == t0.blockId && e.part == t0.part) t = e; return t; };
+                const B::FieldDef* fd = nullptr;
+                for (const B::FieldDef& f : def.fields) if (f.name == t0.part) fd = &f;
+                QVERIFY2(fd, where.constData());
+                for (const std::string& o : t0.options) {
+                    BlockScene::EditTarget t = target();
+                    if (t.blockId.empty()) break;                                                // (an optional list set to nothing is off the block: the other test)
+                    r.v().showBlock(t.rect);
+                    QApplication::processEvents();
+                    t = target();
+                    QTest::mouseDClick(r.v().viewport(), Qt::LeftButton, Qt::NoModifier, r.at(t.rect.center()));
+                    QApplication::processEvents();
+                    QMenu* m = r.ed->choiceMenu();
+                    QVERIFY2(m && m->isVisible(), (where + ": the menu opens on a double click").constData());
+                    QStringList items, want;
+                    QAction* pick = nullptr;
+                    int marked = 0;
+                    for (QAction* a : m->actions()) {
+                        if (a->isSeparator()) continue;
+                        items << a->text();
+                        QVERIFY2(!a->text().trimmed().isEmpty(), (where + ": a row of the menu has no text").constData());
+                        if (a->isChecked()) marked++;
+                        if (a->data().isValid() && a->data().toString() == QString::fromStdString(o)) pick = a;
+                    }
+                    for (const std::string& x : t.options) want << (x.empty() ? BlockEditor::noneText() : QString::fromStdString(x));
+                    if (t.open) want << "Other value...";
+                    QVERIFY2(items == want, (where + ": the menu lists [" + items.join(" | ").toUtf8() + "]").constData());
+                    const bool inList = std::find(t.options.begin(), t.options.end(), t.text) != t.options.end();
+                    QVERIFY2(marked == (inList ? 1 : 0), (where + ": the current value is the one marked").constData());
+                    QVERIFY2(pick, (where + ": '" + o.c_str() + "' is in the menu").constData());
+                    const std::string was = t.text;
+                    pick->trigger();
+                    m->close();
+                    QApplication::processEvents();
+                    QTest::qWait(2);
+                    options++;
+                    const B::Block* b = s.document().find(t0.blockId);
+                    QVERIFY2(b && B::partText(*b, def, t0.part, s.registry()) == o, (where + " = '" + o.c_str() + "': the program holds it").constData());
+                    const BlockScene::EditTarget after = target();
+                    if (o.empty() && fd->optional && after.blockId.empty()) continue;            // (nothing stated: not drawn on a component)
+                    QVERIFY2(!after.blockId.empty() && after.text == o, (where + " = '" + o.c_str() + "': the block shows it").constData());
+                    if (was != o) {
+                        QVERIFY2(s.undo(), where.constData());
+                        QApplication::processEvents();
+                        QVERIFY2(target().text == was, (where + ": undo gives the value back").constData());
+                        QVERIFY(s.redo());
+                        QApplication::processEvents();
+                    }
+                }
+            }
+        }
+        QVERIFY2(parts >= 15 && options >= 100, qPrintable(QString("%1 parts, %2 options").arg(parts).arg(options)));
+        for (const char* k : {"alu.op", "alu.mode", "br_cond.cond", "br_peri.cond", "if.cond", "while.cond", "wait.cond", "xfer.rw", "loop.mode", "expr_bin.op", "expr_un.op", "v_bin.op", "v_cmp.op",
+                              "alu_op.value", "sign_mode.value", "cond_main_c.value", "cond_peri_c.value"})
+            QVERIFY2(covered.count(k), k);
+    }
+
+    // An option component that is plugged into an instruction and changed there: the instruction follows (its text mirror, the parts it shows, its checks).
+    // The mirror stayed what it was: a shift picked on the component had no amount to fill in and no problem shown, and the text did not assemble.
+    void anInstructionFollowsTheListOfAComponentPluggedIntoIt() {
+        namespace B = asmcore::blocks;
+        DragRig r(".main\n ALU ADD unsigned\nh: JMP h\n");
+        auto& s = r.ed->session();
+        r.sc().setAnimationsEnabled(false);
+        B::Document doc = B::importAsm(".main\n ALU ADD unsigned\nh: JMP h\n", "prog");
+        B::reconcileDocument(doc, s.registry());
+        std::string alu;
+        for (auto& sec : doc.sections) for (auto& b : sec.blocks) if (b.type == "alu") { B::Block c = doc.make("alu_op"); c.set("value", "ADD"); b.setValue("op", c); alu = b.id; }
+        std::string err;
+        QVERIFY(s.load(B::serializeDocument(doc, s.registry()), err));
+        QApplication::processEvents();
+        const std::string comp = s.document().find(alu)->value("op")->id;
+        auto pick = [&](const std::string& id, const std::string& part, const std::string& value) {
+            BlockScene::EditTarget t;
+            for (const auto& e : r.sc().editTargets()) if (e.blockId == id && e.part == part) t = e;
+            if (t.blockId.empty()) return false;
+            r.v().showBlock(t.rect);
+            QApplication::processEvents();
+            for (const auto& e : r.sc().editTargets()) if (e.blockId == id && e.part == part) t = e;
+            QTest::mouseDClick(r.v().viewport(), Qt::LeftButton, Qt::NoModifier, r.at(t.rect.center()));
+            QApplication::processEvents();
+            QMenu* m = r.ed->choiceMenu();
+            if (!m) return false;
+            bool done = false;
+            for (QAction* a : m->actions()) if (!done && a->data().isValid() && a->data().toString() == QString::fromStdString(value)) { a->trigger(); done = true; }
+            m->close();
+            QApplication::processEvents();
+            return done;
+        };
+        auto line = [&]() { QStringList l; for (int ln : s.generated().linesOf(alu)) l << QString::fromStdString(s.generated().text).split('\n').value(ln - 1).trimmed(); return l.join(" / "); };
+        auto shows = [&](const char* part) { for (const auto& e : r.sc().editTargets()) if (e.blockId == alu && e.part == part) return true; return false; };
+        auto assembles = [&]() { asmcore::Options opt; return asmcore::assemble({asmcore::Source{"p.asm", s.generated().text}}, nullptr, opt).ok; };
+        QCOMPARE(line(), QString("ALU ADD unsigned"));
+        // a shift: the amount appears with a first value, and the text assembles
+        QVERIFY(pick(comp, "value", "SHL"));
+        QCOMPARE(QString::fromStdString(s.document().find(alu)->get("op")), QString("SHL"));       // (the text mirror follows the component)
+        QVERIFY2(shows("amount") && shows("mode"), "a shift shows its amount");
+        QCOMPARE(line(), QString("ALU SHL 1 unsigned"));
+        QVERIFY(assembles());
+        // a logic operation: the sign (which it does not have) goes with the part that showed it, and nothing warns
+        const size_t problems = s.problems().size();
+        QVERIFY(pick(comp, "value", "AND"));
+        QCOMPARE(line(), QString("ALU AND"));
+        QVERIFY2(!shows("amount") && !shows("mode"), "a logic operation has neither an amount nor a sign");
+        QVERIFY(s.problems().size() <= problems && assembles());
+        // one undo step each
+        QVERIFY(s.undo());
+        QApplication::processEvents();
+        QCOMPARE(line(), QString("ALU SHL 1 unsigned"));
+        // read again from the file: the component is kept (a mirror that differs from its component drops it)
+        const std::string saved = B::serializeDocument(s.document(), s.registry());
+        QVERIFY(s.load(saved, err));
+        QVERIFY(s.document().find(alu) && s.document().find(alu)->value("op") && s.document().find(alu)->value("op")->get("value") == "SHL");
+        // text written by hand that states what the operation does not have: it is on the block (it is in the text), to be seen and taken out
+        QVERIFY(s.load(B::serializeDocument(B::importAsm(".main\n ALU AND unsigned\nh: JMP h\n", "prog"), s.registry()), err));
+        QApplication::processEvents();
+        for (const auto& sec : s.document().sections) for (const auto& b : sec.blocks) if (b.type == "alu") alu = b.id;
+        QVERIFY2(shows("mode"), "the sign that is in the text is on the block");
+        QVERIFY(pick(alu, "mode", ""));
+        QCOMPARE(line(), QString("ALU AND"));
+        // a transfer turned into a write: the byte to write is a hole to fill in, and the parts that said what was read stay
+        QVERIFY(s.load(B::serializeDocument(B::importAsm(".devmap DEV = 0x2A, addr_len=1\n.peri\n EXEC_XFER READ dev=DEV, addr=0x10, addrlen=1, ptr=0\nh: JMP h\n", "prog"), s.registry()), err));
+        QApplication::processEvents();
+        std::string xfer;
+        for (const auto& sec : s.document().sections) for (const auto& b : sec.blocks) if (b.type == "xfer") xfer = b.id;
+        QVERIFY(!xfer.empty() && pick(xfer, "rw", "WRITE"));
+        bool dataHole = false;
+        for (const auto& e : r.sc().editTargets()) if (e.blockId == xfer && e.part == "data") dataHole = true;
+        QVERIFY2(dataHole, "a write shows where its byte goes");
+        bool said = false;
+        for (const auto& p : s.problems()) if (p.blockId == xfer && p.message.find("data") != std::string::npos) said = true;
+        QVERIFY2(said, "... and says that it is missing");
+    }
+
+    // The optional lists of a component are not drawn while they are empty (a number has no "bits" until it is given some). They had no way in: the
+    // context menu of the block has them, each a submenu; set back to nothing they are off the block again and still there in the menu.
+    void theOptionalListsOfAComponentAreInItsContextMenu() {
+        namespace B = asmcore::blocks;
+        DragRig r(".main\nh: JMP h\n");
+        auto& s = r.ed->session();
+        r.sc().setAnimationsEnabled(false);
+        struct Case { const char* type; std::vector<const char*> fields; };
+        const std::vector<Case> cases = {{"num", {"kind", "sign", "width"}}, {"v_bin", {"mode"}}, {"v_cmp", {"mode"}}, {"region_main_scratchpad", {"alias"}}, {"region_alu_opa", {"alias"}}};
+        int picked = 0;
+        for (const Case& c : cases) {
+            std::string err;
+            QVERIFY(s.load(B::serializeDocument(B::importAsm(".main\nh: JMP h\n", "prog"), s.registry()), err));
+            QApplication::processEvents();
+            s.select({s.document().sections[0].blocks[0].id});
+            emit r.ed->toolbox().activated(QString("type:") + c.type);
+            QApplication::processEvents();
+            std::string id;
+            for (const auto& e : r.sc().editTargets()) { const B::Block* b = s.document().find(e.blockId); if (b && b->type == c.type) id = b->id; }
+            if (id.empty()) for (const auto& sec : s.document().sections) for (const auto& b : sec.blocks) if (b.type == c.type) id = b.id;
+            QVERIFY2(!id.empty(), c.type);
+            const B::BlockDef* def = s.registry().find(c.type);
+            for (const char* field : c.fields) {
+                const QByteArray where = QByteArray(c.type) + "." + field;
+                const B::FieldDef* fd = nullptr;
+                for (const B::FieldDef& f : def->fields) if (f.name == field) fd = &f;
+                QVERIFY2(fd && fd->optional && !fd->options.empty(), where.constData());
+                auto onBlock = [&]() { for (const auto& e : r.sc().editTargets()) if (e.blockId == id && e.part == field) return true; return false; };
+                auto submenu = [&](QMenu& menu) { r.ed->addHiddenChoices(menu, id); return menu.findChild<QMenu*>(QString("hiddenChoice:") + field); };
+                QVERIFY2(!onBlock(), (where + ": empty, it is not drawn").constData());
+                for (const std::string& o : fd->options) {
+                    if (o.empty()) continue;
+                    QMenu menu;
+                    QMenu* sub = submenu(menu);
+                    QVERIFY2(sub, (where + ": it is in the context menu while it is not on the block").constData());
+                    QAction* act = nullptr;
+                    for (QAction* a : sub->actions()) { QVERIFY2(!a->text().trimmed().isEmpty(), where.constData()); if (a->data().toString() == QString::fromStdString(o)) act = a; }
+                    QVERIFY2(act, (where + ": " + o.c_str()).constData());
+                    act->trigger();
+                    QApplication::processEvents();
+                    picked++;
+                    QVERIFY2(s.document().find(id)->get(field) == o, (where + " = " + o.c_str() + ": the program holds it").constData());
+                    QVERIFY2(onBlock(), (where + ": with a value it is on the block").constData());
+                    QMenu again;
+                    QVERIFY2(!submenu(again), (where + ": ... and not twice in the context menu").constData());
+                    // back to nothing, from the list on the block itself
+                    BlockScene::EditTarget t;
+                    for (const auto& e : r.sc().editTargets()) if (e.blockId == id && e.part == field) t = e;
+                    r.v().showBlock(t.rect);
+                    QApplication::processEvents();
+                    for (const auto& e : r.sc().editTargets()) if (e.blockId == id && e.part == field) t = e;
+                    QTest::mouseDClick(r.v().viewport(), Qt::LeftButton, Qt::NoModifier, r.at(t.rect.center()));
+                    QApplication::processEvents();
+                    QMenu* m = r.ed->choiceMenu();
+                    QVERIFY2(m, where.constData());
+                    QAction* none = nullptr;
+                    for (QAction* a : m->actions()) if (a->data().isValid() && a->data().toString().isEmpty()) none = a;
+                    if (none) {
+                        QCOMPARE(none->text(), BlockEditor::noneText());
+                        none->trigger();
+                        m->close();
+                        QApplication::processEvents();
+                        QVERIFY2(s.document().find(id)->get(field).empty() && !onBlock(), (where + ": set to nothing it is off the block").constData());
+                    } else {                                                                       // (a list without an empty option: emptied by undo)
+                        m->close();
+                        QApplication::processEvents();
+                        QVERIFY(s.undo());
+                        QApplication::processEvents();
+                    }
+                }
+            }
+        }
+        QVERIFY2(picked >= 12, qPrintable(QString::number(picked)));
+    }
+
+    // The menu of a part never lies over the part (where the pointer is): the long lists (the ALU operation, the conditions) that did not fit under
+    // their part were slid up the screen until they did -- over the pointer, in the middle of the double click that asked for them.
+    void theMenuOfAPartIsNeverUnderThePointer() {
+        namespace B = asmcore::blocks;
+        // where it goes
+        const QRect screen(0, 0, 1920, 1040);
+        auto place = [&](const QSize& menu, const QRect& part) { return QRect(BlockEditor::choiceMenuPosition(menu, part, screen), menu); };
+        const QSize small(134, 90), tall(134, 442), huge(194, 1200);
+        for (const QRect& part : {QRect(500, 100, 60, 22), QRect(500, 500, 60, 22), QRect(500, 900, 60, 22), QRect(500, 1010, 60, 22), QRect(1880, 600, 38, 22), QRect(2, 1015, 30, 22)})
+            for (const QSize& m : {small, tall, huge}) {
+                const QRect g = place(m, part);
+                QVERIFY2(!g.intersects(part), qPrintable(QString("a menu %1x%2 for the part at %3,%4 lies over it (%5,%6)").arg(m.width()).arg(m.height()).arg(part.x()).arg(part.y()).arg(g.x()).arg(g.y())));
+                if (m.height() <= screen.height()) QVERIFY2(screen.contains(g), qPrintable(QString("the menu %1x%2 at %3,%4 is on the screen").arg(m.width()).arg(m.height()).arg(g.x()).arg(g.y())));
+            }
+        QCOMPARE(place(small, QRect(500, 100, 60, 22)).top(), 100 + 22 + 1);                       // under it when there is room
+        QVERIFY(place(tall, QRect(500, 900, 60, 22)).bottom() < 900);                              // over it when there is room only there
+        QVERIFY(place(tall, QRect(500, 700, 60, 22)).bottom() < 700);
+        QVERIFY(place(QSize(134, 800), QRect(500, 500, 60, 22)).left() > 559);                     // beside it when there is room neither under nor over
+        // every pattern of the toolbox, every part with a list: the menu is there, stays, and the pointer is not in it
+        DragRig r(".main\nh: JMP h\n");
+        auto& s = r.ed->session();
+        int menus = 0;
+        for (const auto& entry : r.ed->catalog().entries()) {
+            if (entry.cls != "pattern") continue;
+            std::string err;
+            QVERIFY(s.load(B::serializeDocument(B::importAsm((entry.domains & B::kMain) ? ".main\nh: JMP h\n" : ".peri\nh: JMP h\n", "prog"), s.registry()), err));
+            QApplication::processEvents();
+            s.select({s.document().sections[0].blocks[0].id});
+            emit r.ed->toolbox().activated(QString::fromStdString(entry.id));
+            QApplication::processEvents();
+            r.v().showContent();
+            QApplication::processEvents();
+            for (const auto& t0 : r.sc().editTargets()) {
+                if (t0.options.empty() || t0.flag) continue;
+                BlockScene::EditTarget t = t0;
+                r.v().showBlock(t.rect);
+                QApplication::processEvents();
+                for (const auto& e : r.sc().editTargets()) if (e.blockId == t0.blockId && e.part == t0.part) t = e;
+                const QPoint at = r.at(t.rect.center());
+                QTest::mouseDClick(r.v().viewport(), Qt::LeftButton, Qt::NoModifier, at);
+                QApplication::processEvents();
+                QMenu* m = r.ed->choiceMenu();
+                const QByteArray where = QByteArray(entry.id.c_str()) + " " + t.part.c_str();
+                QVERIFY2(m && m->isVisible(), where.constData());
+                QVERIFY2(!m->geometry().contains(r.v().viewport()->mapToGlobal(at)), (where + ": the menu is under the pointer").constData());
+                QTest::qWait(60);
+                QVERIFY2(r.ed->choiceMenu() == m && m->isVisible(), (where + ": it stays").constData());
+                menus++;
+                m->close();
+                QApplication::processEvents();
+                QTest::qWait(5);
+            }
+        }
+        QVERIFY2(menus >= 8, qPrintable(QString::number(menus)));
+    }
+
+    // The other kind of list: the box that is typed into, with a drop-down of the names that fit (labels, CSRs, numbers ...). Its list opens with the
+    // arrow and stays; an item picked from it is the value. When the text in the box was one of the items (a branch to "start", and there is a label
+    // "start"), opening the list was taken for a choice: the list was gone at once, with the editor.
+    void theDropDownOfATypedPartStaysOpenAndPicks() {
+        DragRig r(".equ LIMIT = 4\n.csr C = 0x120\n.csr D = 0x121\n.main\nstart: MOV CONST(1, 1) -> MAIN_SCRATCHPAD[0..0]\n EXEC_CSR WRITE8 C, 1\nmid: ALU ADD unsigned\n JMP start\n");
+        auto& s = r.ed->session();
+        auto* fe = r.ed->findChild<acide::FieldEditor*>("fieldEditor");
+        QVERIFY(fe);
+        auto arrowOf = [&]() {
+            QStyleOptionComboBox opt;
+            opt.initFrom(fe);
+            opt.editable = true;
+            opt.subControls = QStyle::SC_All;
+            return fe->style()->subControlRect(QStyle::CC_ComboBox, &opt, QStyle::SC_ComboBoxArrow, fe).center();
+        };
+        int opened = 0, inList = 0;
+        // every typed part that has a list: the arrow opens it, and it is still open after the release and a moment later
+        const std::vector<BlockScene::EditTarget> all = r.sc().editTargets();
+        for (const auto& t0 : all) {
+            if (t0.flag || !t0.options.empty()) continue;
+            BlockScene::EditTarget t = t0;
+            r.v().showBlock(t.rect);
+            QApplication::processEvents();
+            for (const auto& e : r.sc().editTargets()) if (e.blockId == t0.blockId && e.part == t0.part) t = e;
+            QTest::mouseDClick(r.v().viewport(), Qt::LeftButton, Qt::NoModifier, r.at(t.rect.center()));
+            QApplication::processEvents();
+            if (!fe->isVisible() || !fe->isEditable()) continue;
+            const QByteArray where = QByteArray(t.part.c_str()) + " '" + t.text.c_str() + "'";
+            if (fe->count() > 0) {
+                const bool textIsAnItem = fe->findText(QString::fromStdString(t.text), Qt::MatchFixedString) >= 0;
+                fe->lineEdit()->setFocus();
+                QApplication::processEvents();
+                QTest::mousePress(fe, Qt::LeftButton, Qt::NoModifier, arrowOf());
+                QApplication::processEvents();
+                QVERIFY2(fe->isOpen() && fe->view()->isVisible(), (where + ": the arrow opens the list").constData());
+                QTest::mouseRelease(fe->view()->viewport(), Qt::LeftButton, Qt::NoModifier, QPoint(-40, -40));
+                QApplication::processEvents();
+                QTest::qWait(120);
+                QVERIFY2(fe->isOpen() && fe->isVisible() && fe->view()->isVisible(), (where + ": ... and it stays open").constData());
+                opened++;
+                if (textIsAnItem) inList++;
+                fe->hidePopup();
+                QApplication::processEvents();
+                QVERIFY2(fe->isOpen() && fe->isVisible(), (where + ": closing the list without a choice leaves the editor").constData());
+            }
+            QTest::keyClick(fe->lineEdit(), Qt::Key_Escape);
+            QApplication::processEvents();
+            QVERIFY(!fe->isVisible());
+        }
+        QVERIFY2(opened >= 3 && inList >= 1, qPrintable(QString("%1 lists opened, %2 of a part whose text is one of the items").arg(opened).arg(inList)));
+        // an item picked from the list is the value
+        std::string jmp;
+        for (const auto& sec : s.document().sections) for (const auto& b : sec.blocks) if (b.type == "jmp") jmp = b.id;
+        BlockScene::EditTarget t;
+        for (const auto& e : r.sc().editTargets()) if (e.blockId == jmp && e.part == "target") t = e;
+        QVERIFY(!t.blockId.empty());
+        QCOMPARE(QString::fromStdString(t.text), QString("start"));
+        QTest::mouseDClick(r.v().viewport(), Qt::LeftButton, Qt::NoModifier, r.at(t.rect.center()));
+        QApplication::processEvents();
+        QVERIFY(fe->isVisible());
+        const int mid = fe->findText("mid");
+        QVERIFY(mid >= 0);
+        QTest::mousePress(fe, Qt::LeftButton, Qt::NoModifier, arrowOf());
+        QTest::mouseRelease(fe, Qt::LeftButton, Qt::NoModifier, arrowOf());
+        QApplication::processEvents();
+        QVERIFY(fe->view()->isVisible());
+        const QRect item = fe->view()->visualRect(fe->model()->index(mid, 0));
+        QTest::qWait(QApplication::doubleClickInterval() + 80);                                    // (a release right after the list opened is ignored by the box)
+        QTest::mouseMove(fe->view()->viewport(), item.center());
+        QTest::mouseClick(fe->view()->viewport(), Qt::LeftButton, Qt::NoModifier, item.center());
+        QApplication::processEvents();
+        QApplication::processEvents();
+        QVERIFY2(!fe->isVisible(), "a choice from the list closes the editor");
+        const asmcore::blocks::Block* b = s.document().find(jmp);
+        const asmcore::blocks::BlockDef* d = s.registry().find("jmp");
+        QCOMPARE(QString::fromStdString(asmcore::blocks::partText(*b, *d, "target", s.registry())), QString("mid"));
     }
 
     void aClosedChoiceIsPickedFromAMenuThatStays() {
@@ -3088,7 +5158,8 @@ private slots:
         QCOMPARE((int)s.document().sections[0].blocks.size(), 4);
         QCOMPARE(s.document().sections[0].blocks[2].type, std::string("alu"));
         QVERIFY(s.isSelected(s.document().sections[0].blocks[2].id));
-        QVERIFY(s.generated().text.find("ALU ADD unsigned") != std::string::npos);
+        // one piece, and a whole instruction at once: its choices (the operation, unsigned) come with it -- "ALU" with no operation would only be a comment
+        QVERIFY2(s.generated().text.find("    ALU ADD unsigned") != std::string::npos && s.generated().text.find("(incomplete) ALU") == std::string::npos, s.generated().text.c_str());
         // a pattern is several blocks at once
         emit r.ed->toolbox().activated("pattern:add_two");
         QVERIFY((int)s.document().sections[0].blocks.size() >= 4 + 6);

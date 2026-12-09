@@ -8,6 +8,7 @@
 
 #include "asmcore/asmcore.h"
 #include "asmcore/disasm.h"
+#include "asmcore/eeprom.h"
 
 using namespace asmcore;
 
@@ -80,113 +81,8 @@ static std::string roundTrip(const char* name, const Result& a, const Profile& p
     return text;
 }
 
-// One program with every instruction form of both domains.
-static const char* kAll = R"(
-.csr C1 = 0x120
-.csr C2 = 0x240
-.csr PM = 0x300
-.service SID = 3
-.devmap 0, I2C, 0x68
-.devmap 1, I2C, 0x48
-.const K1 dw 0x1234
-.const K2 db 1, 2, 3
-.main
-top:
-    MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA
-    MOV MAIN_SCRATCHPAD[2..3] -> ALU_OPB
-    ALU ADD unsigned
-    ALU ADD signed
-    ALU SUB unsigned
-    ALU SUB signed
-    ALU MUL unsigned
-    ALU MUL signed
-    ALU INC unsigned
-    ALU DEC signed
-    ALU CMP.EQ unsigned
-    ALU CMP.NE unsigned
-    ALU CMP.LT unsigned
-    ALU CMP.LT signed
-    ALU CMP.GE unsigned
-    ALU CMP.GE signed
-    ALU AND
-    ALU OR
-    ALU XOR
-    ALU NOT
-    ALU SHL 1 unsigned
-    ALU SHL 8 signed
-    ALU SHR 3 unsigned
-    ALU SHR 8 signed
-    MOV ALU_OUT[0..3] -> MAIN_SCRATCHPAD[8..11]
-    MOV ALU_STATUS[0] -> MAIN_SCRATCHPAD[12]
-    MOV PERI_RESULT_META[0..1] -> MAIN_SCRATCHPAD[0..1]
-    MOV MAIN_CONST_POOL[@K1] -> MAIN_SCRATCHPAD[4..5]
-    MOV MAIN_CONST_POOL[@K2] -> MAIN_SCRATCHPAD[6..8]
-    MOV CONST(0xBEEF) -> MAIN_SCRATCHPAD[10..11]
-    MOV PERI_RESULT_SLOT[0..5] -> MAIN_SCRATCHPAD[16..21]
-    MOV MAIN_SCRATCHPAD[30..31] -> MAIN_SCRATCHPAD[22..23]
-    MOV MAIN_CSR_DATA_BUF[0..31] -> MAIN_SCRATCHPAD[0..31]
-    EXEC_CSR WRITE8 C1, 5
-    EXEC_CSR SET8 C1, 0x80
-    EXEC_CSR CLR8 C1, 1
-    EXEC_CSR READ8 C1 -> MAIN_CSR_DATA_BUF[3]
-    EXEC_CSR WRITE_SP C1, len=2, ptr=0
-    EXEC_CSR READ_BUF C2, len=4, ptr=28
-    BR.COND PERI_RESULT_VALID, c1
-    BR.COND PERI_RESULT_OVERRUN, c1
-    BR.COND PERI_ERROR, c1
-    BR.COND PERI_NO_ERROR, c1
-    BR.COND ALU_CMP_TRUE, c1
-    BR.COND ALU_OUT_OV16, c1
-    BR.COND MAIN_TIMER_DONE, c1
-    BR.COND FRAME_END_EVT, c1
-    BR.COND ALU_CMP_TRUE, c1, safe
-    BR.COND VBLANK_OPEN, c1
-    BR.COND HBLANK_OPEN, c1
-    JMP c1, safe
-c1:
-    BR.COND PGL_COMMIT_ELIGIBLE, c2
-    BR.COND AE_COMMIT_ELIGIBLE, c2
-    BR.COND LINE_COMMIT_ELIGIBLE, c2
-c2:
-    CASCADE_BEGIN 2, b0
-b0: EXEC_CSR WRITE8 C1, 1
-    CASCADE_END 0, done
-b1: EXEC_CSR WRITE8 C1, 2
-    CASCADE_END 1, done
-b2: EXEC_CSR WRITE8 C1, 3
-    CASCADE_END 2, done
-done:
-    JMP top
-.vector 0, hm
-hm: BR.ERET
-.peri
-p0: EXEC_CSR WRITE8 PM, 1
-    EXEC_CSR SET8 PM, 0x80
-    EXEC_CSR CLR8 PM, 0x0F
-    BR.IF_READY p1
-    BR.IF_NOT_READY p1
-    BR.IF_TIMEOUT p1
-    BR.IF_ERROR p1
-    BR.IF_NO_ERROR p1
-    BR.IF_TIMER_DONE p1
-    BR.IF_TIMER_NOT_DONE p1
-    BR.IF_READY p1, safe
-    BR.IF_ERROR p1, safe
-    JMP p1, safe
-p1: EXEC_PUB service=SID, src=0, len=6
-    EXEC_PUB service=15, src=31, len=1
-    EXEC_PUB service=1, src=0, len=32
-    EXEC_XFER READ dev=0, addr=0x3A, addrlen=1, ptr=0
-    EXEC_XFER WRITE dev=1, addr=0x6B, addrlen=1, data=0
-    EXEC_XFER WRITE dev=0, data=0xFF
-    EXEC_XFER READ dev=1, addr=0x123, addrlen=2, ptr=5
-    EXEC_XFER READ dev=0, len=6, ptr=0, ext=[0x43]
-    EXEC_XFER READ dev=1, len=3, ptr=8, ext=[0x12, 0x34]
-    EXEC_XFER READ dev=0, len=32, ptr=0
-    JMP p0
-.vector 3, hp
-hp: BR.ERET
-)";
+#include "all_forms.inc"           // kAll: every instruction form of both domains
+
 
 static void t_roundtrip() {
     section("round trip: assemble -> disassemble -> assemble gives the same image");
@@ -418,6 +314,73 @@ static void t_invalid() {
     }
 }
 
+// A burned EEPROM image: both domains back with their names (PREFIX.eeprom.sym), checked against the specification and the image.
+static void t_eeprom() {
+    section("EEPROM images: names from the symbol file, the checks of the specification, the same image again");
+    const std::string src = ".csr CTRL = 0x120\n.service SID_A = 1\n.devmap 0, I2C, 0x68, IMU\n.const BIAS dw 0x0102\n"
+                            ".main\nstart: MOV MAIN_CONST_POOL[@BIAS] -> MAIN_SCRATCHPAD[0..1]\n EXEC_CSR WRITE8 CTRL, 1\nh: JMP h\n"
+                            ".peri\np: EXEC_XFER READ dev=IMU, len=2, ptr=0, ext=[0x10]\n EXEC_PUB service=SID_A, src=0, len=2\n JMP p\n";
+    const Result r = build(src);
+    check(r.ok, "(the program assembles)", r.diagnosticsText());
+    if (!r.ok) return;
+    Profile pf;
+    std::vector<uint8_t> eep;
+    EepromMap map;
+    std::string err;
+    check(buildEeprom(r, pf, eep, map, err), "(its EEPROM image)", err);
+    const EepromSymbols syms = eepromSymbols(r);
+    {
+        EepromSymbols back;
+        check(loadEepromSymbolsJson(syms.json(), back, err) && back.labels[0].at(0) == "start" && back.csrs.at(0x120) == "CTRL" && back.services.at(1) == "SID_A" && back.devices.at(0) == "IMU" &&
+              back.consts.at(0) == "BIAS", "the symbol file reads back: labels, CSRs, services, devices, constants", err);
+    }
+    EepromDisasmCheck c;
+    check(checkEepromDisassembly(eep, map, pf, &syms, false, c, err), "(checked)", err);
+    check(c.ok(true), "with the names: no decode issue, the assembler is happy (no warning either), the identical image", c.source);
+    check(c.source.find(".csr CTRL = 0x120") != std::string::npos && c.source.find("EXEC_CSR WRITE8 CTRL, 0x01") != std::string::npos && c.source.find("start:") != std::string::npos,
+          "the CSR and the labels have their names back");
+    check(c.source.find(".service SID_A = 1") != std::string::npos && c.source.find("service=SID_A") != std::string::npos && c.source.find("dev=IMU") != std::string::npos &&
+          c.source.find("I2C, 0x68, IMU") != std::string::npos, "...the service and the device too");
+    check(c.source.find("; BIAS") != std::string::npos, "...and a constant of the pool as a comment");
+    EepromDisasmCheck plain;
+    checkEepromDisassembly(eep, map, pf, nullptr, false, plain, err);
+    check(plain.ok() && plain.source.find("0x120") != std::string::npos && plain.source.find("L_0000") != std::string::npos, "without the symbol file: numbers and L_xxxx, still the identical image");
+    {   // the last JMP of Main becomes the MOV of descriptor 0: no rule of the decoder is broken, the specification's is (E303)
+        std::vector<uint8_t> bad = eep;
+        bad[map.region[ER_MAIN_CODE].addr + 3] = 0x80;
+        EepromDisasmCheck b;
+        checkEepromDisassembly(bad, map, pf, &syms, false, b, err);
+        bool e303 = false;
+        for (const Diagnostic& d : b.specDiags) e303 = e303 || d.code == "E303";
+        check(!b.ok() && b.fatalDecode() == 0 && e303 && !b.assembles, "a program that runs off its end: the assembler's rule E303 fails it");
+    }
+    {   // a branch into the middle of an instruction: the decode error points at the line of that branch in the text
+        std::vector<uint8_t> bad = eep;
+        bad[map.region[ER_MAIN_DESC].addr + 4] = 0x02;                          // the JMP's descriptor (after the one MOV descriptor): target pc 2, the inline byte of the EXEC_CSR
+        EepromDisasmCheck b;
+        checkEepromDisassembly(bad, map, pf, &syms, false, b, err);
+        const DisasmIssue* d203 = nullptr;
+        for (const DisasmIssue& i : b.decodeIssues) if (i.code == "D203") d203 = &i;
+        std::string lineText;
+        if (d203 && b.lineOfIssue(*d203) > 0) {
+            std::istringstream in(b.source);
+            for (int n = 1; std::getline(in, lineText) && n < b.lineOfIssue(*d203); n++) {}
+        }
+        check(d203 && d203->domain == Domain::Main && d203->pc == 3 && lineText.find("JMP 0x0002") != std::string::npos,
+              "a branch into an instruction: D203 of Main pc 3, and its line in the text is that JMP", lineText);
+        bool tableHasNoLine = true;
+        for (const DisasmIssue& i : b.decodeIssues) if (i.code.compare(0, 2, "D3") == 0 && b.lineOfIssue(i) != 0) tableHasNoLine = false;
+        check(tableHasNoLine, "...an issue of a table (D3xx) has no line of its own");
+    }
+    {   // a reserved bit in a descriptor: the decoder already fails it
+        std::vector<uint8_t> bad = eep;
+        bad[map.region[ER_MAIN_DESC].addr + 4 + 1] |= 0x01;                     // the branch descriptor after the one MOV descriptor: its bit 8
+        EepromDisasmCheck b;
+        checkEepromDisassembly(bad, map, pf, &syms, false, b, err);
+        check(!b.ok() && b.fatalDecode() > 0, "a reserved bit set: a decode error");
+    }
+}
+
 int main() {
     std::printf("AssemblyCore disassembler tests\n");
     t_roundtrip();
@@ -426,6 +389,7 @@ int main() {
     t_bare();
     t_names_and_options();
     t_invalid();
+    t_eeprom();
     std::printf("\n%s  %d passed, %d failed\n", g_fail ? "FAILED" : "OK    ", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

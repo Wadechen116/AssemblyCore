@@ -207,10 +207,16 @@ void CodeEditor::setSnapshot(SnapshotPtr snap) {
     gutter_->update();
 }
 
+std::vector<asmcore::Diagnostic> CodeEditor::allDiagnostics() const {
+    std::vector<asmcore::Diagnostic> v;
+    if (snap_) v = snap_->diagnosticsFor(path_);
+    for (asmcore::Diagnostic& d : ctx_.debugger.runtimeDiagnosticsFor(path_)) v.push_back(std::move(d));
+    return v;
+}
+
 QList<asmcore::Diagnostic> CodeEditor::diagnosticsAt(int line, int byteCol, bool wholeLine) const {
     QList<asmcore::Diagnostic> out;
-    if (!snap_) return out;
-    for (const asmcore::Diagnostic& d : snap_->diagnosticsFor(path_)) {
+    for (const asmcore::Diagnostic& d : allDiagnostics()) {
         if (d.loc.line != line) continue;
         if (wholeLine || d.loc.endCol == 0 || (byteCol >= d.loc.col && byteCol <= d.loc.endCol)) out.append(d);
     }
@@ -276,9 +282,9 @@ void CodeEditor::updateExtra() {
             sel.append(s);
             execSelections_++;
         }
-    // diagnostics
-    if (snap_) {
-        for (const asmcore::Diagnostic& d : snap_->diagnosticsFor(path_)) {
+    // diagnostics (the build's, and the problems found while debugging)
+    {
+        for (const asmcore::Diagnostic& d : allDiagnostics()) {
             if (d.loc.line < 1) continue;
             QTextBlock b = document()->findBlockByNumber(d.loc.line - 1);
             if (!b.isValid()) continue;
@@ -354,19 +360,68 @@ void CodeEditor::resizeEvent(QResizeEvent* e) {
     const int bh = bannerHeight();
     if (banner_) banner_->setGeometry(QRect(cr.left(), cr.top(), cr.width(), bh));
     gutter_->setGeometry(QRect(cr.left(), cr.top() + bh, lineNumberAreaWidth(), cr.height() - bh));
+    placeNotice();
+}
+
+QString CodeEditor::noticeText() const { return notice_ && !notice_->isHidden() ? notice_->text() : QString(); }
+
+void CodeEditor::placeNotice() {
+    if (!notice_ || notice_->isHidden()) return;
+    const QRect cr = contentsRect();
+    const int scroll = verticalScrollBar() && verticalScrollBar()->isVisible() ? verticalScrollBar()->width() : 0;
+    const int maxW = std::max(160, cr.width() - lineNumberAreaWidth() - scroll - 24);
+    notice_->setMaximumWidth(maxW);
+    notice_->adjustSize();
+    notice_->move(cr.right() - scroll - notice_->width() - 10, cr.top() + bannerHeight() + 8);
+    notice_->raise();
+}
+
+void CodeEditor::showNotice(Notice kind, const QString& text) {
+    if (!notice_) {
+        notice_ = new QLabel(this);
+        notice_->setObjectName("editorNotice");
+        notice_->setWordWrap(true);
+        notice_->setMargin(8);
+        notice_->setCursor(Qt::ArrowCursor);
+        notice_->installEventFilter(this);                                           // a click puts it away
+        noticeTimer_ = new QTimer(this);
+        noticeTimer_->setSingleShot(true);
+        connect(noticeTimer_, &QTimer::timeout, this, [this] { if (notice_) notice_->hide(); noticeKind_ = Notice::None; });
+    }
+    noticeKind_ = kind;
+    noticeHistory.push_back(text);
+    const QColor edge = kind == Notice::Good ? QColor(46, 160, 67) : kind == Notice::Partly ? theme_.warning : kind == Notice::Bad ? theme_.error : theme_.lineNumberFg;
+    QColor back = theme_.lineNumberBg;
+    notice_->setStyleSheet(QString("QLabel#editorNotice { background: %1; color: %2; border: 2px solid %3; border-radius: 6px; font-weight: %4; }")
+                               .arg(back.name(), theme_.foreground.name(), edge.name(), kind == Notice::Busy ? "normal" : "bold"));
+    notice_->setText(text);
+    notice_->show();
+    placeNotice();
+    noticeTimer_->stop();
+    if (kind != Notice::Busy) noticeTimer_->start(kind == Notice::Good ? 6000 : 10000);      // (what is left to do stays a little longer)
+    ctx_.status.fire(text);
+}
+
+// A fix builds the program up to several times, on this thread: say so first (the notice, the wait cursor), and let it be painted before the work starts.
+void CodeEditor::beginFix(const QString& what) {
+    showNotice(Notice::Busy, what);
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    notice_->repaint();
+    QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 }
 void CodeEditor::lineNumberAreaPaint(QPaintEvent* ev) {
     QPainter p(gutter_);
     p.fillRect(ev->rect(), theme_.lineNumberBg);
     QTextBlock b = firstVisibleBlock();
     int n = b.blockNumber();
+    const std::vector<asmcore::Diagnostic> diags = allDiagnostics();      // (once per paint, not once per line)
     int top = (int)blockBoundingGeometry(b).translated(contentOffset()).top();
     int bottom = top + (int)blockBoundingRect(b).height();
     const int cur = textCursor().blockNumber();
     while (b.isValid() && top <= ev->rect().bottom()) {
         if (b.isVisible() && bottom >= ev->rect().top()) {
             bool err = false, warn = false;
-            if (snap_) for (const asmcore::Diagnostic& d : snap_->diagnosticsFor(path_)) if (d.loc.line == n + 1) (d.sev == asmcore::Diagnostic::Error ? err : warn) = true;
+            for (const asmcore::Diagnostic& d : diags) if (d.loc.line == n + 1) (d.sev == asmcore::Diagnostic::Error ? err : warn) = true;
             if (err || warn) {
                 p.setPen(Qt::NoPen);
                 p.setBrush(err ? theme_.error : theme_.warning);
@@ -759,8 +814,115 @@ void CodeEditor::gotoLineDialog() {
     if (ok) goTo(n, 0, 0);
 }
 
+QList<CodeEditor::FixOffer> CodeEditor::fixOffersAt(int line, int byteCol) const {
+    QList<FixOffer> out;
+    if (plain_ || !snap_ || !ctx_.autoFixAt) return out;
+    // the problems of the build under the pointer (what is found while debugging has no repair of this kind); off every wavy line: those of the whole line
+    std::vector<asmcore::Diagnostic> here, onLine;
+    for (const asmcore::Diagnostic& d : snap_->diagnosticsFor(path_)) {
+        if (d.loc.line != line || d.sev == asmcore::Diagnostic::Note) continue;
+        onLine.push_back(d);
+        if (d.loc.endCol == 0 || (byteCol >= d.loc.col && byteCol <= d.loc.endCol)) here.push_back(d);
+    }
+    if (here.empty()) here = onLine;
+    std::set<std::string> seen;
+    for (const asmcore::Diagnostic& d : here) {
+        if (!seen.insert(d.code).second) continue;
+        FixOffer f;
+        f.code = d.code;
+        const AutoFixOutcome look = ctx_.autoFixAt(false, path_, line, d.code);      // what it would do, nothing is changed
+        if (!look.result.steps.empty()) {
+            const FixStep& s = look.result.steps.front();
+            f.available = true;
+            f.needsCheck = s.needsCheck;
+            f.text = (s.needsCheck ? tr("Fix %1: %2 (check the result)") : tr("Fix %1: %2")).arg(fromStd(d.code), fromStd(s.what));
+        } else {
+            QString msg = fromStd(d.msg);
+            if (msg.size() > 70) msg = msg.left(67) + "...";
+            f.text = tr("No automatic fix for %1: %2").arg(fromStd(d.code), msg);
+        }
+        out.append(f);
+    }
+    return out;
+}
+
+// what was done goes to the log (where, before -> after), with what the build still says
+int CodeEditor::reportFix(const AutoFixOutcome& o) {
+    if (!o.error.empty()) { ctx_.log.fire(tr("Fix: %1").arg(fromStd(o.error))); showNotice(Notice::Bad, tr("Fix: %1").arg(fromStd(o.error))); return 0; }
+    int made = 0;
+    for (const FixStep& s : o.result.steps) {
+        bool refused = false;
+        for (const FixStep& n : o.notApplied) refused |= n.file == s.file && n.line == s.line && n.code == s.code;
+        if (refused) { ctx_.log.fire(tr("Fix %1, line %2: could not be put into the blocks: %3").arg(fromStd(s.code)).arg(s.line).arg(fromStd(s.what))); continue; }
+        made++;
+        ctx_.log.fire(tr("Fixed %1, line %2: %3").arg(fromStd(s.code)).arg(s.line).arg(fromStd(s.what)) + (s.needsCheck ? " " + tr("(a guess: check it)") : QString()));
+    }
+    int errors = 0, warnings = 0;
+    for (const asmcore::Diagnostic& d : o.result.remaining) (d.sev == asmcore::Diagnostic::Error ? errors : warnings)++;
+    if (made > 0) {
+        if (errors == 0 && warnings == 0) ctx_.log.fire(tr("No problems are left: the program can be run or debugged."));
+        else if (errors == 0) ctx_.log.fire(tr("%1 warning(s) left; the program builds and can be run or debugged.").arg(warnings));
+        else ctx_.log.fire(tr("%1 error(s) and %2 warning(s) left.").arg(errors).arg(warnings));
+    } else if (o.result.steps.empty()) ctx_.log.fire(tr("Fix: nothing here has one sure repair."));
+    // the outcome, in one sentence, where the user is looking
+    if (made > 0 && errors == 0 && warnings == 0) showNotice(Notice::Good, tr("Fixed %1 problem(s). Nothing is left: the program can be run or debugged.").arg(made));
+    else if (made > 0 && errors == 0) showNotice(Notice::Good, tr("Fixed %1 problem(s). %2 warning(s) are left; the program can be run or debugged.").arg(made).arg(warnings));
+    else if (made > 0) showNotice(Notice::Partly, tr("Fixed %1 problem(s). %2 error(s) and %3 warning(s) are left: they have no sure repair, or show only now.").arg(made).arg(errors).arg(warnings));
+    else showNotice(Notice::Bad, tr("Nothing was changed: no problem has one sure repair. %1 error(s) and %2 warning(s) are left.").arg(errors).arg(warnings));
+    ctx_.showPanel.fire("output");                                                // what was changed, line by line
+    return made;
+}
+
+bool CodeEditor::eventFilter(QObject* o, QEvent* e) {
+    if (o == notice_ && e->type() == QEvent::MouseButtonPress) { notice_->hide(); noticeKind_ = Notice::None; if (noticeTimer_) noticeTimer_->stop(); return true; }
+    return QPlainTextEdit::eventFilter(o, e);
+}
+
+int CodeEditor::applyFix(int line, const std::string& code) {
+    if (!ctx_.autoFixAt) return 0;
+    beginFix(tr("Fixing the problem on line %1...").arg(line));
+    const AutoFixOutcome o = ctx_.autoFixAt(true, path_, line, code);
+    QApplication::restoreOverrideCursor();
+    return reportFix(o);
+}
+
+int CodeEditor::applyFixAll() {
+    if (!ctx_.autoFix) return 0;
+    beginFix(tr("Fixing all problems that have one sure repair..."));
+    const AutoFixOutcome o = ctx_.autoFix(true);
+    QApplication::restoreOverrideCursor();
+    return reportFix(o);
+}
+
 void CodeEditor::contextMenuEvent(QContextMenuEvent* e) {
     QMenu* m = createStandardContextMenu();
+    // on a wavy line: the repair of that problem first, then "fix everything"
+    {
+        const Pos p = posOf(cursorForPosition(e->pos()));
+        const QList<FixOffer> offers = fixOffersAt(p.line, p.byteCol);
+        if (!offers.isEmpty()) {
+            QAction* first = m->actions().isEmpty() ? nullptr : m->actions().first();
+            QList<QAction*> mine;
+            for (const FixOffer& f : offers) {
+                auto* a = new QAction(f.text, m);
+                a->setObjectName("fixProblem");
+                a->setEnabled(f.available);
+                const int line = p.line;
+                const std::string code = f.code;
+                connect(a, &QAction::triggered, this, [this, line, code] { applyFix(line, code); });
+                mine.append(a);
+            }
+            int problems = 0;
+            for (const asmcore::Diagnostic& d : snap_->diagnosticsFor(path_)) if (d.sev != asmcore::Diagnostic::Note) problems++;
+            auto* all = new QAction(tr("Fix All Problems That Have One Sure Repair"), m);
+            all->setObjectName("fixAllProblems");
+            all->setEnabled(problems > 0 && (bool)ctx_.autoFix);
+            connect(all, &QAction::triggered, this, [this] { applyFixAll(); });
+            mine.append(all);
+            m->insertActions(first, mine);
+            m->insertSeparator(first);
+        }
+    }
     m->addSeparator();
     m->addAction(tr("Go to Definition\tF12"), this, &CodeEditor::goToDefinition);
     m->addAction(tr("Find All References\tShift+F12"), this, &CodeEditor::findReferences);

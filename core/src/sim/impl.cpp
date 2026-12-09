@@ -1,6 +1,7 @@
 // Simulator construction, signals, expression binding, data regions, CSR bus, faults.
 #include <algorithm>
 #include <cstring>
+#include <cctype>
 
 #include "impl.h"
 
@@ -22,13 +23,32 @@ Simulator::Impl::Impl(const Result& r, const SimConfig& c, const Extensions* e) 
     for (const VectorInfo& v : r.vectors) if (v.id >= 0 && v.id < 64) vecPc[di(v.domain)][v.id] = v.pc;
     if (softret) for (const CallSiteInfo& cs : callSites) callByTransfer[di(cs.domain)][cs.transferPc] = &cs;
     for (const SymbolInfo& s : r.symbols) {
-        if (s.kind == "label") labels[s.name] = (uint32_t)s.value;
+        if (s.kind == "label") {
+            labels[s.name] = (uint32_t)s.value;
+            const size_t colon = s.name.find(':');
+            const int d = s.name.compare(0, 5, "peri:") == 0 ? 1 : 0;
+            if (colon != std::string::npos && !labelAt[d].count((uint32_t)s.value)) labelAt[d][(uint32_t)s.value] = s.name.substr(colon + 1);
+        }
         else if (s.kind == "csr") csrSymbols[s.name] = (uint32_t)s.value;
     }
-    // MAIN_CONST_POOL size
+    // MAIN_CONST_POOL size (a bare image without a section list: the table runs to the end of the image)
     for (const SectionInfo& s : r.main.sections) if (s.name == "MAIN_CONST_POOL") constSize = s.size;
+    if (!constSize && img[0].present) constSize = img[0].end[MT_CONST] - img[0].off[MT_CONST];
+    // the EEPROM: the one given, or the one the assembler would burn
+    if (!c.eepromImage.empty()) { eepromReset = c.eepromImage; emap = c.eepromMap; }
+    else if (!buildEeprom(r, pf, eepromReset, emap, eepromError)) eepromReset.clear();
+    if (!eepromReset.empty() || !eepromError.empty()) eepromReset.resize(std::max<size_t>(eepromReset.size(), emap.capacity), (uint8_t)emap.fill);      // the whole chip, erased where unused
+    for (int d = 0; d < 2; d++) {                                            // where each domain's regions start in its logical image
+        img[d].regionStart[0] = emap.region[d * 3 + 0].logicalStart;
+        img[d].regionStart[1] = emap.region[d * 3 + 1].logicalStart;
+        img[d].regionStart[2] = emap.region[d * 3 + 2].logicalStart;
+    }
     registerOps();
     buildSignals();
+    for (int i = 0; i < ER_COUNT; i++) {                                     // the region registers (an environment [csr] can bind one: kind = value, bind = main_desc_addr)
+        defStored(eepromRegisterName(i), (int64_t)emap.region[i].addr);
+        regionSig[i] = sigId(eepromRegisterName(i));
+    }
     buildDefaultConditions();
     loadEnv(cfg.env);
     envParams = params;
@@ -43,7 +63,12 @@ Simulator::Impl::Impl(const Result& r, const SimConfig& c, const Extensions* e) 
 
 // The parameters (environment [params], then SimConfig::params) over what the environment's other sections set.
 void Simulator::Impl::applyParams() {
-    params.merge(cfg.params);
+    {
+        SimParams p = cfg.baseParams;                                        // the bench's starting point, then the environment, then the parameters
+        p.merge(params);
+        p.merge(cfg.params);
+        params = p;
+    }
     params.apply(pf.latency);
     lat = pf.latency;
     auto get = [&](const char* k) { return params.get(k); };
@@ -63,9 +88,7 @@ void Simulator::Impl::applyParams() {
     bootCycles = (int)get("reset.boot_cycles");
     eventDispatchExtra = (int)get("event.dispatch_extra");
     eretExtra = (int)get("event.eret_extra");
-    timerDiv[0] = (int)get("timer.main.clock_div");       timerDiv[1] = (int)get("timer.peri.clock_div");
-    timerStart[0] = (int)get("timer.main.start_latency"); timerStart[1] = (int)get("timer.peri.start_latency");
-    timerDone[0] = (int)get("timer.main.done_latency");   timerDone[1] = (int)get("timer.peri.done_latency");
+    // the timers read their parameters when they start (builtin.cpp, timerDoneAt)
     i2chOverhead = (int)get("i2ch.overhead");
     i2cAck = (int)get("i2c.ack_delay");
     i2cStretch = (int)get("i2c.stretch");
@@ -78,6 +101,19 @@ void Simulator::Impl::applyParams() {
     slotValidDelay = (int)get("slot.valid_delay");
     sampleDelay[0] = (int)get("flag.sample_delay_main");
     sampleDelay[1] = (int)get("flag.sample_delay_peri");
+    fetchEeprom = get("fetch.source") == 0;
+    fetchFrontend = get("fetch.source") == 2;
+    bootLoad = (int)get("boot.load");
+    sramLatency = (int)get("frontend.sram_latency");
+    sramPolicy = (int)get("frontend.sram_policy");
+    feHold = (int)get("frontend.hold_cycles");
+    feDec = (int)get("frontend.dec_cycles");
+    feFire = (int)get("frontend.fire_cycles");
+    fetchMode = (int)get("fetch.read_mode");
+    fetchOverhead = (int)get("fetch.transaction_overhead");
+    flagPolicy = (int)get("flag.arbiter_policy");
+    flagAccess = (int)get("flag.access_cycles");
+    flagPenalty = (int)get("flag.arbiter_penalty");
 }
 
 // New values for a simulator that is running: the state (registers, time, pending events) stays, what is still to be timed follows the new numbers.
@@ -183,6 +219,24 @@ void Simulator::Impl::buildSignals() {
     });
 }
 
+// A condition reads the Status Flag unit when its expression names anything but the ALU flags (alu.*): "1" (ALWAYS) and "alu.cmp_true" do not.
+bool readsStatusFlags(const std::string& text) {
+    for (size_t i = 0; i < text.size();) {
+        const unsigned char ch = (unsigned char)text[i];
+        if (std::isalpha(ch) || ch == '_') {
+            size_t j = i;
+            while (j < text.size() && (std::isalnum((unsigned char)text[j]) || text[j] == '_' || text[j] == '.')) j++;
+            if (text.compare(i, 4, "alu.") != 0) return true;
+            i = j;
+        } else if (std::isdigit(ch)) {
+            while (i < text.size() && (std::isalnum((unsigned char)text[i]) || text[i] == '_')) i++;       // 0x1F, 12
+        } else {
+            i++;
+        }
+    }
+    return false;
+}
+
 void Simulator::Impl::buildDefaultConditions() {
     // Main ConditionMap (spec 7.3). Each entry is an expression over signals; [condition main N] in the environment file replaces it.
     static const struct { int code; const char* name; const char* expr; } kMain[] = {
@@ -200,8 +254,8 @@ void Simulator::Impl::buildDefaultConditions() {
         {0x4, "IF_ERROR", "peri.error"}, {0x5, "IF_NO_ERROR", "!peri.error"}, {0x6, "IF_TIMER_DONE", "timer.done"}, {0x7, "IF_TIMER_NOT_DONE", "!timer.done"},
     };
     std::string e;
-    for (auto& c : kMain) { cond[0][c.code].defined = compile(c.expr, cond[0][c.code].e, e); cond[0][c.code].name = c.name; }
-    for (auto& c : kPeri) { cond[1][c.code].defined = compile(c.expr, cond[1][c.code].e, e); cond[1][c.code].name = c.name; }
+    for (auto& c : kMain) { cond[0][c.code].defined = compile(c.expr, cond[0][c.code].e, e); cond[0][c.code].name = c.name; cond[0][c.code].flags = readsStatusFlags(c.expr); }
+    for (auto& c : kPeri) { cond[1][c.code].defined = compile(c.expr, cond[1][c.code].e, e); cond[1][c.code].name = c.name; cond[1][c.code].flags = readsStatusFlags(c.expr); }
 }
 
 void Simulator::Impl::resetState() {
@@ -211,6 +265,8 @@ void Simulator::Impl::resetState() {
     n.sigPrev = n.sig;
     n.sigAt.assign((size_t)nStored, kNever);
     n.dev.resize(devs.size());
+    n.devStat.resize(devs.size());
+    if (!eepromReset.empty()) n.eeprom = std::make_shared<const std::vector<uint8_t>>(eepromReset);
     st = n;
     st.m.bufOk = pf.csrBufResetDefined ? 0xFFFFFFFFu : 0u;
     for (auto& kv : csrDefs) if (kv.second.kind == "ram") st.csr[kv.first] = (uint8_t)kv.second.reset;
@@ -218,9 +274,13 @@ void Simulator::Impl::resetState() {
     if (timing.frameCycles > 0) schedule((Cycle)timing.frameCycles, TimedEvent::FrameEnd);
     if (timing.frameCycles > 0 && timing.vLen > 0) { schedule((Cycle)timing.vStart, TimedEvent::WindowEdge, 0, 1); }
     if (timing.lineCycles > 0 && timing.hLen > 0) { schedule((Cycle)timing.hStart, TimedEvent::WindowEdge, 1, 1); }
-    for (auto& ij : envInjects) schedule(ij.first, TimedEvent::Command, 0, 0, ij.second);
+    injSorted = envInjects;
+    std::stable_sort(injSorted.begin(), injSorted.end(), [](const std::pair<Cycle, std::string>& a, const std::pair<Cycle, std::string>& b) { return a.first < b.first; });
+    injSeqBase = st.seq;
+    st.seq += injSorted.size();
     st.m.readyAt = (Cycle)bootCycles;                  // from the end of reset to the first instruction of each sequencer
     st.p.readyAt = (Cycle)bootCycles;
+    if (fetchFrontend) bootLoadSram();                 // (the sequencers start when boot has loaded and locked the program SRAM)
     if (!img[0].present) { st.m.halted = true; st.m.readyAt = kNever; }
     if (!img[1].present) { st.p.halted = true; st.p.readyAt = kNever; }
     nextSnap = 0;
@@ -320,7 +380,10 @@ int64_t Simulator::Impl::get(int h, int64_t idx, int len) const {
         case S_OUT: return (int64_t)st.m.out;
         case S_CONST: {
             if (idx < 0 || (size_t)(img[0].off[MT_CONST] + idx) >= img[0].bytes.size() || idx >= (int64_t)constSize) return 0;
-            const uint8_t* b = img[0].bytes.data() + img[0].off[MT_CONST] + idx;
+            const_cast<Impl*>(this)->syncFetch();                       // (the registers may have changed since the last instruction)
+            uint8_t bb[8] = {0};
+            for (int k = 0; k < 8; k++) bb[k] = (uint8_t)img[0].u8(img[0].off[MT_CONST] + (uint32_t)idx + (uint32_t)k);
+            const uint8_t* b = bb;
             return le(b, n, (int)constSize - (int)idx);
         }
         case S_CSR: {
@@ -458,6 +521,36 @@ bool Simulator::Impl::fetchOk(Domain d, uint32_t pc) {
     if (pc >= img[di(d)].codeLimit) {
         raise(d, pc, "fault_pc_out_of_code", "pc " + std::to_string(pc) + " is outside the executable code (" + std::to_string(img[di(d)].codeLimit) + " bytes)");
         return false;
+    }
+    return true;
+}
+
+// The decoders fetch through the region registers: each domain's image reads the EEPROM at the addresses the registers hold now.
+void Simulator::Impl::syncFetch() {
+    const bool on = fetchEeprom && st.eeprom;
+    for (int d = 0; d < 2; d++) {
+        img[d].eeprom = on ? st.eeprom.get() : nullptr;
+        img[d].loaded = fetchFrontend && st.sram[d] ? st.sram[d].get() : nullptr;       // what boot loaded: the ROM as it is now does not matter
+        if (!on && !(fetchFrontend && st.eeprom)) continue;
+        for (int k = 0; k < 3; k++) {
+            const int id = regionSig[d * 3 + k];
+            img[d].regionBase[k] = id >= 0 ? (uint32_t)signal(sigs[(size_t)id].name) : emap.region[d * 3 + k].addr;
+        }
+    }
+}
+
+// The EEPROM on the I2C bus: a random read returns its bytes from the register address on, a write changes them (what the decoders then fetch).
+bool Simulator::Impl::eepromDevice(const XferInFlight& x, I2cReply& r) {
+    if (!st.eeprom || x.dev != emap.devAddr || devIndexByAddr.count(x.dev)) return false;          // (a device of the environment at that address wins)
+    const std::vector<uint8_t>& e = *st.eeprom;
+    const size_t n = e.size();
+    r = I2cReply();
+    if (x.read) {
+        for (int i = 0; i < x.len; i++) r.data.push_back(n ? e[(x.addr + (uint32_t)i) % n] : 0);
+    } else if (n) {
+        auto copy = std::make_shared<std::vector<uint8_t>>(e);
+        (*copy)[x.addr % n] = x.data;
+        st.eeprom = copy;
     }
     return true;
 }

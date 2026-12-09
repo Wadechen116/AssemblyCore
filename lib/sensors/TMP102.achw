@@ -1,0 +1,13 @@
+; AssemblyCore hardware description. Edited with the Hardware Designer (or by hand); `asmhw` generates the .inc and the environment file from it.
+
+[hardware]
+name = TMP102
+
+[sensor TMP102]
+description = TI TMP102 temperature sensor: 12-bit value left-justified in 16 bits, 0.0625 degC per step, 4 conversions per second. The virtual module addresses bytes, so the temperature takes 0x00..0x01 and the configuration register is not modelled
+type = 溫度
+unit = degC
+addr = 0x48
+field temp = 0x00 s16be scale=0.00390625
+gen temp = ramp from=20 to=30 time=27000000 hold + noise amp=0.05
+measure = continuous period=6750000

@@ -27,6 +27,9 @@ namespace sim {
 
 inline int di(Domain d) { return d == Domain::Main ? 0 : 1; }
 const Cycle kNever = ~(Cycle)0;
+bool readsStatusFlags(const std::string& conditionText);      // impl.cpp
+// The cycle a timer started at `now` with `period` sets its done latch (builtin.cpp; the parameters as in sim_params.cpp "Timers").
+Cycle timerDoneAt(Cycle now, int64_t period, int64_t cpuHz, int64_t timerHz, int64_t div, bool freeRunning, bool plusOne, int64_t phase, int64_t startLat, int64_t doneLat);
 
 // ---- execution state: ONE copyable value (Snapshot = a copy of this) -------------------------------------------------------
 struct MainState {
@@ -47,6 +50,7 @@ struct XferInFlight {
     int dev = 0, addrLen = 0, len = 1, ptr = 0;
     uint32_t addr = 0;
     uint8_t data = 0;
+    Cycle doneAt = 0;                  // when the bus transaction ends (it holds the I2C bus until then)
 };
 struct PeriState {
     uint32_t pc = 0;
@@ -87,10 +91,21 @@ struct State {
     PeriState p;
     SlotState slot;
     EventState ev[2];
-    std::vector<EventRecord> evlog;
+    // The event log. A snapshot is a copy of State, so the log must not be copied whole each time (the IDE keeps 500 snapshots of a run that may see
+    // millions of events): full chunks are frozen and shared between all the copies; only the open tail is copied. evOpen: the record of each domain's
+    // handler that has not returned yet (index over the whole log), -1 none.
+    static constexpr size_t kEvChunk = 256;
+    std::vector<std::shared_ptr<const std::vector<EventRecord>>> evFrozen;
+    std::vector<EventRecord> evTail;
+    int64_t evOpen[2] = {-1, -1};
+    size_t injNext = 0;                                // the next [inject] line of the environment (Impl::injSorted) still to come
+    // the I2C EEPROM the decoders fetch from: shared between snapshots, copied only when something writes to it (an EXEC_XFER write)
+    std::shared_ptr<const std::vector<uint8_t>> eeprom;
     std::vector<int64_t> sig;                          // stored signals
     std::map<uint32_t, uint8_t> csr;                   // stored CSR bytes
     std::vector<std::vector<int64_t>> dev;             // per-device state
+    struct DevStat { uint64_t xfers = 0, nacks = 0; DeviceTransaction last; };
+    std::vector<DevStat> devStat;                      // per device: transactions, NACKs, the last one (Simulator::deviceStatus)
     std::map<int, int> nack;                           // I2C address -> NACKs still to inject
     std::vector<TimedEvent> q;
     std::vector<CallFrame> shadow[2];
@@ -100,7 +115,27 @@ struct State {
     // shared resources (parameters csr.arbiter_*, datapath.*). freeAt: when the one that has it lets go. next: the decoder that was granted it next (it waited), and
     // grantAt: when its turn comes (freeAt plus the hand-over penalty); the other decoder queues behind it. last: who used it last (round robin).
     struct SharedRes { Cycle freeAt = 0, grantAt = 0; int next = -1, last = -1; };
-    SharedRes arb, xfer;
+    SharedRes arb, xfer, flag, bus;                                         // CSR arbiter, Data Xfer, Status Flag unit, the I2C bus (EEPROM fetches, EXEC_XFER)
+    bool fetched[2] = {false, false};                                       // the instruction at the pc has been read from the EEPROM (it executes next)
+    // fetch.source = frontend (frontend.cpp): what boot loaded into the program SRAM (the logical image of each domain, shared between snapshots), when boot
+    // is done, the instruction each Frontend is forming, and the one SRAM port they share.
+    std::shared_ptr<const std::vector<uint8_t>> sram[2];
+    Cycle bootStart = 0, bootMainEnd = 0, bootPeriEnd = 0;
+    struct FeRun {
+        bool valid = false;
+        uint32_t pc = 0;
+        Cycle hold = 0, opGet = 0, descGet = 0, dec = 0, fire = 0, exec = 0, done = 0;
+        std::vector<FrontendWord> words;
+    };
+    FeRun fe[2];
+    uint32_t feOpWord[2] = {0, 0};                                          // the word each opcode buffer holds
+    bool feOpValid[2] = {false, false};
+    // The SRAM cycles (2 per ISA cycle) in which a read is already issued on the shared port, sorted; the past is dropped. (A Frontend lays out all the reads
+    // of its instruction when it starts it: the other one takes the cycles in between that are still free, as it would in the hardware.)
+    std::vector<uint64_t> sramTaken;
+    uint64_t sramSlotFree[2] = {0, 0};                                      // frontend.sram_policy = slots: the next SRAM cycle of each domain's own slot
+    uint64_t sramReads[2] = {0, 0}, sramWaits[2] = {0, 0};
+    uint64_t fetches[2] = {0, 0}, fetchCycles[2] = {0, 0}, busWaits[2] = {0, 0}, busWaitCycles[2] = {0, 0};
     uint64_t stalls[2] = {0, 0}, stallCycles[2] = {0, 0};                  // how often and how long each decoder was held back
     // the value of each stored signal before its last change, and when it changed (flag.sample_delay_*)
     std::vector<int64_t> sigPrev;
@@ -128,6 +163,7 @@ struct CsrDef {
 
 struct Cond {
     bool defined = false;
+    bool flags = false;           // the expression reads a stored flag (not only constants and alu.*): a BR on it goes through the Status Flag unit
     std::string name;
     Expr e;
 };
@@ -199,6 +235,39 @@ struct Simulator::Impl : public ExprBinder, public ExprEnv, public ActionContext
     std::map<int, int> devIndexByAddr;
     int devMapCount = 8;
     std::vector<std::pair<Cycle, std::string>> envInjects;
+    // the [inject] lines in time order (fixed after the environment is read): the State keeps only how far it has got, so a snapshot does not copy them all.
+    // They take part in the timed queue as if they had all been scheduled at reset with sequence numbers from injSeqBase (that is where they were before).
+    std::vector<std::pair<Cycle, std::string>> injSorted;
+    // the EEPROM (eeprom.h): its map, its bytes at reset, the signals holding the six region addresses; fetchEeprom = parameter fetch.source
+    EepromMap emap;
+    std::vector<uint8_t> eepromReset;
+    int regionSig[ER_COUNT] = {-1, -1, -1, -1, -1, -1};
+    bool fetchEeprom = false;
+    // fetch.source = frontend: boot loads the ROM into the program SRAM, each Frontend goes through its seven states for every instruction (frontend.cpp)
+    bool fetchFrontend = false;
+    int bootLoad = 1, sramLatency = 1, sramPolicy = 0, feHold = 0, feDec = 1, feFire = 1;
+    void bootLoadSram();                               // at reset: the images as the ROM holds them, into st.sram; both sequencers held until it is done
+    bool beginFrontend(int who);                       // an instruction starts through the Frontend: its states are scheduled, it executes after CMD_FIRE
+    // The states of the instruction at `pc` from cycle `start`. commit: the SRAM port is taken (else: what it would be with nobody else reading).
+    State::FeRun planFrontend(int who, uint32_t pc, Cycle start, bool commit);
+    int fetchMode = 0;                                 // fetch.read_mode: 0 sequential (one transaction per region read), 1 per_byte, 2 instant (no bus time)
+    int fetchOverhead = 2;                             // fetch.transaction_overhead
+    bool fetchTimed() const { return fetchEeprom && fetchMode != 2 && st.eeprom; }
+    uint64_t fetchCost(const std::vector<uint32_t>& bytes) const;
+    bool beginFetch(int domain);                       // true: the decoder is reading (or waits for the bus); the instruction executes later
+    std::string eepromError;                           // why there is no EEPROM (it did not fit ...): fetch.source = eeprom is then a configuration error
+    void syncFetch();                                  // point the two images at the EEPROM through the registers (or back at the plain bytes)
+    // the decoder's view (decode.cpp): one instruction from the bytes as fetched, compared with the assembler's image; cached per fetch state
+    DecodedLine decode(int domain, uint32_t pc) const;
+    void annotateIssue(Event& e) const;
+    std::map<uint32_t, std::string> labelAt[2];        // pc -> label name (from the assembler's symbols)
+    mutable std::map<uint32_t, DecodedLine> decodeCache[2];
+    mutable std::vector<uint64_t> decodeKey;           // what the cache is valid for: the EEPROM buffer, the region registers, the fetch source
+    bool eepromDevice(const XferInFlight& x, I2cReply& r);      // EXEC_XFER to the EEPROM's address: true if it answered
+    uint64_t injSeqBase = 0;
+    bool injectIsNext() const;                         // the next timed thing is an [inject] line (not st.q.front())
+    bool timedPending() const { return !st.q.empty() || st.injNext < injSorted.size(); }
+    TimedEvent popTimed();
     bool tieMainFirst = true;
     bool faultStopsAll = false;
     // ---- hardware parameters (sim_params.h): read once from `params` by applyParams()
@@ -213,21 +282,23 @@ struct Simulator::Impl : public ExprBinder, public ExprEnv, public ActionContext
     int csrAccessOf[2] = {-1, -1};                     // one CSR access as each decoder sees it (-1: lat.csrAccess)
     int bootCycles = 0;
     int eventDispatchExtra = 0, eretExtra = 0;
-    int timerDiv[2] = {1, 1}, timerStart[2] = {0, 0}, timerDone[2] = {0, 0};     // [0] Main timer, [1] Peri timer
     int i2chOverhead = 0, i2cAck = 0, i2cStretch = 0, i2cTurnaround = 0;
     // shared resources and what a BR sees (S7): 0 = not modelled
     int arbPolicy = 0, arbPenalty = 0;                 // csr.arbiter_policy (0 none, 1 main_first, 2 peri_first, 3 round_robin), csr.arbiter_penalty
     bool xferContention = false;
     int xferPenalty = 0, slotCopyExtra = 0, slotValidDelay = 0;
     int sampleDelay[2] = {0, 0};                       // flag.sample_delay_main / _peri
+    int flagPolicy = 0, flagAccess = 1, flagPenalty = 0;   // flag.arbiter_policy (0 none, 1 main_first, 2 peri_first, 3 round_robin), flag.access_cycles, flag.arbiter_penalty
     mutable Cycle viewDelay_ = 0;                      // while a BR evaluates its condition: how far back in time it sees the flags
     Cycle viewNow() const { return viewDelay_ > st.now ? 0 : st.now - viewDelay_; }
     bool slotVisible() const { return st.slot.valid && st.now >= st.slot.validAt + viewDelay_; }
     bool evalCondition(int domain, const Expr& e) { viewDelay_ = (Cycle)sampleDelay[domain]; const bool r = evalBool(e); viewDelay_ = 0; return r; }
     bool nextIsCsr(int domain) const;                  // the instruction a decoder is about to issue is an EXEC_CSR
+    bool nextReadsFlag(int domain) const;              // ... is a BR whose condition reads the Status Flag unit
+    bool wantsBus(int domain) const;                   // ... needs the I2C bus (an EEPROM fetch, or Peri's EXEC_XFER)
     Cycle claim(State::SharedRes& r, int domain, int penalty);      // 0: the resource is the decoder's now; else the cycle it has to wait for
-    bool gate(int domain, uint32_t pc, bool csr, bool xfer);       // true: a shared resource is taken, the instruction waits (and tries again)
-    void occupy(int domain, bool csr, bool xfer, int latency);
+    bool gate(int domain, uint32_t pc, bool csr, bool xfer, bool flag, bool bus = false);       // true: a shared resource is taken, the instruction waits (and tries again)
+    void occupy(int domain, bool csr, bool xfer, bool flag, int latency);
     bool mainMoveFromSlot(int arg) const;
     void applyParams();
     Latency latFor(int domain) const { Latency l = lat; if (csrAccessOf[domain] >= 0) l.csrAccess = csrAccessOf[domain]; return l; }
@@ -235,7 +306,10 @@ struct Simulator::Impl : public ExprBinder, public ExprEnv, public ActionContext
         const int phases = Latency::xferPhases(read, addrLen, dataLen);
         return (int64_t)i2chOverhead + (int64_t)phases * (i2cAck + i2cStretch) + ((read && addrLen > 0) ? i2cTurnaround : 0);
     }
-    int64_t param(const std::string& key) const override { return params.get(key); }
+    int64_t param(const std::string& key) const override {          // a Latency field as the simulator runs with it (the environment's [bus] cpu_hz included), else the parameter
+        const ParamDef* d = findParam(key);
+        return d && d->latency ? (int64_t)(lat.*(d->latency)) : params.get(key);
+    }
     uint32_t constSize = 0;
 
     // ---- mutable
@@ -295,6 +369,7 @@ struct Simulator::Impl : public ExprBinder, public ExprEnv, public ActionContext
         Event e;
         e.t = st.now;
         build(e);
+        if (e.type == EventType::Issue) annotateIssue(e);
         for (auto& s : sinks) s->onEvent(e);
     }
     void emitNote(const std::string& text);

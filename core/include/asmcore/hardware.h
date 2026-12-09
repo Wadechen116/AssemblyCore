@@ -36,7 +36,32 @@ struct HwDevice {
     bool simulated = true;                           // false: only a DeviceMap entry for the assembler, no [device] in the environment (the simulator NACKs it)
     std::string kind = "scripted";
     std::vector<std::pair<std::string, std::string>> keys;    // reg / regseq / block / default / nack / extra_cycles ... (as in docs/SIM.md section 4)
+    std::string sensor;                              // name of a [sensor] definition ("" = none): its fields / generators fill a virtual device
     std::string description;
+};
+
+// A user-defined sensor (docs/EDGE_SENSORS.md 10.2.2, docs/HARDWARE.md): type, name, output unit, default address, the registers its
+// values live in and how they are encoded, optionally an identity register and default generators for the virtual I2C module. There is
+// no built-in list: the person defines what they use; lib/sensors holds examples.
+struct HwSensorField {
+    std::string name;                                // lower case identifier (environment keys are lower case)
+    int reg = 0;                                     // register address of the first byte
+    std::string format = "u8";                       // u8 s8 u16be s16be u16le s16le u24.. s24.. u32.. s32..  (docs/SIM.md 4b)
+    std::string scale, offset, unit;                 // as written ("" = 1 / 0 / the sensor's unit)
+    std::string gen;                                 // default generator of the virtual I2C module ("" = none)
+};
+
+struct HwSensor {
+    std::string name;
+    std::string type;                                // free text: gyroscope, temperature, humidity ...
+    std::string unit;                                // default output unit of the fields
+    int addr = -1;                                   // default 7-bit I2C address, -1 = not given
+    int idReg = -1, idValue = -1;                    // identity register and the value it reads (WHO_AM_I), -1 = none
+    std::vector<HwSensorField> fields;
+    std::vector<std::pair<std::string, std::string>> keys;    // other virtual-module keys used as defaults: measure, init, readonly, w1c, default, autoinc, seed
+    std::string description;
+
+    const HwSensorField* findField(const std::string& n) const;
 };
 
 struct HwService {
@@ -75,6 +100,7 @@ struct Hardware {
     std::vector<HwConst> consts;
     std::vector<HwCsr> csrs;
     std::vector<HwDevice> devices;
+    std::vector<HwSensor> sensors;
     std::vector<HwService> services;
     std::vector<HwSection> env;
     std::vector<std::string> rawInc;                 // assembler lines the designer does not understand (kept verbatim)
@@ -83,6 +109,8 @@ struct Hardware {
     const HwCsr* findCsr(const std::string& n) const;
     HwDevice* findDevice(const std::string& n);
     HwService* findService(const std::string& n);
+    HwSensor* findSensor(const std::string& n);
+    const HwSensor* findSensor(const std::string& n) const;
 };
 
 // ---- the .achw file ------------------------------------------------------------------------------------------------------------------
@@ -94,6 +122,17 @@ std::string serializeHardware(const Hardware& hw);
 // Full paths of the generated files for a description stored at `achwPath` ('/' or '\\' separated; absolute entries are kept).
 std::string hardwareIncludePath(const std::string& achwPath, const Hardware& hw);
 std::string hardwareEnvPath(const std::string& achwPath, const Hardware& hw);
+
+// ---- sensor definitions -------------------------------------------------------------------------------------------------------------
+// The keys a device gives the simulator: its own keys, and -- for kind = virtual with a sensor -- the sensor's fields, generators, other
+// keys and identity register wherever the device does not say otherwise (a device key with the same name wins).
+std::vector<std::pair<std::string, std::string>> deviceSimKeys(const Hardware& hw, const HwDevice& d);
+// The value of a `field NAME = ...` key for a sensor field ("0x43 s16be scale=0.00763 unit=dps"; the sensor's unit when the field has none).
+std::string sensorFieldSpec(const HwSensor& s, const HwSensorField& f);
+// The register names a device gets from its sensor in the generated include: DEVICE_FIELD = register, DEVICE_ID = identity register.
+std::vector<std::pair<std::string, int>> sensorRegisterNames(const std::string& prefix, const HwSensor& s);
+// lib/sensors/<NAME>.inc: the register names of one sensor (NAME_FIELD, NAME_ID, NAME_ADDR) for programs that do not use a description.
+std::string generateSensorInc(const HwSensor& s, const std::string& sourceName = "");
 
 // ---- generated files (deterministic; the first line says where they come from and that they are generated) --------------------------
 std::string generateInc(const Hardware& hw, const std::string& sourceName = "");

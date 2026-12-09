@@ -5,9 +5,10 @@
 //
 // Format (UTF-8 text; '#' starts a comment; words separated by spaces, "quoted text" may hold spaces):
 //   canvas  W H
-//   box     ID X Y W H KIND "Title" [domain=main|peri] [target=PANEL] [help="text"]
+//   box     ID X Y W H KIND "Title" [domain=main|peri] [target=PANEL] [help="text"] [params="key key ..."]
 //             KIND: code decoder data alu flags timer shared device (the colour)
 //             target: the panel a click opens (memory csrs signals state watch events), or "code" = the line the sequencer is at (decoder boxes)
+//             params: the simulator parameters (sim_params.h) of this part of the hardware: the right button on the box sets them
 //   row     BOX "Label" SOURCE...
 //             SOURCE: pc main|peri | instr main|peri | count main|peri | fault main|peri | cycle
 //                     region NAME A..B     (bytes of scratch csrbuf rx slot meta opa opb out status const, as hex)
@@ -16,6 +17,11 @@
 //                     text "static text"
 //   wire    ID "Label" X,Y X,Y ...         (a polyline; the arrow is at the last point)
 //   path    main|peri MNEMONIC = WIRE...   (the wires lit while an instruction of that mnemonic runs; MNEMONIC is the start of the instruction text)
+//   devslot X Y W H [cols=N] [from=BOX] ["Caption"]
+//                                         (where the device cards go, docs/EDGE_SENSORS.md 10.13: one card W x H for each kind = virtual device of the
+//                                          environment, N per row (default 4), at most 8; the canvas grows to hold them. from=BOX: a line from the bottom
+//                                          of that box to a bus above the cards, one branch per card; a transaction lights the branch of its device. A
+//                                          layout without devslot shows no cards; with no virtual device nothing is drawn there.)
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -43,6 +49,7 @@ struct IsaBox {
     double x = 0, y = 0, w = 0, h = 0;
     int domain = -1;                      // -1 none, 0 main, 1 peri
     std::vector<IsaRow> rows;
+    std::vector<std::string> params;      // the simulator parameters of this block of the hardware (set with the right button)
 };
 
 struct IsaWire {
@@ -50,8 +57,22 @@ struct IsaWire {
     std::vector<std::pair<double, double>> points;
 };
 
+// The device cards' area (devslot).
+struct IsaDevSlot {
+    bool present = false;
+    double x = 0, y = 0, w = 0, h = 0;    // the first card; the others follow to the right, then on the next row
+    int cols = 4;
+    std::string caption, from;            // from: the box the cards' line starts at ("" = no line)
+    static constexpr double kBusAbove = 16;   // the bus runs this far above the first row of cards
+    static constexpr int kMaxCards = 8;
+    static constexpr double kGap = 10;
+    double cardX(int i) const { return x + (double)(i % cols) * (w + kGap); }
+    double cardY(int i) const { return y + (double)(i / cols) * (h + kGap); }
+};
+
 struct IsaLayout {
     double width = 1200, height = 720;
+    IsaDevSlot devslot;
     std::vector<IsaBox> boxes;
     std::vector<IsaWire> wires;
     std::vector<std::vector<std::pair<std::string, std::vector<std::string>>>> paths;   // [domain] -> (mnemonic, wire ids)
@@ -62,10 +83,18 @@ struct IsaLayout {
     const IsaWire* wire(const std::string& id) const;
     // The wires lit by an instruction text ("MOV CONST(..) -> ..." of domain 0 / 1): the longest mnemonic that is the start of the text wins.
     std::vector<std::string> wiresFor(int domain, const std::string& instructionText) const;
+    // The boxes an instruction uses besides its decoder ("touch main ALU = alu flags" lines of the layout, by mnemonic), plus the boxes of the regions its
+    // text names (a MOV: where it reads and where it writes). Only boxes the layout has.
+    std::vector<std::vector<std::pair<std::string, std::vector<std::string>>>> touches{2};   // [domain] -> (mnemonic, box ids)
+    std::vector<std::string> boxesFor(int domain, const std::string& instructionText) const;
     std::string mnemonicOf(int domain, const std::string& instructionText) const;
 };
 
 IsaLayout parseIsaLayout(const std::string& text);
+
+// The I2C devices an environment file defines ([device NAME]: addr, kind, and for kind = virtual the fields with their unit and generator), for the
+// device cards while nothing is debugged: nothing has happened on them (no transaction, no values). Sections it cannot read are left out.
+std::vector<asmcore::sim::DeviceStatus> environmentDevices(const std::string& envText);
 const std::string& defaultIsaLayoutText();
 
 // What a row shows now. `instrAt` gives the text of the instruction at a pc ("" if unknown). Without a view (nothing is being debugged) every value is "-".

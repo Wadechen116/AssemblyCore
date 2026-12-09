@@ -1,5 +1,7 @@
 #include "build.h"
 
+#include "asmcore/sim.h"
+
 #include <chrono>
 
 namespace acide {
@@ -42,10 +44,29 @@ SnapshotPtr buildNow(const BuildInput& in, const asmcore::lang::Language& langua
         if (ov == in.overlay.end() && (!in.fs || !in.fs->read(in.profilePath, text))) snap->notes.push_back("cannot read the profile " + in.profilePath);
         else if (!opt.profile.load(text, errs)) for (auto& e : errs) snap->notes.push_back(in.profilePath + ": " + e);
     }
+    // The cycle model is the simulator's: its parameters win over the profile, exactly as in the simulator (and in asmsim), so that the WCET and the
+    // cycle column say what a run will show. Nothing else of a build depends on them: the images are the same.
+    {
+        const asmcore::Latency before = opt.profile.latency;
+        in.params.apply(opt.profile.latency);
+        for (const asmcore::ParamDef& d : asmcore::paramCatalog())
+            if (d.latency && before.*(d.latency) != opt.profile.latency.*(d.latency))
+                snap->cycleOverrides.push_back(d.key + " = " + std::to_string(opt.profile.latency.*(d.latency)) + " (profile: " + std::to_string(before.*(d.latency)) + ")");
+    }
     asmcore::IncludeResolver res = makeResolver(in);
     for (auto& s : in.sources) snap->sourcePaths.push_back(s.name);
     snap->sources = in.sources;
-    snap->result = asmcore::assemble(in.sources, res, opt);
+    // ... and so is the time to FETCH each instruction (the I2C EEPROM, the program SRAM): the simulator's decoders say what it is for this program with
+    // these parameters, and the program is assembled once more with it. Waiting for the other sequencer is not in it.
+    {
+        asmcore::sim::SimConfig cfg;
+        cfg.params = in.params;
+        asmcore::sim::FetchTimes fetch;
+        snap->result = asmcore::sim::assembleWithFetch(in.sources, res, opt, cfg, &fetch);
+        snap->fetchModel = fetch.model;
+        snap->readiness = snap->result.readiness;                    // (decided by the profile and these parameters, not by whether it assembles)
+    }
+    snap->profile = opt.profile;
     snap->index = asmcore::Index::build(in.sources, language, res);
     snap->map.reset(new asmcore::SourceMap(snap->result));
     for (auto& d : snap->result.diags) snap->diagsByFile[d.loc.file].push_back(d);

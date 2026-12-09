@@ -43,6 +43,11 @@ public:
     BlockEditor* openBlocks(const std::string& acblkPath);             // the block editor tab of a .acblk file
     QWidget* openTab(const std::string& path);
     // The simulator page (parameters, execution, the ISA Top diagram): one per window, shown if it is open. A .simparams file opened anywhere brings its values into it.
+    // The readiness level of the newest build (L0 / L1 / L2), explained: what it allows, what must not be claimed, what is missing for the next
+    // level. A window that stays open beside the work (not modal); it follows the builds.
+    QWidget* showReadiness();
+    static QString readinessLevelName(int level);     // "L0 structural" ..., translated
+    QString readinessChipText() const;                // for tests: what the status bar says
     QWidget* openSimulator();                         // any non-text tab kind registered in TabRegistry (by extension)
     bool newHardware(const QString& achwPath);                         // File -> Hardware -> New: create, attach to the project, open
     bool adoptHardware(const QString& incPath, const QString& envPath, const QString& achwPath);
@@ -96,6 +101,7 @@ private:
     void restartDebug();
     void updateDebugActions();
     void onStopped(const SimUpdate& u, const DebugLocation& where);
+    AutoFixOutcome runAutoFixAt(bool apply, const std::string& file, int line, const std::string& code);      // one problem (the editor's right-button menu)
     AutoFixOutcome runAutoFix(bool apply);                   // Debug > Auto Debug: repair what has one sure repair (apply), or only say what it would repair
     void editEnvironmentFile();
 
@@ -122,6 +128,9 @@ private:
     void setSimSpeed(int64_t cyclesPerSecond);               // 0 = full speed; refused (with a message) outside 0 .. 1e9
     void stepSimSpeed(int direction);                        // +1 faster, -1 slower: the next preset
     void syncSpeedBox();
+    QPushButton* readinessChip_ = nullptr;                   // "L0" in the status bar: a click explains the level (showReadiness)
+    QWidget* readinessWindow_ = nullptr;
+    void refreshReadiness(const SnapshotPtr& s);
     QPushButton* paramsChip_ = nullptr;                      // "Parameters: 3 changed" in the status bar: a click opens the simulator page
     QAction* quickParamsAct_ = nullptr;
     bool pendingStart_ = false;                            // a build is awaited before the debug session starts
@@ -131,6 +140,7 @@ private:
     bool quiet_ = false;
     QStringList warnings_;
     ConnectionBag conns_;
+    int decoderA_ = 0, decoderB_ = 0;                     // the decoder's problems last said (so a new start says it again only when they change)
 };
 
 }  // namespace acide

@@ -1,4 +1,6 @@
 #include "block_editor.h"
+
+#include "sim_panels.h"
 #include "exec_values.h"
 
 #include <functional>
@@ -20,6 +22,9 @@
 #include <QClipboard>
 #include <QApplication>
 #include <QTimer>
+#include <QScreen>
+#include <QGuiApplication>
+#include <QPointer>
 #include <QVBoxLayout>
 
 #include "blocks/block_tidy.h"
@@ -158,7 +163,7 @@ BlockEditor::BlockEditor(AppContext& ctx, const std::string& path, QWidget* pare
     blocksPage_->addWidget(view_);
     blocksPage_->setStretchFactor(0, 0);
     blocksPage_->setStretchFactor(1, 1);
-    blocksPage_->setSizes({210, 700});
+    blocksPage_->setSizes({260, 700});                                    // (the toolbox: wide enough for most single blocks at their toolbox size)
     blocksPage_->setCollapsible(1, false);
     {                                                           // the blocks of the user's own
         std::vector<blocks::CustomBlock> mine;
@@ -166,6 +171,11 @@ BlockEditor::BlockEditor(AppContext& ctx, const std::string& path, QWidget* pare
         catalog_.setCustom(mine);
         toolbox_->refresh();
     }
+    // the samples of the toolbox drawn as blocks, the way the canvas draws them
+    toolbox_->setPreviewer([this](const blocks::CatalogEntry& e, double scale) {
+        asmcore::blocks::Document scratch;                                    // fresh ids from a throwaway document: the program's own is not touched
+        return scene_->preview(catalog_.instantiate(e, scratch), toolbox_->devicePixelRatioF(), scale);
+    });
     typeblock_ = new TypeBlockBox(catalog_, this);
     pages_->addWidget(blocksPage_);
     pages_->addWidget(code_);
@@ -234,6 +244,7 @@ BlockEditor::BlockEditor(AppContext& ctx, const std::string& path, QWidget* pare
     connect(typeblock_, &TypeBlockBox::chosenAssembler, this, [this](const QString& text) { insertAssembler(text); });
     connect(typeblock_, &TypeBlockBox::closed, this, [this] { view_->setFocus(); });
     connect(view_, &BlockView::zoomChanged, this, [this](double z) { zoomLabel_->setText(QString::number(qRound(z * 100)) + "%"); });
+    view_->setZoom(std::max(25, std::min(300, ctx_.settings.getInt("blocks.zoom", BlockView::kDefaultZoomPercent))) / 100.0);      // the zoom the canvas opens with
     connect(code_, &GeneratedCodePane::lineClicked, this, [this](int line) {
         if (syncing_) return;
         const std::string id = session_.blockAtLine(line);
@@ -799,6 +810,10 @@ void BlockEditor::showContextMenu(const QPointF& scenePos, const QPoint& globalP
         if (scene_->editTargetAt(scenePos, et) && !et.flag) add(tr("Edit..."), [this, et] { beginFieldEdit(et); });
         BlockScene::CommentTarget ct;
         if (scene_->commentTargetOf(blockId, ct)) add(ct.text.empty() ? tr("Add a comment...") : tr("Edit the comment..."), [this, ct] { beginCommentEdit(ct); });
+        addHiddenChoices(menu, blockId);
+        const QPoint at = globalPos;
+        QAction* params = add(tr("Set parameters..."), [this, blockId, at] { editInstructionParams(blockId, at); }, !instructionParamsOf(blockId).empty());
+        params->setObjectName("blockSetParams");
         menu.addSeparator();
     }
     add(tr("Cu&t"), [this] { cut(); }, any, QKeySequence::Cut);
@@ -828,6 +843,77 @@ void BlockEditor::showContextMenu(const QPointF& scenePos, const QPoint& globalP
     menu.exec(globalPos);
 }
 
+// The instructions a block makes (its lines of the generated text; a component: the instruction it is part of) and the parameters that belong to them.
+InstrParams BlockEditor::instructionParamsOf(const std::string& blockId, std::string* title) const {
+    std::string id = blockId;
+    const blocks::BlockBox* box = nullptr;
+    const blocks::StackLayout* st = scene_->layout().stackOf(id, &box);
+    if (!st || !box) return InstrParams();
+    const asmcore::blocks::Generated& g = session_.generated();
+    std::vector<int> lines = g.linesOf(id);
+    while (lines.empty() && box && box->parent >= 0) {                                   // a component, or a block that makes no line of its own: what holds it
+        box = &st->blocks[(size_t)box->parent];
+        id = box->id;
+        lines = g.linesOf(id);
+    }
+    if (title) *title = box ? box->title : std::string();
+    std::vector<std::string> text;
+    std::vector<std::string> all;
+    {
+        std::string cur;
+        for (char c : g.text) { if (c == '\n') { all.push_back(cur); cur.clear(); } else if (c != '\r') cur += c; }
+        all.push_back(cur);
+    }
+    for (int l : lines) if (l >= 1 && (size_t)l <= all.size()) text.push_back(all[(size_t)l - 1]);
+    return instructionParams(text, st->domain == "peri" ? 1 : 0);
+}
+
+void BlockEditor::editInstructionParams(const std::string& blockId, const QPoint& globalPos) {
+    std::string title;
+    const InstrParams p = instructionParamsOf(blockId, &title);
+    if (p.empty()) return;
+    QString names;
+    for (const std::string& m : p.mnemonics) names += (names.isEmpty() ? "" : ", ") + QString::fromStdString(m);
+    showParamSet(ctx_, this, tr("%1: instruction parameters").arg(QString::fromUtf8(title.c_str())), p.own, p.related,
+                 tr("Cycle time (%1)").arg(names), tr("Related (the hardware around it, the decoder)"), globalPos);
+}
+
+QString BlockEditor::noneText() { return tr("(none)"); }
+
+// The lists of a block that are not on it now: an optional choice that is empty is not drawn on a component (a number has no "bits" until it is given
+// some; a calculation is not "as signed" until it is said), so there was no way to give it a value -- and one that was set back to nothing was gone
+// for good. The context menu of the block has them, each a submenu.
+void BlockEditor::addHiddenChoices(QMenu& menu, const std::string& blockId) {
+    const asmcore::blocks::Block* b = session_.document().find(blockId);
+    const asmcore::blocks::BlockDef* def = b ? session_.registry().find(b->type) : nullptr;
+    if (!def) return;
+    std::set<std::string> shown;
+    for (const BlockScene::EditTarget& e : scene_->editTargets()) if (e.blockId == blockId) shown.insert(e.part);
+    for (const asmcore::blocks::FieldDef& f : def->fields) {
+        if (f.kind != asmcore::blocks::FieldKind::Choice || f.options.empty() || !f.optional || shown.count(f.name)) continue;
+        if (b->value(f.name)) continue;                                                  // (a component is plugged in: that is the value)
+        if (!f.when.empty() && f.when.compare(0, f.name.size() + 2, f.name + "!=") != 0 && !asmcore::blocks::partVisible(f.when, *b)) continue;   // (does not apply now: an amount of something that is not a shift)
+        const QString label = f.label.empty() ? QString::fromUtf8(f.name.c_str()) : QCoreApplication::translate("BlockField", f.label.c_str());
+        QMenu* sub = menu.addMenu(tr("Set \"%1\"").arg(label));
+        sub->setObjectName(QString("hiddenChoice:") + QString::fromUtf8(f.name.c_str()));
+        BlockScene::EditTarget t;
+        t.blockId = blockId;
+        t.part = f.name;
+        t.kind = f.kind;
+        t.text = b->get(f.name);
+        t.options = f.options;
+        t.open = f.open;
+        for (const std::string& o : f.options) {
+            const QString text = QString::fromUtf8(o.c_str());
+            QAction* a = sub->addAction(text.isEmpty() ? noneText() : text);
+            a->setData(text);
+            a->setCheckable(true);
+            a->setChecked(o == t.text);
+            connect(a, &QAction::triggered, this, [this, t, text] { applyFieldValue(t, text); });
+        }
+    }
+}
+
 // The names that fit a part: the choices of its field, else the symbols of the kind its socket takes (CSRs, services, devices, numbers, labels, procedures).
 // A closed choice (only the listed values make sense: for / forever, ...) is picked from a menu that opens under the part. A menu is what Windows users
 // know (the right-button menus work the same way) and it stays until something is picked or Esc is pressed; a drop-down list opened in the middle of a double
@@ -840,7 +926,8 @@ void BlockEditor::showChoiceMenu(const BlockScene::EditTarget& t) {
     const QString current = QString::fromUtf8(t.text.c_str());
     for (const std::string& o : t.options) {
         const QString text = QString::fromUtf8(o.c_str());
-        QAction* a = menu->addAction(text);
+        QAction* a = menu->addAction(text.isEmpty() ? noneText() : text);                 // (the option "nothing stated" was a row with no text)
+        a->setData(text);
         a->setCheckable(true);
         a->setChecked(text == current);
         connect(a, &QAction::triggered, this, [this, t, text] { applyFieldValue(t, text); });
@@ -855,7 +942,29 @@ void BlockEditor::showChoiceMenu(const BlockScene::EditTarget& t) {
     });
     view_->showBlock(t.rect);
     const QRect r = view_->mapFromScene(t.rect).boundingRect();
-    menu->popup(view_->viewport()->mapToGlobal(r.bottomLeft()));
+    const QRect part(view_->viewport()->mapToGlobal(r.topLeft()), r.size());
+    popupChoiceMenu(menu, part);
+}
+
+// Where the menu of a part goes: under it; if there is no room under it, over it; if there is no room there either, beside it. Never over the part itself,
+// which is where the pointer is. (Left to itself a menu that does not fit under the part is slid up the screen until it does -- over the pointer.)
+QPoint BlockEditor::choiceMenuPosition(const QSize& menu, const QRect& part, const QRect& screen) {
+    const int gap = 2;
+    int x = std::max(screen.left(), std::min(part.left(), screen.right() - menu.width() + 1));
+    if (part.bottom() + gap + menu.height() <= screen.bottom() + 1) return QPoint(x, part.bottom() + gap);          // under
+    if (part.top() - gap - menu.height() >= screen.top()) return QPoint(x, part.top() - gap - menu.height());        // over
+    // beside: as high as the screen allows (a list longer than the screen scrolls)
+    const int y = std::max(screen.top(), std::min(part.top(), screen.bottom() - menu.height() + 1));
+    if (part.right() + gap + menu.width() <= screen.right() + 1) return QPoint(part.right() + gap, y);
+    if (part.left() - gap - menu.width() >= screen.left()) return QPoint(part.left() - gap - menu.width(), y);
+    return QPoint(x, part.bottom() + gap);                                                                           // (a screen smaller than the menu: as it was)
+}
+
+void BlockEditor::popupChoiceMenu(QMenu* menu, const QRect& part) {
+    QScreen* screen = QGuiApplication::screenAt(part.center());
+    if (!screen) screen = QGuiApplication::primaryScreen();
+    const QRect area = screen ? screen->availableGeometry() : QRect(0, 0, 1920, 1080);
+    menu->popup(choiceMenuPosition(menu->sizeHint(), part, area));
 }
 
 // Puts a part's new text into the program (one undo step), or says why not.

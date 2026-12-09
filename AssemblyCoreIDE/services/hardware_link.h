@@ -7,6 +7,7 @@
 
 #include "asmcore/blocks.h"
 #include "asmcore/hardware.h"
+#include "fs.h"
 #include "workspace.h"
 
 namespace acide {
@@ -38,6 +39,18 @@ bool createHardware(Workspace& ws, const std::string& achwPath, std::string& err
 bool createProfile(Workspace& ws, const std::string& absPath, std::string& error);
 // The profile of the project as the workspace sees it (an open or unsaved buffer first). False if the project has none or it cannot be read.
 bool loadProjectProfile(Workspace& ws, std::string& text, std::string& path);
+
+// ---- sensor definitions (docs/HARDWARE.md, docs/EDGE_SENSORS.md 10.2.2): one file pair per sensor, <NAME>.achw (a description with only
+// that [sensor]) and <NAME>.inc (its register names, generateSensorInc). The examples live in lib/sensors.
+std::string sensorFileText(const asmcore::HwSensor& s);
+// The nearest lib/sensors at or above `startDir` (the program's folder: next to the exe in a package, the source tree in a build); "" if none.
+std::string findSensorLibrary(IFileSystem& fs, const std::string& startDir);
+// Writes dir/<NAME>.achw and dir/<NAME>.inc.
+bool exportSensor(IFileSystem& fs, const std::string& dir, const asmcore::HwSensor& s, std::string& error);
+// The [sensor] sections of a .achw. False with `errors` if it cannot be read or parsed, or holds no sensor.
+bool readSensorFile(IFileSystem& fs, const std::string& achwPath, std::vector<asmcore::HwSensor>& out, std::vector<std::string>& errors);
+// Adds the sensors to the description; one with the name of an existing definition replaces it. Returns the names that were replaced.
+std::vector<std::string> mergeSensors(asmcore::Hardware& hw, const std::vector<asmcore::HwSensor>& in);
 
 bool adoptHardware(Workspace& ws, const std::string& achwPath, const std::string& incPath, const std::string& envPath, std::vector<std::string>& messages, std::string& error);
 

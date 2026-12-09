@@ -4,6 +4,7 @@
 
 #include "../codec.h"
 #include "impl.h"
+#include "virtual_device.h"
 
 namespace asmcore {
 namespace sim {
@@ -161,6 +162,7 @@ void Simulator::Impl::opPeriXfer(OpCtx& oc) {
         p.xfer.dev = devEntry.addr7;                   // from here on `dev` is the 7-bit I2C address
         const Cycle done = st.now + (Cycle)(lat.xfer(x.read, x.addrLen, x.len) + xferExtra(x.read, x.addrLen, x.len) + fetchExtra[1]);
         p.readyAt = kNever;                            // waits for the bus (spec 14.3: not a 1-cycle instruction)
+        p.xfer.doneAt = done;
         schedule(done, TimedEvent::XferDone);
         next = pc + length;
         latency = -1;
@@ -169,6 +171,7 @@ void Simulator::Impl::opPeriXfer(OpCtx& oc) {
 void Simulator::Impl::stepPeri() {
     PeriState& p = st.p;
     const uint32_t pc = p.pc;
+    syncFetch();
     if (!fetchOk(Domain::Peri, pc)) return;
     const ImageView& im = img[1];
     const uint8_t b = (uint8_t)im.u8(pc);
@@ -189,10 +192,13 @@ void Simulator::Impl::stepPeri() {
     const auto& h = periOps[op];
     if (!h) { raise(Domain::Peri, pc, "fault_opcode", "opcode " + std::to_string(op) + " has no handler"); return; }
     const bool usesCsr = op == 0, usesXfer = op == 2 && xferContention;
-    if (gate(1, pc, usesCsr, usesXfer)) return;                                   // a shared resource is taken: not now
+    const bool usesFlag = flagPolicy != 0 && nextReadsFlag(1);
+    const bool usesBus = op == 3 && fetchTimed();                                 // EXEC_XFER: the I2C bus the decoders fetch over
+    if (gate(1, pc, usesCsr, usesXfer, usesFlag, usesBus)) return;                                   // a shared resource is taken: not now
     h(oc);
     if (p.faulted || oc.skipAdvance) return;
-    occupy(1, usesCsr, usesXfer, oc.latency);
+    occupy(1, usesCsr, usesXfer, usesFlag, oc.latency);
+    if (usesBus && p.xfer.active) { st.bus.freeAt = p.xfer.doneAt; st.bus.last = 1; }      // held until the transfer ends
     p.pc = oc.next;
     if (oc.latency >= 0) p.readyAt = st.now + (Cycle)(oc.latency + fetchExtra[1]);
     p.instrs++;
@@ -209,10 +215,32 @@ void Simulator::Impl::xferComplete() {
     I2cReply r;
     auto n = st.nack.find(x.dev);
     auto di_ = devIndexByAddr.find(x.dev);
+    uint32_t xStart = x.addr;                                        // what the device cards show: worked out from the state before the transaction
+    std::vector<std::string> xTouched;
+    if (di_ != devIndexByAddr.end() && (size_t)di_->second < st.dev.size())
+        xTouched = virtualDeviceTouched(*devs[(size_t)di_->second].dev, st.dev[(size_t)di_->second], x.read, x.addr, x.addrLen, x.len, &xStart);
     if (n != st.nack.end() && n->second > 0) { n->second--; ack = false; }
+    else if (eepromDevice(x, r)) ack = true;                         // the program store itself
     else if (di_ == devIndexByAddr.end()) ack = false;               // nobody at that address
     else if (x.read) { r = devs[(size_t)di_->second].dev->read(x.addr, x.addrLen, x.len, st.dev[(size_t)di_->second], st.now); ack = r.ack; }
     else { r = devs[(size_t)di_->second].dev->write(x.addr, x.addrLen, std::vector<uint8_t>{x.data}, st.dev[(size_t)di_->second], st.now); ack = r.ack; }
+    if (di_ != devIndexByAddr.end() && (size_t)di_->second < st.devStat.size()) {          // what the device cards show (docs/SIM.md 4c)
+        State::DevStat& ds = st.devStat[(size_t)di_->second];
+        ds.xfers++;
+        if (!ack) ds.nacks++;
+        ds.last = DeviceTransaction();
+        ds.last.valid = true;
+        ds.last.read = x.read;
+        ds.last.ack = ack;
+        ds.last.reg = x.addr;
+        ds.last.addrLen = x.addrLen;
+        ds.last.len = x.len;
+        if (!x.read) ds.last.data = {x.data};
+        else if (ack) ds.last.data = r.data;
+        ds.last.at = st.now;
+        ds.last.start = xStart;
+        if (ack) ds.last.touched = xTouched;
+    }
     emit([&](Event& e) { e.type = EventType::Bus; e.domain = 1; e.pc = p.pc; e.what = x.read ? "i2c.read" : "i2c.write"; e.a = x.dev; e.b = ack ? 1 : 0; e.c = x.len; });
     if (!ack) {
         sigSet(sigId("peri.error"), 1);                              // sticky error latch (spec 11.5.3)

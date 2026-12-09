@@ -1,4 +1,5 @@
 // Scheduler, timed events, injection, run control, and the Simulator facade methods that are not about debugging.
+#include <set>
 #include <cctype>
 #include "../codec.h"
 #include <chrono>
@@ -7,6 +8,7 @@
 
 #include <cstring>
 #include "impl.h"
+#include "virtual_device.h"
 
 namespace asmcore {
 namespace sim {
@@ -122,6 +124,31 @@ bool Simulator::Impl::nextIsCsr(int domain) const {
     return ((uint8_t)img[domain].u8(pc) >> 6) == 0;                          // opcode 0 is EXEC_CSR in both decoders
 }
 
+// What a decoder does next needs the I2C bus: reading its instruction from the EEPROM, or (Peri) an EXEC_XFER that has been read already.
+bool Simulator::Impl::wantsBus(int domain) const {
+    if (!fetchTimed()) return false;
+    const uint32_t pc = domain == 0 ? st.m.pc : st.p.pc;
+    if (!img[domain].present || pc >= img[domain].codeLimit) return false;
+    if (!st.fetched[domain]) return true;
+    return domain == 1 && ((uint8_t)img[1].u8(pc) >> 6) == 3;
+}
+
+bool Simulator::Impl::nextReadsFlag(int domain) const {
+    const uint32_t pc = domain == 0 ? st.m.pc : st.p.pc;
+    if (!img[domain].present || pc >= img[domain].codeLimit) return false;
+    const uint8_t b = (uint8_t)img[domain].u8(pc);
+    if ((b >> 6) != 1) return false;                                         // opcode 1 is BR in both decoders
+    uint32_t d = 0;
+    if (domain == 0) {
+        if (!img[0].entry(MT_BRANCH, (uint32_t)(b & 63), 2, d)) return false;
+        const codec::MainBranch mb = codec::unpackMainBranch(d);
+        return mb.type == 0 && mb.arg >= 0 && mb.arg < 16 && cond[0][mb.arg].defined && cond[0][mb.arg].flags;      // BR.COND (CASCADE / ERET do not read a flag)
+    }
+    if (!img[1].entry(PT_BRANCH, (uint32_t)(b & 63), 2, d)) return false;
+    const codec::PeriBranch pb = codec::unpackPeriBranch(d);
+    return pb.type >= 0 && pb.type < 8 && cond[1][pb.type].defined && cond[1][pb.type].flags;
+}
+
 bool Simulator::Impl::mainMoveFromSlot(int arg) const {
     uint32_t d = 0;
     if (!img[0].entry(MT_MOVE, (uint32_t)arg, 4, d)) return false;
@@ -141,11 +168,13 @@ Cycle Simulator::Impl::claim(State::SharedRes& r, int d, int penalty) {
 }
 
 // An instruction that needs a resource both decoders share and does not get it now does not start: it tries again when its turn has come.
-bool Simulator::Impl::gate(int d, uint32_t pc, bool csr, bool xfer) {
+bool Simulator::Impl::gate(int d, uint32_t pc, bool csr, bool xfer, bool flag, bool bus) {
     Cycle until = 0;
     const char* what = nullptr;
     if (csr && arbPolicy != 0) { const Cycle u = claim(st.arb, d, arbPenalty); if (u) { until = u; what = "csr"; } }
     if (xfer && xferContention) { const Cycle u = claim(st.xfer, d, xferPenalty); if (u && u > until) { until = u; what = "xfer"; } }
+    if (flag && flagPolicy != 0) { const Cycle u = claim(st.flag, d, flagPenalty); if (u && u > until) { until = u; what = "flag"; } }
+    if (bus) { const Cycle u = claim(st.bus, d, 0); if (u && u > until) { until = u; what = "i2c"; } }
     if (!what) return false;
     (d == 0 ? st.m.readyAt : st.p.readyAt) = until;
     st.stalls[d]++;
@@ -154,21 +183,49 @@ bool Simulator::Impl::gate(int d, uint32_t pc, bool csr, bool xfer) {
     return true;
 }
 
-void Simulator::Impl::occupy(int d, bool csr, bool xfer, int latency) {
+void Simulator::Impl::occupy(int d, bool csr, bool xfer, bool flag, int latency) {
     if (csr && arbPolicy != 0) { st.arb.freeAt = st.now + (Cycle)std::max(1, latency - 1); st.arb.last = d; }        // the access part of the instruction
     if (xfer && xferContention) { st.xfer.freeAt = st.now + (Cycle)std::max(1, latency); st.xfer.last = d; }
+    if (flag && flagPolicy != 0) { st.flag.freeAt = st.now + (Cycle)std::max(1, flagAccess); st.flag.last = d; }
+}
+
+bool Simulator::Impl::injectIsNext() const {
+    if (st.injNext >= injSorted.size()) return false;
+    if (st.q.empty()) return true;
+    const Cycle ti = injSorted[st.injNext].first;
+    const TimedEvent& f = st.q.front();
+    return ti != f.t ? ti < f.t : injSeqBase < f.seq;
+}
+
+TimedEvent Simulator::Impl::popTimed() {
+    if (injectIsNext()) {
+        TimedEvent e;
+        e.t = injSorted[st.injNext].first;
+        e.seq = injSeqBase;
+        e.kind = TimedEvent::Command;
+        e.s = injSorted[st.injNext].second;
+        st.injNext++;
+        return e;
+    }
+    TimedEvent e = std::move(st.q.front());
+    st.q.erase(st.q.begin());
+    return e;
 }
 
 Cycle Simulator::Impl::nextTime(int& who) const {
-    Cycle tq = st.q.empty() ? kNever : st.q.front().t;
+    Cycle tq = injectIsNext() ? injSorted[st.injNext].first : st.q.empty() ? kNever : st.q.front().t;
     Cycle tm = (st.m.halted || st.m.faulted) ? kNever : st.m.readyAt;
     Cycle tp = (st.p.halted || st.p.faulted) ? kNever : st.p.readyAt;
     Cycle best = tq;
     who = tq == kNever ? -1 : 2;
     auto consider = [&](Cycle t, int w) { if (t < best || (t == best && who == -1 && t != kNever)) { best = t; who = w; } };
     bool mainFirst = tieMainFirst;
-    if (arbPolicy != 0 && tm == tp && tm != kNever && nextIsCsr(0) && nextIsCsr(1))                  // both want the CSR bus in the same cycle: the arbiter chooses
+    if (tm == tp && tm != kNever && wantsBus(0) && wantsBus(1))                                      // both want the I2C bus in the same cycle: Main first, always
+        mainFirst = true;                                                                             // (the hardware's rule, not sim.tie_order)
+    else if (arbPolicy != 0 && tm == tp && tm != kNever && nextIsCsr(0) && nextIsCsr(1))                  // both want the CSR bus in the same cycle: the arbiter chooses
         mainFirst = arbPolicy == 1 ? true : arbPolicy == 2 ? false : st.arb.last != 0;                // round robin: the one that did not have it last
+    else if (flagPolicy != 0 && tm == tp && tm != kNever && nextReadsFlag(0) && nextReadsFlag(1))   // both BRs want the Status Flag unit in the same cycle
+        mainFirst = flagPolicy == 1 ? true : flagPolicy == 2 ? false : st.flag.last != 0;
     if (mainFirst) { consider(tm, 0); consider(tp, 1); }
     else { consider(tp, 1); consider(tm, 0); }
     if (best == kNever) who = -1;
@@ -216,20 +273,22 @@ RunResult Simulator::Impl::runLoop(const RunLimits& lim, int stepDomain, bool, u
         }
         if (polls == 1 && ((lim.cancel && lim.cancel()) || (cancelHook && cancelHook()))) { rr.reason = StopReason::Cancelled; rr.detail = "cancelled"; break; }
         if (bothStopped(st)) {
-            if (lim.stopOnIdle || st.q.empty()) { rr.reason = StopReason::Idle; rr.detail = "both domains halted or faulted"; break; }
+            if (lim.stopOnIdle || !timedPending()) { rr.reason = StopReason::Idle; rr.detail = "both domains halted or faulted"; break; }
         }
         int who;
+        bool ran = false;                                                    // a sequencer executed an instruction in this round
         Cycle t = nextTime(who);
         if (who < 0) { rr.reason = StopReason::Idle; rr.detail = "nothing left to run"; break; }
         if (lim.maxCycles && t - start > lim.maxCycles) { st.now = start + lim.maxCycles; rr.reason = StopReason::CycleLimit; break; }
         st.now = t;
         if (who == 2) {
-            TimedEvent e = st.q.front();
-            st.q.erase(st.q.begin());
+            const TimedEvent e = popTimed();
             handleTimed(e);
         } else {
             Domain d = who == 0 ? Domain::Main : Domain::Peri;
             uint32_t pcBefore = who == 0 ? st.m.pc : st.p.pc;
+            // first the decoder reads the instruction from the EEPROM (over the shared I2C bus); it executes when that is done
+            if ((fetchTimed() || fetchFrontend) && !st.fetched[who] && beginFetch(who)) { takeSnapshotIfDue(); continue; }
             if (!suppressStops) {
                 int id = -1;
                 bool skip = skipValid && skipDomain == who && skipPc == pcBefore;
@@ -243,10 +302,17 @@ RunResult Simulator::Impl::runLoop(const RunLimits& lim, int stepDomain, bool, u
                 }
             }
             lastWrites.clear();
+            const uint64_t instrsBefore = who == 0 ? st.m.instrs : st.p.instrs;
+            const bool stoppedBefore = who == 0 ? (st.m.halted || st.m.faulted) : (st.p.halted || st.p.faulted);
             if (who == 0) stepMain(); else stepPeri();
-            afterInstruction(d, pcBefore);
-            executed++;
-            {
+            // did the instruction run? An attempt that found a shared resource taken (it waits and tries again) did not: it is no step, no hit
+            ran = (who == 0 ? st.m.instrs : st.p.instrs) != instrsBefore || (who == 0 ? st.m.pc : st.p.pc) != pcBefore ||
+                  (who == 0 ? (st.m.halted || st.m.faulted) : (st.p.halted || st.p.faulted)) != stoppedBefore;
+            if (ran) {
+                st.fetched[who] = false;                                             // executed: the next one is fetched
+                if (fetchFrontend && st.fe[who].valid) st.fe[who].done = who == 0 ? st.m.readyAt : st.p.readyAt;      // CMD_EXEC until the engine completes it
+                afterInstruction(d, pcBefore);
+                executed++;
                 std::vector<uint32_t>& h = st.hits[who];
                 if (h.size() <= pcBefore) h.resize((size_t)pcBefore + 64, 0);
                 h[pcBefore]++;
@@ -259,7 +325,7 @@ RunResult Simulator::Impl::runLoop(const RunLimits& lim, int stepDomain, bool, u
         std::string wd;
         if (evalWatches(wid, wd)) { rr.reason = StopReason::Watchpoint; rr.id = wid; rr.detail = wd; break; }
         if (until.valid() && until.eval(*this)) { rr.reason = StopReason::Condition; rr.detail = "until " + lim.untilExpr; break; }
-        if (stepDomain >= 0 && who == stepDomain) { rr.reason = StopReason::InstrLimit; rr.detail = "stepped"; break; }
+        if (stepDomain >= 0 && who == stepDomain && ran) { rr.reason = StopReason::InstrLimit; rr.detail = "stepped"; break; }
         if (lim.maxInstrs && executed >= lim.maxInstrs) { rr.reason = StopReason::InstrLimit; rr.detail = "instruction limit"; break; }
     }
     rr.now = st.now;
@@ -286,6 +352,25 @@ void Simulator::reset() { p_->resetState(); p_->skipValid = false; }
 Cycle Simulator::now() const { return p_->st.now; }
 
 RunResult Simulator::run(const RunLimits& l) { return p_->runLoop(l, -1, false, 0, 0); }
+
+char faultClass(const std::string& code) {
+    static const std::set<std::string> a = {"fault_desc_reserved", "fault_desc_index", "fault_opcode", "fault_pc_out_of_code", "fault_cond_undefined",
+                                            "fault_peri_csr_multibyte", "fault_peri_csr_read", "fault_xfer_multibyte_write", "fault_publish_service",
+                                            "xfer_fault_reserved_bus_type"};
+    static const std::set<std::string> b = {"fault_branch_target", "fault_mov_range", "fault_mov_region", "fault_mov_overlap", "fault_range", "fault_dev_undefined"};
+    return a.count(code) ? 'A' : b.count(code) ? 'B' : 'C';
+}
+
+bool Simulator::setPc(Domain d, uint32_t pc) {
+    Impl& I = *p_;
+    const int k = di(d);
+    if (!I.img[k].present || pc >= I.img[k].codeLimit) return false;
+    if (d == Domain::Main) { I.st.m.pc = pc; I.st.m.halted = false; I.st.m.faulted = false; I.st.m.readyAt = I.st.now; }
+    else { I.st.p.pc = pc; I.st.p.halted = false; I.st.p.faulted = false; I.st.p.readyAt = I.st.now; I.st.p.xfer.active = false; }
+    I.st.hasFault[k] = false;
+    I.st.fetched[k] = false;
+    return true;
+}
 
 RunResult Simulator::step(Domain d) {
     Impl& I = *p_;
@@ -379,7 +464,16 @@ bool Simulator::faulted(Domain d) const { return d == Domain::Main ? p_->st.m.fa
 const Fault* Simulator::fault(Domain d) const { return p_->st.hasFault[di(d)] ? &p_->st.fault[di(d)] : nullptr; }
 bool Simulator::inHandler(Domain d) const { return p_->st.ev[di(d)].active; }
 uint64_t Simulator::pendingEvents(Domain d) const { return p_->st.ev[di(d)].pending; }
-std::vector<EventRecord> Simulator::eventLog() const { return p_->st.evlog; }
+size_t Simulator::eepromSize() const { return p_->st.eeprom ? p_->st.eeprom->size() : 0; }
+uint8_t Simulator::eepromByte(uint32_t a) const { return p_->st.eeprom && a < p_->st.eeprom->size() ? (*p_->st.eeprom)[a] : 0xFF; }
+const EepromMap& Simulator::eepromMap() const { return p_->emap; }
+
+std::vector<EventRecord> Simulator::eventLog() const {
+    std::vector<EventRecord> v;
+    for (const auto& c : p_->st.evFrozen) v.insert(v.end(), c->begin(), c->end());
+    v.insert(v.end(), p_->st.evTail.begin(), p_->st.evTail.end());
+    return v;
+}
 
 // ---- hardware events (spec v31 16) --------------------------------------------------------------------------------------------------
 void Simulator::Impl::raiseEvent(int domain, int id) {
@@ -409,7 +503,9 @@ void Simulator::Impl::eventCheckpoint(int domain) {
     r.resumePc = pc;
     r.vectorPc = (uint32_t)vecPc[domain][id];
     r.dispatched = true;
-    st.evlog.push_back(r);
+    st.evOpen[domain] = (int64_t)(st.evFrozen.size() * State::kEvChunk + st.evTail.size());
+    st.evTail.push_back(r);
+    if (st.evTail.size() >= State::kEvChunk) { st.evFrozen.push_back(std::make_shared<const std::vector<EventRecord>>(std::move(st.evTail))); st.evTail.clear(); }
     e.pending &= ~((uint64_t)1 << id);
     e.active = true;
     e.resumeValid = true;
@@ -427,12 +523,22 @@ bool Simulator::Impl::doEret(int domain, OpCtx& oc) {
     if (e.resumePc >= img[domain].codeLimit) { raise(dm, oc.pc, "fault_branch_target", "the saved resume PC " + std::to_string(e.resumePc) + " is outside the code"); return false; }
     oc.next = e.resumePc;                                       // full-width resume PC; no stack, and ERET itself never dispatches another event
     oc.latency = lat.eret + eretExtra;
-    for (size_t i = st.evlog.size(); i-- > 0;)
-        if (st.evlog[i].domain == dm && st.evlog[i].dispatched && !st.evlog[i].returned) {
-            st.evlog[i].returned = true;
-            st.evlog[i].returnedAt = st.now;
-            break;
+    if (st.evOpen[domain] >= 0) {                              // the record of this handler: in the tail, or in a frozen chunk (copied before it changes)
+        const size_t at = (size_t)st.evOpen[domain], chunk = at / State::kEvChunk, k = at % State::kEvChunk;
+        EventRecord* rec = nullptr;
+        if (chunk < st.evFrozen.size()) {
+            auto copy = std::make_shared<std::vector<EventRecord>>(*st.evFrozen[chunk]);
+            rec = &(*copy)[k];
+            rec->returned = true;
+            rec->returnedAt = st.now;
+            st.evFrozen[chunk] = copy;
+        } else if (k < st.evTail.size()) {
+            rec = &st.evTail[k];
+            rec->returned = true;
+            rec->returnedAt = st.now;
         }
+        st.evOpen[domain] = -1;
+    }
     emit([&](Event& ev) { ev.type = EventType::HwEvent; ev.domain = domain; ev.what = "eret"; ev.pc = oc.pc; ev.a = e.cause; ev.b = e.resumePc; });
     e.active = false;
     e.resumeValid = false;
@@ -490,6 +596,31 @@ std::vector<std::string> Simulator::signalNames() const {
     for (auto& s : p_->sigs) v.push_back(s.name);
     return v;
 }
+std::vector<DeviceStatus> Simulator::deviceStatus() const {
+    std::vector<DeviceStatus> out;
+    const Impl& m = *p_;
+    for (size_t i = 0; i < m.devs.size(); i++) {
+        DeviceStatus d;
+        d.name = m.devs[i].spec.name;
+        d.addr = m.devs[i].spec.addr;
+        auto k = m.devs[i].spec.keys.find("kind");
+        d.kind = k == m.devs[i].spec.keys.end() || k->second.empty() ? std::string("scripted") : lower(trim(k->second.back()));
+        if (i < m.st.devStat.size()) { d.xfers = m.st.devStat[i].xfers; d.nacks = m.st.devStat[i].nacks; d.last = m.st.devStat[i].last; }
+        if (i < m.st.dev.size())
+            for (const VirtualFieldNow& v : virtualDeviceNow(*m.devs[i].dev, m.st.dev[i], m.st.now)) {
+                DeviceFieldValue f;
+                f.name = v.name;
+                f.unit = v.unit;
+                f.generator = v.generator;
+                f.valid = v.valid;
+                f.value = v.value;
+                d.fields.push_back(f);
+            }
+        out.push_back(d);
+    }
+    return out;
+}
+
 uint8_t Simulator::csr(uint32_t addr) const {
     auto it = p_->st.csr.find(addr);
     return it == p_->st.csr.end() ? 0 : it->second;

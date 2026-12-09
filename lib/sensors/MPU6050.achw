@@ -1,0 +1,19 @@
+; AssemblyCore hardware description. Edited with the Hardware Designer (or by hand); `asmhw` generates the .inc and the environment file from it.
+
+[hardware]
+name = MPU6050
+
+[sensor MPU6050]
+description = InvenSense MPU-6050 gyroscope, +-250 dps range (131 LSB per dps). PWR_MGMT_1 (0x6B) starts at 0x40 (sleep)
+type = 陀螺儀
+unit = dps
+addr = 0x68
+id = 0x75:0x68
+field gyro_x = 0x43 s16be scale=0.00763
+field gyro_y = 0x45 s16be scale=0.00763
+field gyro_z = 0x47 s16be scale=0.00763
+gen gyro_x = sine amp=100 period=270000 + noise amp=1
+gen gyro_y = sine amp=50 period=540000 phase=135000 + noise amp=1
+gen gyro_z = noise amp=0.5
+init 0x6b = 0x40
+measure = continuous period=27000 ready=0x3a:0

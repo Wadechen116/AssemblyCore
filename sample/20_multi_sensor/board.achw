@@ -1,0 +1,178 @@
+; AssemblyCore hardware description. Edited with the Hardware Designer (or by hand); `asmhw` generates the .inc and the environment file from it.
+
+[hardware]
+name = multi_sensor_board
+description = three sensors on one I2C bus, one service id each
+
+[equ POLL_CLEAR_W1P]
+value = 0x01
+
+[equ POLL_ARM_W1P]
+value = 0x02
+
+[equ PERI_DONE]
+value = 0x01
+
+[equ PERI_ERROR_SET]
+value = 0x02
+
+[equ PERI_TIMER_START]
+value = 0x08
+
+[equ PERI_RESET]
+value = 0x04
+description = clear poll / error / done latches at the start of a service (spec 13.2)
+
+[csr POLL_MASK]
+addr = 0x300
+kind = value
+bind = poll_mask
+
+[csr POLL_CTRL]
+addr = 0x301
+kind = action
+bit0 = poll_clear
+bit1 = poll_arm
+role0 = poll_clear
+role1 = poll_arm
+
+[csr PERI_CTRL]
+addr = 0x302
+kind = action
+bit0 = done_set
+bit1 = error_set
+bit2 = service_reset
+bit3 = timer_start
+role3 = timer_start
+
+[csr PERI_TPER]
+description = timer period, 2 bytes (low, high)
+addr = 0x310
+kind = value
+bind = timer_period
+bytes = 2
+
+[csr PERI_TPER_H]
+addr = 0x311
+simulated = false
+kind = ram
+
+[csr GYRO_X_RAW_L]
+description = MPU6050 raw gyro X (low byte)
+addr = 0x120
+kind = ram
+
+[csr GYRO_X_RAW_H]
+addr = 0x121
+kind = ram
+
+[csr TEMP_Q4_L]
+description = TMP102 temperature in 0.0625 degC steps (low byte)
+addr = 0x130
+kind = ram
+
+[csr TEMP_Q4_H]
+addr = 0x131
+kind = ram
+
+[csr HDC_TEMP_RAW_L]
+description = HDC1080 raw temperature (low byte)
+addr = 0x140
+kind = ram
+
+[csr HDC_TEMP_RAW_H]
+addr = 0x141
+kind = ram
+
+[csr HDC_HUM_RAW_L]
+description = HDC1080 raw humidity (low byte)
+addr = 0x142
+kind = ram
+
+[csr HDC_HUM_RAW_H]
+addr = 0x143
+kind = ram
+
+[device mpu6050]
+description = virtual I2C module made from the sensor definition MPU6050
+addr = 0x68
+index = 1
+kind = virtual
+sensor = MPU6050
+gen gyro_x = fixed value=10
+gen gyro_y = fixed value=-5
+gen gyro_z = fixed value=0
+
+[device tmp102]
+description = virtual I2C module made from the sensor definition TMP102
+addr = 0x48
+index = 0
+kind = virtual
+sensor = TMP102
+gen temp = fixed value=25
+
+[device hdc1080]
+description = virtual I2C module made from the sensor definition HDC1080
+addr = 0x40
+index = 2
+kind = virtual
+sensor = HDC1080
+gen temp = fixed value=25
+gen hum = fixed value=50
+
+[sensor MPU6050]
+description = InvenSense MPU-6050 gyroscope, +-250 dps range (131 LSB per dps). PWR_MGMT_1 (0x6B) starts at 0x40 (sleep)
+type = 陀螺儀
+unit = dps
+addr = 0x68
+id = 0x75:0x68
+field gyro_x = 0x43 s16be scale=0.00763
+field gyro_y = 0x45 s16be scale=0.00763
+field gyro_z = 0x47 s16be scale=0.00763
+gen gyro_x = sine amp=100 period=270000 + noise amp=1
+gen gyro_y = sine amp=50 period=540000 phase=135000 + noise amp=1
+gen gyro_z = noise amp=0.5
+init 0x6b = 0x40
+measure = continuous period=27000 ready=0x3a:0
+
+[sensor TMP102]
+description = TI TMP102 temperature sensor: 12-bit value left-justified in 16 bits, 0.0625 degC per step, 4 conversions per second. The virtual module addresses bytes, so the temperature takes 0x00..0x01 and the configuration register is not modelled
+type = 溫度
+unit = degC
+addr = 0x48
+field temp = 0x00 s16be scale=0.00390625
+gen temp = ramp from=20 to=30 time=27000000 hold + noise amp=0.05
+measure = continuous period=6750000
+
+[sensor HDC1080]
+description = TI HDC1080 humidity and temperature: write pointer 0x00 to start both conversions, wait, read 4 bytes (temperature then humidity). The virtual module addresses bytes, so the 4 bytes sit at 0x00..0x03
+type = 濕度
+unit = %RH
+addr = 0x40
+id = 0xFE:0x54
+field hum = 0x02 u16be scale=0.00152587890625
+field temp = 0x00 u16be scale=0.0025177001953125 offset=-40 unit=degC
+gen hum = sine center=50 amp=10 period=13500000 + noise amp=0.3
+gen temp = sine center=25 amp=3 period=27000000 + noise amp=0.05
+measure = on_write 0x00 delay=405000
+
+[service SID_GYRO_RAW]
+id = 1
+len = 6
+wire = big
+description = MPU6050: X_hi X_lo Y_hi Y_lo Z_hi Z_lo
+
+[service SID_TEMP_RAW]
+id = 2
+len = 2
+wire = big
+description = TMP102 temperature register: hi lo
+
+[service SID_HUM_RAW]
+id = 3
+len = 4
+wire = big
+description = HDC1080: temp_hi temp_lo hum_hi hum_lo
+
+[sim]
+tie_order = main peri

@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 // The tab of a .acblk file: one program that can be looked at in two pages -- the blocks, or the assembler text they generate. A pair of
 // radio buttons at the top switches the page. Both pages show the same BlockSession, so a block selected on one is the line marked on the
 // other. (M2: looking only; editing arrives with the next milestone.)
@@ -9,6 +10,7 @@
 #include <QWidget>
 
 #include "app_context.h"
+#include "instr_params.h"
 #include "block_scene.h"
 #include "block_view.h"
 #include "blocks/block_session.h"
@@ -82,6 +84,9 @@ public:
     CustomBlockDialog* customDialog() const { return customDialog_; }
     QString errorText() const;                       // why the file could not be shown ("" if fine)
     QString infoText() const;
+    static QString noneText();                                // what the empty option of a list is called in the menus
+    void addHiddenChoices(QMenu& menu, const std::string& blockId);   // the optional lists of a block that are not drawn on it (see the .cpp)
+    static QPoint choiceMenuPosition(const QSize& menu, const QRect& part, const QRect& screen);   // where the menu of a part goes (never over the part)
     QMenu* choiceMenu() const { return choiceMenu_; }         // the menu of a closed choice while it is open (for tests)
     void jumpTo(const QString& kind);                         // "floating" / "raw" / "problems": select the next such block and show it (the counts of the status line are links)
     void selectBlock(const std::string& id, bool reveal = true);
@@ -98,6 +103,10 @@ public:
     void tidy();                                                          // every stack gets a place; nothing overlaps; the program is unchanged
     void undo() { if (scene_->dragging()) scene_->cancelDrag(); else session_.undo(); }       // (the Edit menu calls these)
     void redo() { session_.redo(); }
+
+    // "Set parameters..." on a block: the parameters of the instructions it makes (a component: of the instruction it is part of)
+    InstrParams instructionParamsOf(const std::string& blockId, std::string* title = nullptr) const;
+    void editInstructionParams(const std::string& blockId, const QPoint& globalPos);
 
 protected:
     bool eventFilter(QObject* o, QEvent* e) override;         // a click on the canvas closes an open editor, keeping what was typed
@@ -145,6 +154,7 @@ private:
     void beginTextEdit(const BlockScene::EditTarget& t);
     void applyFieldValue(const BlockScene::EditTarget& t, const QString& text);
     QMenu* choiceMenu_ = nullptr;
+    void popupChoiceMenu(QMenu* menu, const QRect& part);
     void refreshExecution(const SimUpdate* update = nullptr);     // the blocks of the lines Main and Peri are executing get one colour each; heat, flash and values on top
     void rebuildPcMap();                                     // which block made the instruction at each pc (while the debugged program is what the blocks generate)
 public:

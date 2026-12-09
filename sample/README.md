@@ -28,10 +28,18 @@ ctest -R sample_projects                         # 在 CMake 建置目錄中（�
 | `14_main_peri_sim` | **Main + Peri 兩段程式一起跑**：Peri 由自己的 Timer 觸發、I2C 讀感測器、發佈到結果槽；Main 取用後等 Frame Timing 消隱視窗才提交；附 `.simparams`，給「模擬器」頁面調參數看差異 | 成功，零警告 |
 | `12_block_files` | **積木 B0**：`.acblk` 檔（程式的積木模型）、`asmblk` 轉換、文字⇄積木往返保證（圖形編輯器在 B1） | 成功，零警告 |
 | `10_multi_file` | 專案含多個來源檔（`shared.inc` + Main 檔 + Peri 檔）：專案樹、跨檔重新命名／找參照／跳轉 | 成功，零警告 |
+| `15_eeprom_images` | 測試用的 EEPROM 燒錄檔（範例 14 的正確與故意寫壞的版本）：反組譯檢查、驗證燒錄檔 | （沒有專案） |
+| `16_error_showcase` | **故意出錯，一次呈現各類問題**：建置警告、解碼 A／B（附改壞的燒錄檔，`debug_eeprom` 指定）、執行錯誤 B／C，在問題面板、編輯器、Decoder 面板同時看到 | 成功（有 4 個警告），除錯時有解碼問題與執行錯誤 |
+| `17_alu_busy` | **ALU 一直在忙**：不會結束的迴圈，每圈 9 次 ALU 運算（INC／ADD／SUB／MUL／XOR／AND／SHR／SHL／CMP），其餘幾乎都是進出 ALU 的 MOV；附 `.simparams`，在「模擬器」頁的架構圖上看 ALU 被頻繁使用 | 成功，零警告 |
+| `18_tmp102_temperature` | **溫度 sensor（TMP102）**，樣式 P-A：Peri 定期讀資料暫存器；Main 交換位元組、`SHR 4 signed` 換成 0.0625 °C 一格；裝置是用 sensor 定義做成的**虛擬 I2C 模組**，數值固定以便手算 | 成功，零警告 |
+| `19_hdc1080_humidity` | **濕度 sensor（HDC1080）**，樣式 P-C：寫指標觸發量測、計時器分 4 段等 15 ms（一段最長約 4.85 ms）、`addrlen=0` 的寫入與 `ext=[]` 的讀取 | 成功，零警告 |
+| `20_multi_sensor` | **三顆 sensor 同一條 bus**（MPU6050、TMP102、HDC1080）：三個 service id、Main 依 id 分派、結果槽只有一筆時 Peri 怎麼避免掉資料（`slot.overrun`） | 成功，零警告 |
+| `21_sensor_watch` | **看得到 sensor 在動**：範例 20 的程式，產生器改成正弦、斜坡、雜訊，專案預設模擬速度每秒 100,000 週期（`.simparams`）；按 F5 在 ISA Top 看三張裝置卡片的數值變化與連線閃爍；情境檢查順序與數值範圍 | 成功，零警告 |
 
 `common/defs.inc` 是共用的定義檔（CSR 位址是**範例值**，規格只給名稱，不給編號），各專案用 `include_dir = ../common` 引入。
 
 `.acproj` 內的 `sample_expect`、`sample_errors`、`sample_models` 只給 `check_samples.py` 讀；IDE 會原樣保留這些未知的鍵。
+`debug_eeprom = 檔案` 是 IDE 的專案設定：除錯時解碼器從這份燒錄檔讀指令（旁邊要有同名的 `.eeprom.json`），而不是建置產生的燒錄檔。
 
 ## IDE 功能 ↔ 在哪個範例測試
 
@@ -58,8 +66,12 @@ ctest -R sample_projects                         # 在 CMake 建置目錄中（�
 | 事件記錄（篩選、跳轉、匯出文字／CSV／VCD） | `02`、`05` | Events 面板；匯出 VCD 用波形檢視器開 |
 | 環境檔編輯（Debug → Edit Environment File…） | `02`、`08` | 改 `[device]` 的暫存器值、NACK 注入 |
 | fault 顯示與清除 | `08` | 見該專案 README |
+| 解碼 A／B 與執行錯誤 A／B／C：問題面板「類別」欄、編輯器波浪線、Decoder 面板顏色與標記 | `16` | 開啟專案按 F5，見該專案 README |
+| 從燒錄檔除錯（除錯 →「從 EEPROM 映像除錯…」，或專案 `debug_eeprom =`） | `16`、`15` | `16` 開啟專案就自動載入改壞的燒錄檔 |
 | 失控保護（週期／牆上時間上限） | `01` | 把 `done: JMP done` 改成真的無窮迴圈（例如 `JMP start` 且不碰 halt） |
 | 硬體設計器（元件樹、屬性表單、問題清單、產生檔預覽、Adopt） | `11` | 見該專案 README |
+| Sensor 定義、虛擬 I2C 模組（`kind = virtual`、`sensor =`、裝置覆蓋定義的產生器） | `18`、`19`、`20` | 設計器的 **Sensor definitions** 與 I2C 裝置；改 `gen` 後重跑情境 |
+| 多個 service 的分派、W510／W517、結果槽掉資料（`slot.overrun`） | `20` | 見該專案 README「試試看」 |
 | 中英文介面切換（View → Language） | 任一 | 切換後專案與中斷點保留 |
 | 事件（Peri／Main handler）的單步與 `main.in_handler` 訊號 | `05` | 在 `on_frame` 設中斷點，Debug 時注入事件 |
 

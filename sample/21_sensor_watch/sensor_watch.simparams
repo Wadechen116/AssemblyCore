@@ -1,0 +1,8 @@
+; 模擬器的硬體參數：只列出與初始值（規劃值）不同的項目。
+; 每個參數上方的註解說明它的用途；註解在每次存檔時重新寫入。
+; 在 FPGA 上量測之後：KEY.status = measured（或 confirmed）　KEY.note = 量測方式
+[params]
+; IDE 讓模擬器以真實時間每秒幾個 ISA 週期執行（只影響畫面跑多快，不影響程式的行為與時間）
+; (單位： ISA cycles per second; 初始值： 1000; 範圍： 0 .. 1000000000)
+sim.speed = 100000
+sim.speed.note = 範例 21：每秒 10 萬週期，按 F5 約 1.2 秒後第一次讀 sensor，一輪約 15 秒（README）

@@ -3,6 +3,9 @@
 #include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QFileDialog>
+#include <QMessageBox>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -64,8 +67,22 @@ QStringList deviceKinds() {
 }
 
 const char* const kRoleNames[] = {"", "timer_start", "timer_clear", "poll_arm", "poll_clear"};
+// The row types of a device's table, per kind (docs/SIM.md section 4 scripted, 4b virtual). Other kinds get the scripted list; a type a
+// list does not have is still shown (and kept) as it is.
 const char* const kDevKeyTypes[] = {"reg", "regseq", "block", "default", "nack", "write_nack", "extra_cycles"};
-bool keyHasAddress(const QString& type) { return type == "reg" || type == "regseq" || type == "block"; }
+const char* const kVirtualKeyTypes[] = {"init", "readonly", "w1c", "default", "autoinc", "field", "gen", "seed", "measure", "fault", "extra_cycles"};
+QStringList devKeyTypes(const std::string& kind) {
+    QStringList l;
+    if (kind == "virtual") for (const char* k : kVirtualKeyTypes) l << k;
+    else for (const char* k : kDevKeyTypes) l << k;
+    return l;
+}
+// The types whose key carries a second word (the "Register / name" column): an address, a field name or a fault kind.
+// The formats of a sensor field (docs/SIM.md 4b).
+const char* const kFieldFormats[] = {"u8", "s8", "u16be", "s16be", "u16le", "s16le", "u24be", "s24be", "u24le", "s24le", "u32be", "s32be", "u32le", "s32le"};
+bool keyHasAddress(const QString& type) {
+    return type == "reg" || type == "regseq" || type == "block" || type == "init" || type == "readonly" || type == "w1c" || type == "field" || type == "gen" || type == "fault";
+}
 
 }  // namespace
 
@@ -121,6 +138,8 @@ void HardwareDesigner::build() {
     auto* menu = new QMenu(add);
     menu->addAction(tr("CSR register"), this, [this] { addComponent("csr"); });
     menu->addAction(tr("I2C device"), this, [this] { addComponent("device"); });
+    menu->addAction(tr("Sensor definition"), this, [this] { addComponent("sensor"); });
+    menu->addAction(tr("Sensor definition from file..."), this, [this] { importSensorAsk(); });
     menu->addAction(tr("Service"), this, [this] { addComponent("service"); });
     menu->addAction(tr("Constant"), this, [this] { addComponent("const"); });
     menu->addAction(tr("Named value (.equ)"), this, [this] { addComponent("equ"); });
@@ -149,6 +168,7 @@ void HardwareDesigner::build() {
     pageCsr_ = pages_->addWidget(buildCsr());
     pageDevice_ = pages_->addWidget(buildDevice());
     pageService_ = pages_->addWidget(buildService());
+    pageSensor_ = pages_->addWidget(buildSensor());
     pageEnv_ = pages_->addWidget(buildEnv());
     pageRaw_ = pages_->addWidget(buildRaw());
     pageProfile_ = pages_->addWidget(buildProfile());
@@ -408,6 +428,7 @@ QWidget* HardwareDesigner::buildDevice() {
     dIndex_->addItem(tr("(not in the DeviceMap)"), -1);
     for (int i = 0; i < 8; i++) dIndex_->addItem(tr("DeviceMap entry %1").arg(i), i);
     dKind_ = new QComboBox;
+    dKind_->setObjectName("hwDKind");
     dKind_->addItems(deviceKinds());
     dSim_ = new QCheckBox(tr("Simulate this device (untick: the DeviceMap entry exists for the assembler, the simulator answers NACK)"));
     dDesc_ = new QLineEdit;
@@ -416,6 +437,11 @@ QWidget* HardwareDesigner::buildDevice() {
     f->addRow(tr("I2C address (7 bit)"), dAddr_);
     f->addRow(tr("DeviceMap"), dIndex_);
     f->addRow(tr("Kind"), dKind_);
+    dSensor_ = new QComboBox;
+    dSensor_->setObjectName("hwDSensor");
+    dSensor_->setToolTip(tr("The sensor this device is. A virtual device takes its fields, generators and identity register from the definition (rows of its own "
+                            "win); every device gets register names DEVICE_FIELD in the generated definitions."));
+    f->addRow(tr("Sensor definition"), dSensor_);
     f->addRow(QString(), dSim_);
     f->addRow(tr("Description"), dDesc_);
     auto* help = new QLabel(tr("What the device returns (the simulator's scripted device):\n"
@@ -425,9 +451,20 @@ QWidget* HardwareDesigner::buildDevice() {
                                "default, nack, write_nack, extra_cycles: whole-device behaviour"));
     help->setWordWrap(true);
     v->addWidget(help);
+    auto* vhelp = new QLabel(tr("Virtual I2C module (made-up values; docs/SIM.md section 4b):\n"
+                                "init A = b0 b1 ...  register contents; readonly A / w1c A = bit mask\n"
+                                "field NAME = A s16be scale=0.01 unit=C  where a value sits and how it is coded\n"
+                                "gen NAME = fixed | ramp | sine | noise | random | table ... (terms joined with +)\n"
+                                "measure = continuous period=N | on_write A delay=N, with ready=A:bit\n"
+                                "fault nack_every / stuck / jump; seed, autoinc, default, extra_cycles"));
+    vhelp->setObjectName("hwVirtualHelp");
+    vhelp->setWordWrap(true);
+    v->addWidget(vhelp);
+    dHelp_ = help;
+    dVirtualHelp_ = vhelp;
     dRegs_ = new QTableWidget(0, 3);
     dRegs_->setObjectName("hwRegs");
-    dRegs_->setHorizontalHeaderLabels({tr("Type"), tr("Register"), tr("Values")});
+    dRegs_->setHorizontalHeaderLabels({tr("Type"), tr("Register / name"), tr("Values")});
     dRegs_->horizontalHeader()->setStretchLastSection(true);
     dRegs_->setColumnWidth(0, 130);
     dRegs_->setColumnWidth(1, 90);
@@ -456,11 +493,12 @@ QWidget* HardwareDesigner::buildDevice() {
         }
         edited();
     };
-    auto addRow = [this, store](const QString& type, const QString& addr, const QString& values) {
+    auto addRow = [this, store, cur](const QString& type, const QString& addr, const QString& values) {
         const int r = dRegs_->rowCount();
         dRegs_->insertRow(r);
         auto* c = new QComboBox;
-        for (const char* k : kDevKeyTypes) c->addItem(k);
+        c->addItems(devKeyTypes(cur() ? cur()->kind : std::string("scripted")));
+        if (c->findText(type) < 0) c->addItem(type);    // not a type of this kind: kept as it is, never silently changed
         c->setCurrentText(type);
         dRegs_->setCellWidget(r, 0, c);
         auto* a = new QTableWidgetItem(addr);
@@ -475,17 +513,263 @@ QWidget* HardwareDesigner::buildDevice() {
         });
     };
     connect(dRegs_, &QTableWidget::itemChanged, this, [store](QTableWidgetItem*) { store(); });
-    connect(addReg, &QPushButton::clicked, this, [this, addRow, store] { if (loading_) return; addRow("reg", "0x00", "0x00"); store(); });
+    connect(addReg, &QPushButton::clicked, this, [this, addRow, store, cur] {
+        if (loading_) return;
+        if (cur() && cur()->kind == "virtual") addRow("init", "0x00", "0x00");
+        else addRow("reg", "0x00", "0x00");
+        store();
+    });
     connect(delReg, &QPushButton::clicked, this, [this, store] { if (loading_) return; int r = dRegs_->currentRow(); if (r >= 0) { dRegs_->removeRow(r); store(); } });
     connect(dName_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->name = s(t.trimmed()); edited(); });
     connect(dSymbol_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->symbol = s(t.trimmed()); edited(); });
     connect(dDesc_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->description = s(t); edited(); });
     connect(dAddr_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; long long a; cur()->addr = parseNumber(t, a) ? (int)a : -1; edited(); });
     connect(dIndex_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, cur](int) { if (loading_ || !cur()) return; cur()->index = dIndex_->currentData().toInt(); edited(); });
-    connect(dKind_, &QComboBox::currentTextChanged, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->kind = s(t); edited(); });
+    connect(dKind_, &QComboBox::currentTextChanged, this, [this, cur](const QString& t) {
+        if (loading_ || !cur()) return;
+        cur()->kind = s(t);
+        edited();
+        load(current());                                  // the row types and the help follow the kind
+    });
     connect(dSim_, &QCheckBox::toggled, this, [this, cur](bool on) { if (loading_ || !cur()) return; cur()->simulated = on; edited(); });
+    connect(dSensor_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, cur](int) {
+        if (loading_ || !cur()) return;
+        cur()->sensor = s(dSensor_->currentData().toString());
+        if (const asmcore::HwSensor* sn = hw_.findSensor(cur()->sensor))         // the definition's default address
+            if (sn->addr >= 0) { cur()->addr = sn->addr; dAddr_->setText(hex(sn->addr, 2)); }
+        edited();
+    });
     addRowFn_ = addRow;                                  // load() fills the table with it
     return w;
+}
+
+QWidget* HardwareDesigner::buildSensor() {
+    auto* w = new QWidget;
+    auto* v = new QVBoxLayout(w);
+    auto* f = new QFormLayout;
+    v->addLayout(f);
+    snName_ = new QLineEdit;
+    snName_->setObjectName("hwSnName");
+    snType_ = new QComboBox;
+    snType_->setObjectName("hwSnType");
+    snType_->setEditable(true);
+    snType_->addItems({tr("Gyroscope"), tr("Accelerometer"), tr("Temperature"), tr("Humidity"), tr("Pressure"), tr("Light"), tr("Distance"), tr("Magnetometer")});
+    snUnit_ = new QLineEdit;
+    snUnit_->setObjectName("hwSnUnit");
+    snUnit_->setPlaceholderText(tr("e.g. dps, degC, %RH (no spaces)"));
+    snAddr_ = new QLineEdit;
+    snAddr_->setObjectName("hwSnAddr");
+    snAddr_->setPlaceholderText(tr("0x00 .. 0x7F (optional)"));
+    snIdReg_ = new QLineEdit;
+    snIdReg_->setObjectName("hwSnIdReg");
+    snIdReg_->setPlaceholderText(tr("register (optional)"));
+    snIdValue_ = new QLineEdit;
+    snIdValue_->setObjectName("hwSnIdValue");
+    snIdValue_->setPlaceholderText(tr("value it reads"));
+    auto* idRow = new QHBoxLayout;
+    idRow->addWidget(snIdReg_);
+    idRow->addWidget(new QLabel(":"));
+    idRow->addWidget(snIdValue_);
+    snDesc_ = new QLineEdit;
+    f->addRow(tr("Name"), snName_);
+    f->addRow(tr("Type"), snType_);
+    f->addRow(tr("Output unit"), snUnit_);
+    f->addRow(tr("Default I2C address"), snAddr_);
+    f->addRow(tr("Identity register (WHO_AM_I)"), idRow);
+    f->addRow(tr("Description"), snDesc_);
+    auto* help = new QLabel(tr("A sensor you define (there is no built-in list; lib/sensors has examples). Fields: where each value sits, how it is coded and its unit "
+                               "(empty = the output unit); the value = raw x scale + offset. The default generator is what a virtual I2C module made from this "
+                               "definition produces (docs/SIM.md section 4b). A device that names this definition gets register names DEVICE_FIELD."));
+    help->setWordWrap(true);
+    v->addWidget(help);
+    snFields_ = new QTableWidget(0, 7);
+    snFields_->setObjectName("hwSnFields");
+    snFields_->setHorizontalHeaderLabels({tr("Field"), tr("Register"), tr("Format"), tr("Scale"), tr("Offset"), tr("Unit"), tr("Default generator")});
+    snFields_->horizontalHeader()->setStretchLastSection(true);
+    snFields_->verticalHeader()->hide();
+    v->addWidget(snFields_, 1);
+    auto* bar = new QHBoxLayout;
+    auto* addF = new QPushButton(tr("Add field"));
+    addF->setObjectName("hwSnFieldAdd");
+    auto* delF = new QPushButton(tr("Remove field"));
+    auto* exp = new QPushButton(tr("Export to lib/sensors..."));
+    exp->setObjectName("hwSnExport");
+    exp->setToolTip(tr("Writes NAME.achw (this definition) and NAME.inc (its register names) into a folder, by default lib/sensors"));
+    bar->addWidget(addF);
+    bar->addWidget(delF);
+    bar->addStretch(1);
+    bar->addWidget(exp);
+    v->addLayout(bar);
+    auto* kl = new QLabel(tr("Other keys for the virtual I2C module, one per line (measure = ..., init A = ..., readonly A = ..., w1c A = ..., default, autoinc, seed):"));
+    kl->setWordWrap(true);
+    v->addWidget(kl);
+    snKeys_ = new QPlainTextEdit;
+    snKeys_->setObjectName("hwSnKeys");
+    snKeys_->setMaximumHeight(80);
+    v->addWidget(snKeys_);
+
+    auto cur = [this]() -> asmcore::HwSensor* { Sel c = current(); return c.kind == Kind::Sensor && c.index >= 0 ? &hw_.sensors[c.index] : nullptr; };
+    auto text = [this](int r, int col) { return snFields_->item(r, col) ? snFields_->item(r, col)->text().trimmed() : QString(); };
+    auto store = [this, cur, text] {
+        if (loading_ || !cur()) return;
+        cur()->fields.clear();
+        for (int r = 0; r < snFields_->rowCount(); r++) {
+            asmcore::HwSensorField fl;
+            fl.name = s(text(r, 0));
+            long long a = 0;
+            fl.reg = parseNumber(text(r, 1), a) ? (int)a : -1;
+            if (auto* c = qobject_cast<QComboBox*>(snFields_->cellWidget(r, 2))) fl.format = s(c->currentText());
+            fl.scale = s(text(r, 3));
+            fl.offset = s(text(r, 4));
+            fl.unit = s(text(r, 5));
+            fl.gen = s(text(r, 6));
+            cur()->fields.push_back(fl);
+        }
+        edited();
+    };
+    connect(snFields_, &QTableWidget::itemChanged, this, [store](QTableWidgetItem*) { store(); });
+    connect(addF, &QPushButton::clicked, this, [this, cur] {
+        if (loading_ || !cur()) return;
+        asmcore::HwSensorField fl;
+        fl.name = "value" + std::to_string(cur()->fields.size() + 1);
+        fl.format = "u16be";
+        cur()->fields.push_back(fl);
+        loadSensorFields(*cur());
+        edited();
+    });
+    connect(delF, &QPushButton::clicked, this, [this, cur] {
+        const int r = snFields_->currentRow();
+        if (loading_ || !cur() || r < 0 || r >= (int)cur()->fields.size()) return;
+        cur()->fields.erase(cur()->fields.begin() + r);
+        loadSensorFields(*cur());
+        edited();
+    });
+    connect(exp, &QPushButton::clicked, this, [this] { exportSensorAsk(); });
+    connect(snName_, &QLineEdit::textEdited, this, [this, cur](const QString& t) {
+        if (loading_ || !cur()) return;
+        const std::string old = cur()->name, now = s(t.trimmed());
+        for (auto& d : hw_.devices) if (d.sensor == old) d.sensor = now;        // the devices that name it follow
+        cur()->name = now;
+        edited();
+    });
+    connect(snType_, &QComboBox::editTextChanged, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->type = s(t.trimmed()); edited(); });
+    connect(snUnit_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->unit = s(t.trimmed()); edited(); });
+    connect(snDesc_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->description = s(t); edited(); });
+    connect(snAddr_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; long long a; cur()->addr = parseNumber(t, a) ? (int)a : -1; edited(); });
+    auto idEdit = [this, cur] {
+        if (loading_ || !cur()) return;
+        long long r = 0, v2 = 0;
+        const bool hasReg = parseNumber(snIdReg_->text(), r);
+        cur()->idReg = hasReg ? (int)r : -1;
+        cur()->idValue = hasReg ? (parseNumber(snIdValue_->text(), v2) ? (int)v2 : 0) : -1;
+        edited();
+    };
+    connect(snIdReg_, &QLineEdit::textEdited, this, idEdit);
+    connect(snIdValue_, &QLineEdit::textEdited, this, idEdit);
+    connect(snKeys_, &QPlainTextEdit::textChanged, this, [this, cur] {
+        if (loading_ || !cur()) return;
+        cur()->keys.clear();
+        for (const QString& line : snKeys_->toPlainText().split('\n')) {
+            const int eq = line.indexOf('=');
+            if (eq < 0) continue;
+            cur()->keys.push_back({s(line.left(eq).trimmed().toLower()), s(line.mid(eq + 1).trimmed())});
+        }
+        edited();
+    });
+    return w;
+}
+
+void HardwareDesigner::loadSensorFields(const asmcore::HwSensor& sn) {
+    const bool was = loading_;
+    loading_ = true;
+    snFields_->blockSignals(true);
+    snFields_->setRowCount(0);
+    for (const asmcore::HwSensorField& fl : sn.fields) {
+        const int r = snFields_->rowCount();
+        snFields_->insertRow(r);
+        snFields_->setItem(r, 0, new QTableWidgetItem(q(fl.name)));
+        snFields_->setItem(r, 1, new QTableWidgetItem(fl.reg >= 0 ? hex(fl.reg, fl.reg > 0xFF ? 4 : 2) : QString()));
+        auto* c = new QComboBox;
+        for (const char* x : kFieldFormats) c->addItem(x);
+        if (c->findText(q(fl.format)) < 0) c->addItem(q(fl.format));          // kept as it is; the problems list says what is wrong
+        c->setCurrentText(q(fl.format));
+        snFields_->setCellWidget(r, 2, c);
+        connect(c, &QComboBox::currentTextChanged, this, [this, c](const QString& t) {
+            Sel cs = current();
+            if (loading_ || cs.kind != Kind::Sensor || cs.index < 0) return;
+            for (int row = 0; row < snFields_->rowCount(); row++)
+                if (snFields_->cellWidget(row, 2) == c && row < (int)hw_.sensors[cs.index].fields.size()) hw_.sensors[cs.index].fields[row].format = s(t);
+            edited();
+        });
+        snFields_->setItem(r, 3, new QTableWidgetItem(q(fl.scale)));
+        snFields_->setItem(r, 4, new QTableWidgetItem(q(fl.offset)));
+        snFields_->setItem(r, 5, new QTableWidgetItem(q(fl.unit)));
+        snFields_->setItem(r, 6, new QTableWidgetItem(q(fl.gen)));
+    }
+    snFields_->resizeColumnsToContents();
+    snFields_->blockSignals(false);
+    loading_ = was;
+}
+
+QString HardwareDesigner::sensorLibrary() const {
+    return q(findSensorLibrary(*ctx_.workspace.fileSystem(), s(QCoreApplication::applicationDirPath())));
+}
+
+bool HardwareDesigner::importSensorFile(const QString& path, QStringList* replaced, QString* error) {
+    if (!loaded_) return false;
+    std::vector<asmcore::HwSensor> in;
+    std::vector<std::string> errs;
+    if (!readSensorFile(*ctx_.workspace.fileSystem(), s(path), in, errs)) {
+        if (error) *error = q(errs.empty() ? std::string() : errs[0]);
+        return false;
+    }
+    const std::vector<std::string> rep = mergeSensors(hw_, in);
+    if (replaced) for (auto& n : rep) *replaced << q(n);
+    int idx = 0;
+    for (size_t i = 0; i < hw_.sensors.size(); i++) if (hw_.sensors[i].name == in.back().name) idx = (int)i;
+    fillTree({Kind::Sensor, idx});
+    refresh();
+    return true;
+}
+
+bool HardwareDesigner::exportSensorTo(const QString& name, const QString& dir, QString* error) {
+    const asmcore::HwSensor* sn = hw_.findSensor(s(name));
+    if (!sn) { if (error) *error = tr("There is no sensor definition called %1").arg(name); return false; }
+    std::string e;
+    if (!exportSensor(*ctx_.workspace.fileSystem(), s(dir), *sn, e)) { if (error) *error = q(e); return false; }
+    return true;
+}
+
+void HardwareDesigner::importSensorAsk() {
+    if (!loaded_) return;
+    const QString path = QFileDialog::getOpenFileName(this, tr("Import sensor definition"), sensorLibrary(), tr("Hardware description (*.achw)"));
+    if (path.isEmpty()) return;
+    std::vector<asmcore::HwSensor> in;
+    std::vector<std::string> errs;
+    if (!readSensorFile(*ctx_.workspace.fileSystem(), s(path), in, errs)) {
+        QMessageBox::warning(this, tr("Import sensor definition"), q(errs.empty() ? std::string() : errs[0]));
+        return;
+    }
+    QStringList clash;
+    for (auto& x : in) if (hw_.findSensor(x.name)) clash << q(x.name);
+    if (!clash.isEmpty() && QMessageBox::question(this, tr("Import sensor definition"),
+                                                  tr("This description already has %1. Replace it with the imported definition?").arg(clash.join(", "))) != QMessageBox::Yes)
+        return;
+    QString err;
+    if (!importSensorFile(path, nullptr, &err)) QMessageBox::warning(this, tr("Import sensor definition"), err);
+}
+
+void HardwareDesigner::exportSensorAsk() {
+    Sel c = current();
+    if (c.kind != Kind::Sensor || c.index < 0) return;
+    const QString name = q(hw_.sensors[c.index].name);
+    const QString dir = QFileDialog::getExistingDirectory(this, tr("Export sensor definition"), sensorLibrary());
+    if (dir.isEmpty()) return;
+    if (QFileInfo::exists(dir + "/" + name + ".achw") &&
+        QMessageBox::question(this, tr("Export sensor definition"), tr("%1.achw already exists in this folder. Replace it?").arg(name)) != QMessageBox::Yes)
+        return;
+    QString err;
+    if (!exportSensorTo(name, dir, &err)) QMessageBox::warning(this, tr("Export sensor definition"), err);
 }
 
 QWidget* HardwareDesigner::buildService() {
@@ -790,6 +1074,7 @@ QString HardwareDesigner::labelFor(Kind k, int i) const {
             return q(d.name) + "  " + hex(d.addr, 2) + (d.index >= 0 ? tr("  - DeviceMap %1").arg(d.index) : QString());
         }
         case Kind::Service: return q(hw_.services[i].name) + tr("  id %1").arg(hw_.services[i].id);
+        case Kind::Sensor: return q(hw_.sensors[i].name) + (hw_.sensors[i].type.empty() ? QString() : "  (" + q(hw_.sensors[i].type) + ")");
         case Kind::Env: return q(hw_.env[i].kind) + (hw_.env[i].name.empty() ? QString() : " " + q(hw_.env[i].name));
         default: return QString();
     }
@@ -826,6 +1111,8 @@ void HardwareDesigner::fillTree(const Sel& keep) {
     for (size_t i = 0; i < hw_.csrs.size(); i++) leaf(gr, Kind::Csr, (int)i);
     QTreeWidgetItem* gd = group(tr("I2C devices"));
     for (size_t i = 0; i < hw_.devices.size(); i++) leaf(gd, Kind::Device, (int)i);
+    QTreeWidgetItem* gn = group(tr("Sensor definitions"));
+    for (size_t i = 0; i < hw_.sensors.size(); i++) leaf(gn, Kind::Sensor, (int)i);
     QTreeWidgetItem* gs = group(tr("Services"));
     for (size_t i = 0; i < hw_.services.size(); i++) leaf(gs, Kind::Service, (int)i);
     QTreeWidgetItem* ge = group(tr("Simulator environment"));
@@ -943,6 +1230,11 @@ void HardwareDesigner::load(const Sel& c) {
             dKind_->setCurrentText(q(d.kind));
             dSim_->setChecked(d.simulated);
             dDesc_->setText(q(d.description));
+            dSensor_->clear();
+            dSensor_->addItem(tr("(none)"), QString());
+            for (auto& sn : hw_.sensors) dSensor_->addItem(q(sn.name) + (sn.type.empty() ? QString() : "  (" + q(sn.type) + ")"), q(sn.name));
+            if (!d.sensor.empty() && dSensor_->findData(q(d.sensor)) < 0) dSensor_->addItem(q(d.sensor) + tr("  (not defined)"), q(d.sensor));
+            dSensor_->setCurrentIndex(std::max(0, dSensor_->findData(q(d.sensor))));
             dRegs_->blockSignals(true);
             dRegs_->setRowCount(0);
             for (auto& kv : d.keys) {
@@ -952,7 +1244,25 @@ void HardwareDesigner::load(const Sel& c) {
                 addRowFn_(type, sp < 0 ? QString() : key.mid(sp + 1), q(kv.second));
             }
             dRegs_->blockSignals(false);
+            dHelp_->setVisible(d.kind != "virtual");
+            dVirtualHelp_->setVisible(d.kind == "virtual");
             pages_->setCurrentIndex(pageDevice_);
+            break;
+        }
+        case Kind::Sensor: {
+            const asmcore::HwSensor& sn = hw_.sensors[c.index];
+            snName_->setText(q(sn.name));
+            snType_->setEditText(q(sn.type));
+            snUnit_->setText(q(sn.unit));
+            snAddr_->setText(sn.addr >= 0 ? hex(sn.addr, 2) : QString());
+            snIdReg_->setText(sn.idReg >= 0 ? hex(sn.idReg, sn.idReg > 0xFF ? 4 : 2) : QString());
+            snIdValue_->setText(sn.idReg >= 0 && sn.idValue >= 0 ? hex(sn.idValue, 2) : QString());
+            snDesc_->setText(q(sn.description));
+            loadSensorFields(sn);
+            QString keys;
+            for (auto& kv : sn.keys) keys += q(kv.first) + " = " + q(kv.second) + "\n";
+            snKeys_->setPlainText(keys);
+            pages_->setCurrentIndex(pageSensor_);
             break;
         }
         case Kind::Service: {
@@ -1053,6 +1363,7 @@ QString HardwareDesigner::uniqueName(const QString& base) const {
         for (auto& e : hw_.csrs) if (e.name == x) return true;
         for (auto& e : hw_.devices) if (e.name == x || e.symbol == x) return true;
         for (auto& e : hw_.services) if (e.name == x) return true;
+        for (auto& e : hw_.sensors) if (e.name == x) return true;
         return false;
     };
     if (!used(base)) return base;
@@ -1088,6 +1399,17 @@ QString HardwareDesigner::addComponent(const QString& kind) {
         d.symbol = "DEV_" + QString::fromStdString(d.name).toUpper().toStdString();
         hw_.devices.push_back(d);
         select = {Kind::Device, (int)hw_.devices.size() - 1};
+    } else if (kind == "sensor") {
+        asmcore::HwSensor sn;
+        name = uniqueName("NEW_SENSOR");
+        sn.name = s(name);
+        sn.type = s(tr("Temperature"));
+        asmcore::HwSensorField fl;
+        fl.name = "value";
+        fl.format = "u16be";
+        sn.fields.push_back(fl);
+        hw_.sensors.push_back(sn);
+        select = {Kind::Sensor, (int)hw_.sensors.size() - 1};
     } else if (kind == "service") {
         asmcore::HwService sv;
         name = uniqueName("NEW_SERVICE");
@@ -1135,6 +1457,7 @@ void HardwareDesigner::removeCurrent() {
         case Kind::Csr: erase(hw_.csrs); break;
         case Kind::Device: erase(hw_.devices); break;
         case Kind::Service: erase(hw_.services); break;
+        case Kind::Sensor: erase(hw_.sensors); break;
         case Kind::Env: erase(hw_.env); break;
         default: return;
     }
@@ -1150,6 +1473,7 @@ bool HardwareDesigner::select(const QString& kind, const QString& name) {
     if (kind == "csr") { k = Kind::Csr; idx = find(hw_.csrs); }
     else if (kind == "device") { k = Kind::Device; idx = find(hw_.devices); }
     else if (kind == "service") { k = Kind::Service; idx = find(hw_.services); }
+    else if (kind == "sensor") { k = Kind::Sensor; idx = find(hw_.sensors); }
     else if (kind == "const") { k = Kind::Const; idx = find(hw_.consts); }
     else if (kind == "equ") { k = Kind::Equ; idx = find(hw_.equs); }
     if (idx < 0) return false;
@@ -1171,6 +1495,8 @@ void HardwareDesigner::showProblemTarget(int row) {
     if (paren >= 0) name = name.left(paren);
     const int bit = name.indexOf(" bit ");
     if (bit >= 0) name = name.left(bit);
+    const int field = name.indexOf(" field ");
+    if (field >= 0) name = name.left(field);
     select(where.left(sp), name);
 }
 

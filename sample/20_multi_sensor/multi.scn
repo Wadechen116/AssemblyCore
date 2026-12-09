@@ -1,0 +1,20 @@
+; Scenario for 20_multi_sensor: three services through the one result slot, each checked against the hand-computed value
+run until slot.valid max 40000000
+expect slot.service_id == 1 :: first the gyroscope (SID_GYRO_RAW)
+expect slot[0] == 0x05 && slot[1] == 0x1F :: gyro X 10 dps = round(10 / 0.00763) = 1311 = 0x051F, high byte first
+run until csr[0x120] == 0x1F max 40000000
+expect csr[0x120] == 0x1F && csr[0x121] == 0x05 :: gyro X committed little-endian
+run until slot.valid max 40000000
+expect slot.service_id == 2 :: then the temperature (SID_TEMP_RAW)
+expect slot[0] == 0x19 && slot[1] == 0x00 :: 25 degC = 0x1900
+run until csr[0x130] == 0x90 max 40000000
+expect csr[0x130] == 0x90 && csr[0x131] == 0x01 :: 0x1900 >> 4 = 400 = 25.0 degC in 0.0625 degC steps
+run until slot.valid max 80000000
+expect slot.service_id == 3 :: then the humidity sensor (SID_HUM_RAW)
+expect slot[0] == 0x64 && slot[1] == 0xD9 && slot[2] == 0x80 && slot[3] == 0x00 :: 25 degC = 0x64D9, 50 %RH = 0x8000
+run until csr[0x143] == 0x80 max 40000000
+expect csr[0x140] == 0xD9 && csr[0x141] == 0x64 && csr[0x142] == 0x00 && csr[0x143] == 0x80
+run until slot.valid max 80000000
+expect slot.service_id == 1 :: and round again, starting with the gyroscope
+expect slot.overrun == 0 :: no result was dropped: Peri rests long enough after each publish
+expect peri.error == 0 :: the gyroscope's ready bit came before the timeout

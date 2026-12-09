@@ -1,0 +1,16 @@
+; AssemblyCore hardware description. Edited with the Hardware Designer (or by hand); `asmhw` generates the .inc and the environment file from it.
+
+[hardware]
+name = HDC1080
+
+[sensor HDC1080]
+description = TI HDC1080 humidity and temperature: write pointer 0x00 to start both conversions, wait, read 4 bytes (temperature then humidity). The virtual module addresses bytes, so the 4 bytes sit at 0x00..0x03
+type = 濕度
+unit = %RH
+addr = 0x40
+id = 0xFE:0x54
+field hum = 0x02 u16be scale=0.00152587890625
+field temp = 0x00 u16be scale=0.0025177001953125 offset=-40 unit=degC
+gen hum = sine center=50 amp=10 period=13500000 + noise amp=0.3
+gen temp = sine center=25 amp=3 period=27000000 + noise amp=0.05
+measure = on_write 0x00 delay=405000

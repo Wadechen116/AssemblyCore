@@ -2,6 +2,13 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="zh_TW" sourcelanguage="en_US">
 <context>
+    <name>AllParamsDialog</name>
+    <message>
+        <source>Simulator parameters</source>
+        <translation>模擬器參數</translation>
+    </message>
+</context>
+<context>
     <name>AutoDebugPanel</name>
     <message>
         <source>Find and fix</source>
@@ -915,6 +922,628 @@ Drag it to change the order; double-click the end of it to write a comment</sour
     </message>
 </context>
 <context>
+    <name>DecoderPanel</name>
+    <message>
+        <source>Dom</source>
+        <translation>域</translation>
+    </message>
+    <message>
+        <source>PC</source>
+        <translation>PC</translation>
+    </message>
+    <message>
+        <source>EEPROM</source>
+        <translation>EEPROM</translation>
+    </message>
+    <message>
+        <source>Bytes</source>
+        <translation>位元組</translation>
+    </message>
+    <message>
+        <source>Decoded from the EEPROM</source>
+        <translation>從 EEPROM 解出的指令</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>原始碼</translation>
+    </message>
+    <message>
+        <source>Start debugging to see what the decoders fetch.</source>
+        <translation>開始除錯後，這裡會顯示 Decoder 從 EEPROM 取到並解出的指令。</translation>
+    </message>
+    <message>
+        <source>EEPROM: the image of the build</source>
+        <translation>EEPROM：本次建置產生的映像</translation>
+    </message>
+    <message>
+        <source>EEPROM: %1 (a burned image)</source>
+        <translation>EEPROM：%1（燒錄檔）</translation>
+    </message>
+    <message>
+        <source>The decoders read the assembled image directly (fetch.source = sram), not the EEPROM.</source>
+        <translation>Decoder 直接讀組譯後的映像（fetch.source = sram），不是從 EEPROM 讀。</translation>
+    </message>
+    <message>
+        <source>Main code at 0x%1, descriptor tables at 0x%2, const pool at 0x%3 · Peri code at 0x%4, tables at 0x%5, DeviceMap at 0x%6</source>
+        <translation>Main 程式碼 0x%1、描述表 0x%2、Const Pool 0x%3 · Peri 程式碼 0x%4、描述表 0x%5、DeviceMap 0x%6</translation>
+    </message>
+    <message>
+        <source>%1 instructions: every one is what the assembler produced.</source>
+        <translation>共 %1 條指令：全部和組譯器產生的相同。</translation>
+    </message>
+    <message>
+        <source>%1 instructions: %2 are NOT what the assembler produced (marked red)%3.</source>
+        <translation>共 %1 條指令：其中 %2 條和組譯器產生的不同（標成紅色）%3。</translation>
+    </message>
+    <message>
+        <source>, %1 cannot be decoded</source>
+        <translation>，%1 條無法解碼</translation>
+    </message>
+    <message>
+        <source>Fetched from the EEPROM:  %1
+The assembler produced:  %2</source>
+        <translation>從 EEPROM 取到：%1
+組譯器產生的：%2</translation>
+    </message>
+    <message>
+        <source>Fetch cycles</source>
+        <translation>取指令週期</translation>
+    </message>
+    <message>
+        <source>Read from the EEPROM over the I2C bus before it executes: %1 byte(s) (%2 read(s) of %3), %4 ISA cycles with fetch.read_mode now</source>
+        <translation>執行前經 I2C 匯流排從 EEPROM 讀出：共 %1 byte（%2 次讀取：%3），依目前的 fetch.read_mode 需 %4 個 ISA 週期</translation>
+    </message>
+    <message>
+        <source>Fault %1 here: %2 (%3)</source>
+        <translation>這裡發生 %1 類執行錯誤：%2（%3）</translation>
+    </message>
+    <message>
+        <source>Problems in the bytes (before anything runs): A not a legal encoding %1 (red), B breaks a rule of the spec %2 (orange) -- listed in Problems</source>
+        <translation>燒錄內容的問題（執行前就找到）：A 不合法的編碼 %1 條（紅色）、B 違反規格 %2 條（橘色），已列在「問題」面板</translation>
+    </message>
+    <message>
+        <source>%1 faulted at pc 0x%2: %3 %4 -- %5</source>
+        <translation>%1 在 pc 0x%2 發生執行錯誤：%3 類 %4 —— %5</translation>
+    </message>
+    <message>
+        <source>A, not a legal encoding: %1</source>
+        <translation>A，不合法的編碼：%1</translation>
+    </message>
+    <message>
+        <source>B, a legal encoding that breaks a rule of the spec (the hardware faults when it executes it): %1</source>
+        <translation>B，編碼合法但違反規格（硬體執行到時會報錯）：%1</translation>
+    </message>
+    <message>
+        <source>How the instruction is formed</source>
+        <translation>指令是如何組成的</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>值</translation>
+    </message>
+    <message>
+        <source>Read in</source>
+        <translation>讀取的狀態</translation>
+    </message>
+    <message>
+        <source>Logical byte address</source>
+        <translation>邏輯位元組位址</translation>
+    </message>
+    <message>
+        <source>Program SRAM</source>
+        <translation>程式 SRAM</translation>
+    </message>
+    <message>
+        <source>word %1, from lane %2</source>
+        <translation>第 %1 個 word，從 lane %2 開始</translation>
+    </message>
+    <message>
+        <source>words %1..%2, from lane %3 (crosses a word boundary: two reads)</source>
+        <translation>第 %1..%2 個 word，從 lane %3 開始（跨越 word 邊界：要讀兩次）</translation>
+    </message>
+    <message>
+        <source>EEPROM address</source>
+        <translation>EEPROM 位址</translation>
+    </message>
+    <message>
+        <source>Stage 1: the instruction byte at %1 PC 0x%2</source>
+        <translation>第一階段：%1 PC 0x%2 的指令位元組</translation>
+    </message>
+    <message>
+        <source>Instruction byte</source>
+        <translation>指令位元組</translation>
+    </message>
+    <message>
+        <source>opcode [7:6]</source>
+        <translation>opcode [7:6]</translation>
+    </message>
+    <message>
+        <source>arg [5:0]</source>
+        <translation>arg [5:0]</translation>
+    </message>
+    <message>
+        <source>%1: arg[5] = %2 (%3), template index arg[4:0] = %4</source>
+        <translation>%1：arg[5] = %2（%3），樣板索引 arg[4:0] = %4</translation>
+    </message>
+    <message>
+        <source>MultiByte form</source>
+        <translation>多位元組形式</translation>
+    </message>
+    <message>
+        <source>OneByte form</source>
+        <translation>單位元組形式</translation>
+    </message>
+    <message>
+        <source>%1: the index of its descriptor</source>
+        <translation>%1：它的描述子索引</translation>
+    </message>
+    <message>
+        <source>Inline byte(s) after it</source>
+        <translation>緊接在後的 inline 位元組</translation>
+    </message>
+    <message>
+        <source>By itself</source>
+        <translation>單看這個位元組</translation>
+    </message>
+    <message>
+        <source>only which kind of instruction and which entry of a table; what it does is in the descriptor</source>
+        <translation>只知道是哪一類指令、用表中的第幾筆；實際要做什麼寫在描述子裡</translation>
+    </message>
+    <message>
+        <source>Constants: %1[%2..%3]</source>
+        <translation>常數：%1[%2..%3]</translation>
+    </message>
+    <message>
+        <source>DeviceMap entry: %1[%2]</source>
+        <translation>DeviceMap 項目：%1[%2]</translation>
+    </message>
+    <message>
+        <source>Descriptor: %1[%2]</source>
+        <translation>描述子：%1[%2]</translation>
+    </message>
+    <message>
+        <source>outside the table: the decoder faults</source>
+        <translation>超出表的範圍：解碼器會 fault</translation>
+    </message>
+    <message>
+        <source>Stage 2: the instruction the decoder forms (CMD_DEC)</source>
+        <translation>第二階段：解碼器組成的指令（CMD_DEC）</translation>
+    </message>
+    <message>
+        <source>The source line</source>
+        <translation>原始碼的那一行</translation>
+    </message>
+    <message>
+        <source>Fetched for it</source>
+        <translation>為它讀取的資料</translation>
+    </message>
+    <message>
+        <source>%1 byte(s) in %2 read(s); %3 ISA cycle(s) with the fetch parameters now</source>
+        <translation>共 %1 個位元組，分 %2 次讀取；以目前的取指參數計為 %3 個 ISA 週期</translation>
+    </message>
+    <message>
+        <source>The assembler produced</source>
+        <translation>組譯器產生的是</translation>
+    </message>
+    <message>
+        <source>A: not a legal encoding</source>
+        <translation>A：不是合法的編碼</translation>
+    </message>
+    <message>
+        <source>B: breaks a rule of the spec</source>
+        <translation>B：違反規格的規則</translation>
+    </message>
+    <message>
+        <source>Then</source>
+        <translation>接著</translation>
+    </message>
+    <message>
+        <source>CMD_FIRE hands it to the execution engine, CMD_EXEC waits for it to complete; only then the PC moves on</source>
+        <translation>CMD_FIRE 把它交給執行引擎，CMD_EXEC 等它完成；完成後 PC 才前進</translation>
+    </message>
+    <message>
+        <source>Frontend model</source>
+        <translation>Frontend 模型</translation>
+    </message>
+    <message>
+        <source>Spec v31: boot loads the ROM into the one program SRAM, and every instruction goes through the seven states of the Frontend (parameter fetch.source = frontend). The lengths of the states and the SRAM timing are planning values (frontend.* parameters) until the RTL gives them. Changing it restarts the simulator from cycle 0.</source>
+        <translation>規格 v31：開機時把 ROM 載入唯一的程式 SRAM，之後每道指令都經過 Frontend 的七個狀態（參數 fetch.source = frontend）。各狀態的長度與 SRAM 時序在 RTL 提供數值前是規劃值（frontend.* 參數）。切換後模擬器會從第 0 週期重新開始。</translation>
+    </message>
+    <message>
+        <source>Step 1 cycle</source>
+        <translation>前進 1 週期</translation>
+    </message>
+    <message>
+        <source>Advance one ISA cycle and stop: the Frontends move through their states, boot goes on loading</source>
+        <translation>前進一個 ISA 週期後停下：Frontend 依序走過各狀態，開機載入也繼續進行</translation>
+    </message>
+    <message>
+        <source>Restarted from cycle 0 with the Frontend model</source>
+        <translation>已用 Frontend 模型從第 0 週期重新開始</translation>
+    </message>
+    <message>
+        <source>Restarted from cycle 0 with the decoders reading the EEPROM</source>
+        <translation>已改為解碼器直接讀 EEPROM，從第 0 週期重新開始</translation>
+    </message>
+    <message>
+        <source>Start debugging to see boot and the Frontends.</source>
+        <translation>開始除錯後，會顯示開機載入與兩個 Frontend 的狀態。</translation>
+    </message>
+    <message>
+        <source>Tick it to see boot load the program SRAM and each instruction pass through the seven states.</source>
+        <translation>勾選後，可以看到開機載入程式 SRAM，以及每道指令經過七個狀態的過程。</translation>
+    </message>
+    <message>
+        <source>Boot: %1 words loaded into the program SRAM by cycle %2; write path locked, both sequencers released.</source>
+        <translation>開機：%1 個 word 已在第 %2 週期前載入程式 SRAM；寫入路徑已鎖定，兩個 sequencer 已放行。</translation>
+    </message>
+    <message>
+        <source>Boot: %1 -- %2 of %3 words written (Main until cycle %4, Peri until %5); both sequencers are held.</source>
+        <translation>開機：%1，已寫入 %2／%3 個 word（Main 到第 %4 週期，Peri 到第 %5 週期）；兩個 sequencer 暫停中。</translation>
+    </message>
+    <message>
+        <source>loading the Main image</source>
+        <translation>正在載入 Main 映像</translation>
+    </message>
+    <message>
+        <source>loading the Peri image</source>
+        <translation>正在載入 Peri 映像</translation>
+    </message>
+    <message>
+        <source>entered at cycle %1</source>
+        <translation>第 %1 週期進入</translation>
+    </message>
+    <message>
+        <source>held in reset while boot loads</source>
+        <translation>開機載入期間停在 reset</translation>
+    </message>
+    <message>
+        <source>not running (no program, or it rests on a jump to itself)</source>
+        <translation>沒有在執行（沒有程式，或停在跳到自己的指令）</translation>
+    </message>
+    <message>
+        <source>waiting for the next instruction</source>
+        <translation>等待下一道指令</translation>
+    </message>
+    <message>
+        <source>PC 0x%1: %2 of %3 SRAM word(s) read</source>
+        <translation>PC 0x%1：已讀取 %2／%3 個 SRAM word</translation>
+    </message>
+    <message>
+        <source>, %1 already in the opcode buffer</source>
+        <translation>，另有 %1 個已在 opcode 緩衝中</translation>
+    </message>
+    <message>
+        <source>; the engine completes at cycle %1</source>
+        <translation>；執行引擎在第 %1 週期完成</translation>
+    </message>
+    <message>
+        <source>; executes at cycle %1</source>
+        <translation>；在第 %1 週期開始執行</translation>
+    </message>
+    <message>
+        <source>Frontend model: boot loaded the EEPROM into the one program SRAM; the Frontends read the SRAM (fetch.source = frontend).</source>
+        <translation>Frontend 模型：開機時已把 EEPROM 載入唯一的程式 SRAM；Frontend 從 SRAM 讀取（fetch.source = frontend）。</translation>
+    </message>
+    <message>
+        <source>Loaded from: Main code 0x%1, tables 0x%2, const pool 0x%3 · Peri code 0x%4, tables 0x%5, DeviceMap 0x%6</source>
+        <translation>載入來源：Main 程式碼 0x%1、描述子表 0x%2、常數池 0x%3 · Peri 程式碼 0x%4、描述子表 0x%5、DeviceMap 0x%6</translation>
+    </message>
+</context>
+<context>
+    <name>EepromTool</name>
+    <message>
+        <source>EEPROM</source>
+        <translation>EEPROM</translation>
+    </message>
+    <message>
+        <source>Build the image</source>
+        <translation>產生燒錄檔</translation>
+    </message>
+    <message>
+        <source>Verify an image</source>
+        <translation>驗證燒錄檔</translation>
+    </message>
+    <message>
+        <source>Disassemble an image</source>
+        <translation>反組譯燒錄檔</translation>
+    </message>
+    <message>
+        <source>Region</source>
+        <translation>區域</translation>
+    </message>
+    <message>
+        <source>Register</source>
+        <translation>位址暫存器</translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <translation>起始位址</translation>
+    </message>
+    <message>
+        <source>Bytes</source>
+        <translation>大小（byte）</translation>
+    </message>
+    <message>
+        <source>End</source>
+        <translation>結束位址</translation>
+    </message>
+    <message>
+        <source>The start addresses come from the profile of the project (eeprom_main_code_addr ... eeprom_peri_devmap_addr; -1 = right after the region before it).</source>
+        <translation>起始位址來自專案的 profile（eeprom_main_code_addr … eeprom_peri_devmap_addr；-1 = 接在前一個區域之後）。</translation>
+    </message>
+    <message>
+        <source>Write to:</source>
+        <translation>寫到：</translation>
+    </message>
+    <message>
+        <source>PREFIX.eeprom.bin</source>
+        <translation>PREFIX.eeprom.bin</translation>
+    </message>
+    <message>
+        <source>Browse...</source>
+        <translation>瀏覽…</translation>
+    </message>
+    <message>
+        <source>Build the program</source>
+        <translation>建置程式</translation>
+    </message>
+    <message>
+        <source>Write the EEPROM image</source>
+        <translation>產生燒錄檔</translation>
+    </message>
+    <message>
+        <source>EEPROM images (*.eeprom.bin)</source>
+        <translation>EEPROM 燒錄檔 (*.eeprom.bin)</translation>
+    </message>
+    <message>
+        <source>Nothing has been built yet: build the program first.</source>
+        <translation>還沒有建置：請先建置程式。</translation>
+    </message>
+    <message>
+        <source>The program has errors: fix them, then build again.</source>
+        <translation>程式有錯誤：修正後再建置。</translation>
+    </message>
+    <message>
+        <source>The program does not fit the EEPROM: %1</source>
+        <translation>程式放不進 EEPROM：%1</translation>
+    </message>
+    <message>
+        <source>%1 of %2 bytes of the EEPROM used · I2C address 0x%3 · %4-byte memory addresses%5</source>
+        <translation>EEPROM 使用 %1 / %2 byte · I2C 位址 0x%3 · 記憶體位址 %4 byte%5</translation>
+    </message>
+    <message>
+        <source>
+The sources changed since this build: build the program again to write what they say now.</source>
+        <translation>
+原始碼在這次建置之後有修改：請重新建置，燒錄檔才會是目前的內容。</translation>
+    </message>
+    <message>
+        <source>Written:</source>
+        <translation>已寫出：</translation>
+    </message>
+    <message>
+        <source>Could not write every file:</source>
+        <translation>有檔案寫不出來：</translation>
+    </message>
+    <message>
+        <source>  wrote %1</source>
+        <translation>  已寫出 %1</translation>
+    </message>
+    <message>
+        <source>A burned image (e.g. read back from the board) against the newest build of the program: every byte of the six regions, then every instruction as the decoders read it.</source>
+        <translation>把燒錄檔（例如從板子讀回來的）和最新建置的程式比對：六個區域逐 byte 比對，再逐條比對 Decoder 解出的指令。</translation>
+    </message>
+    <message>
+        <source>the image (PREFIX.eeprom.bin; its .eeprom.json next to it is checked too)</source>
+        <translation>燒錄檔（PREFIX.eeprom.bin；旁邊的 .eeprom.json 也會一起檢查）</translation>
+    </message>
+    <message>
+        <source>Verify</source>
+        <translation>驗證</translation>
+    </message>
+    <message>
+        <source>What</source>
+        <translation>類型</translation>
+    </message>
+    <message>
+        <source>Where</source>
+        <translation>位置</translation>
+    </message>
+    <message>
+        <source>Should be</source>
+        <translation>應該是</translation>
+    </message>
+    <message>
+        <source>In the image</source>
+        <translation>燒錄檔裡是</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>原始碼</translation>
+    </message>
+    <message>
+        <source>Build the program first: the image is compared with it.</source>
+        <translation>請先建置程式：燒錄檔要和它比對。</translation>
+    </message>
+    <message>
+        <source>Cannot read %1</source>
+        <translation>無法讀取 %1</translation>
+    </message>
+    <message>
+        <source>✔ The image is what the program burns: %1 bytes compared, none differs, every instruction decodes to its source.</source>
+        <translation>✔ 燒錄檔和程式一致：比對了 %1 byte，沒有不同，每條指令都解回原始碼。</translation>
+    </message>
+    <message>
+        <source>✘ The image is NOT what the program burns: %1 of %2 bytes differ, %3 instruction(s) decode to something else.</source>
+        <translation>✘ 燒錄檔和程式不一致：%2 byte 中有 %1 byte 不同，%3 條指令解出的內容不一樣。</translation>
+    </message>
+    <message>
+        <source>(no map next to the image: the regions are taken where the program places them)</source>
+        <translation>（燒錄檔旁邊沒有對照表：區域位址以程式的設定為準）</translation>
+    </message>
+    <message>
+        <source>Problem: %1</source>
+        <translation>問題：%1</translation>
+    </message>
+    <message>
+        <source>instruction</source>
+        <translation>指令</translation>
+    </message>
+    <message>
+        <source>byte</source>
+        <translation>byte</translation>
+    </message>
+    <message>
+        <source>(the image has ended)</source>
+        <translation>（燒錄檔已結束）</translation>
+    </message>
+    <message>
+        <source>A burned image back to assembler source: the code, descriptor tables and const pool / DeviceMap of each domain are read from the regions of its map.</source>
+        <translation>把燒錄檔反推回組合語言：依對照表的區域位址，讀出各 domain 的程式碼、描述表與 Const Pool／DeviceMap。</translation>
+    </message>
+    <message>
+        <source>the image (PREFIX.eeprom.bin with its .eeprom.json)</source>
+        <translation>燒錄檔（PREFIX.eeprom.bin，旁邊要有 .eeprom.json）</translation>
+    </message>
+    <message>
+        <source>Disassemble</source>
+        <translation>反組譯</translation>
+    </message>
+    <message>
+        <source>addresses and bytes as comments</source>
+        <translation>加上位址與 byte 註解</translation>
+    </message>
+    <message>
+        <source>Save as .asm and open it...</source>
+        <translation>另存為 .asm 並開啟…</translation>
+    </message>
+    <message>
+        <source>Save the disassembly</source>
+        <translation>儲存反組譯結果</translation>
+    </message>
+    <message>
+        <source>Assembler source (*.asm)</source>
+        <translation>組合語言 (*.asm)</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>無法寫入 %1</translation>
+    </message>
+    <message>
+        <source>Its map %1 cannot be read%2: without it the regions are not known (asmc --eeprom and the build write it next to the image).</source>
+        <translation>無法讀取對照表 %1%2：沒有它就不知道各區域在哪裡（asmc --eeprom 和建置都會把它寫在燒錄檔旁邊）。</translation>
+    </message>
+    <message>
+        <source>An EEPROM image</source>
+        <translation>EEPROM 燒錄檔</translation>
+    </message>
+    <message>
+        <source>EEPROM images (*.eeprom.bin);;All files (*)</source>
+        <translation>EEPROM 燒錄檔 (*.eeprom.bin);;所有檔案 (*)</translation>
+    </message>
+    <message>
+        <source>The sources changed since the last build: building the program first...</source>
+        <translation>原始碼在上次建置後有修改：先建置程式…</translation>
+    </message>
+    <message>
+        <source>names from the symbol file</source>
+        <translation>使用符號檔的名稱</translation>
+    </message>
+    <message>
+        <source>PREFIX.eeprom.sym next to the image: labels, CSRs, services, devices (and the const pool symbols as comments)</source>
+        <translation>燒錄檔旁邊的 PREFIX.eeprom.sym：標籤、CSR、服務、裝置（Const Pool 的符號以註解標出）</translation>
+    </message>
+    <message>
+        <source>strict (a warning fails it too)</source>
+        <translation>嚴格（警告也算失敗）</translation>
+    </message>
+    <message>
+        <source>Check</source>
+        <translation>檢查</translation>
+    </message>
+    <message>
+        <source>Code</source>
+        <translation>代碼</translation>
+    </message>
+    <message>
+        <source>Line</source>
+        <translation>行</translation>
+    </message>
+    <message>
+        <source>Names from %1.</source>
+        <translation>名稱來自 %1。</translation>
+    </message>
+    <message>
+        <source>The symbol file cannot be read (%1): numbers and L_xxxx labels.</source>
+        <translation>無法讀取符號檔（%1）：以數字和 L_xxxx 標籤顯示。</translation>
+    </message>
+    <message>
+        <source>No symbol file (%1): numbers and L_xxxx labels.</source>
+        <translation>沒有符號檔（%1）：以數字和 L_xxxx 標籤顯示。</translation>
+    </message>
+    <message>
+        <source>Without names: numbers and L_xxxx labels.</source>
+        <translation>不使用名稱：以數字和 L_xxxx 標籤顯示。</translation>
+    </message>
+    <message>
+        <source>decode error</source>
+        <translation>解碼錯誤</translation>
+    </message>
+    <message>
+        <source>decode remark</source>
+        <translation>解碼備註</translation>
+    </message>
+    <message>
+        <source>spec error</source>
+        <translation>規格錯誤</translation>
+    </message>
+    <message>
+        <source>spec warning</source>
+        <translation>規格警告</translation>
+    </message>
+    <message>
+        <source>spec note</source>
+        <translation>規格備註</translation>
+    </message>
+    <message>
+        <source>identity</source>
+        <translation>往返一致</translation>
+    </message>
+    <message>
+        <source>It assembles to ANOTHER image: %1 byte(s) differ, the first in %2 at %3</source>
+        <translation>重新組譯得到的是另一份燒錄檔：%1 byte 不同，第一個在 %2 的 %3</translation>
+    </message>
+    <message>
+        <source>✔ A program of the specification: every byte decodes, the assembler finds no error%1, and it assembles to the identical image.</source>
+        <translation>✔ 符合規格的程式：每個 byte 都正確解碼，組譯器沒有發現錯誤%1，而且組回完全相同的燒錄檔。</translation>
+    </message>
+    <message>
+        <source> and no warning</source>
+        <translation>與警告</translation>
+    </message>
+    <message>
+        <source>✘ NOT a correct program: %1 decode error(s), %2 spec error(s), %3 warning(s)%4.</source>
+        <translation>✘ 不是正確的程式：%1 個解碼錯誤、%2 個規格錯誤、%3 個警告%4。</translation>
+    </message>
+    <message>
+        <source>, it does not assemble</source>
+        <translation>，無法組譯</translation>
+    </message>
+    <message>
+        <source>, it assembles to another image</source>
+        <translation>，組回的是另一份燒錄檔</translation>
+    </message>
+    <message>
+        <source>Main: %1 bytes of code at %2 · Peri: %3 bytes of code at %4 · %5</source>
+        <translation>Main：程式碼 %1 byte，位於 %2 · Peri：程式碼 %3 byte，位於 %4 · %5</translation>
+    </message>
+    <message>
+        <source>%1 pc %2: %3</source>
+        <translation>%1 pc %2：%3</translation>
+    </message>
+</context>
+<context>
     <name>EventModel</name>
     <message>
         <source>Cycle</source>
@@ -1239,6 +1868,98 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <source>The whole width of the diagram in the view, readable; the rest scrolls</source>
         <translation>圖的整個寬度放進視窗，字比較看得清楚；其餘部分用捲動</translation>
     </message>
+    <message>
+        <source>Set parameters...</source>
+        <translation>設定參數…</translation>
+    </message>
+    <message>
+        <source>Show the line it is at</source>
+        <translation>顯示它正在執行的那一行</translation>
+    </message>
+    <message>
+        <source>Open its panel</source>
+        <translation>開啟它的面板</translation>
+    </message>
+    <message>
+        <source>Overall parameters (clock, pace, scheduling)...</source>
+        <translation>整體參數（時脈、速度、排程）…</translation>
+    </message>
+    <message>
+        <source>All parameters...</source>
+        <translation>所有參數…</translation>
+    </message>
+    <message>
+        <source>Overall parameters</source>
+        <translation>整體參數</translation>
+    </message>
+    <message>
+        <source>%1: parameters</source>
+        <translation>%1：參數</translation>
+    </message>
+    <message>
+        <source>Every simulator parameter: search, the parameter file, restart with them. The parameters of one part: the right button on its box (a box with ⚙ has some)</source>
+        <translation>所有模擬器參數：搜尋、參數檔、用這些參數重新開始。某個區塊自己的參數：在該方塊上按右鍵（標有 ⚙ 的方塊才有參數）</translation>
+    </message>
+    <message>
+        <source>Right button: Set parameters... (parameters: %1)</source>
+        <translation>按右鍵：設定參數…（共 %1 個參數）</translation>
+    </message>
+    <message>
+        <source>Time line</source>
+        <translation>時間軸</translation>
+    </message>
+    <message>
+        <source>Show or hide what is under the diagram: the run controls, the cycle slider and the sequencers. Hidden, the diagram has the whole page</source>
+        <translation>顯示或隱藏架構圖下方的整塊區域：執行控制、週期滑動顯示區與定序器。隱藏後整頁都給架構圖</translation>
+    </message>
+    <message>
+        <source>  (+%1 not shown)</source>
+        <translation>  （另有 %1 個未顯示）</translation>
+    </message>
+    <message>
+        <source>virtual</source>
+        <translation>虛擬</translation>
+    </message>
+    <message>
+        <source>last</source>
+        <translation>最近</translation>
+    </message>
+    <message>
+        <source>+%1 more fields (tooltip)</source>
+        <translation>另有 %1 個欄位（見提示）</translation>
+    </message>
+    <message>
+        <source>no sensor definition</source>
+        <translation>沒有 sensor 定義</translation>
+    </message>
+    <message>
+        <source>What a read in this cycle would give (before it becomes register bytes):</source>
+        <translation>如果在這個週期讀取，會得到的值（換成暫存器 byte 之前）：</translation>
+    </message>
+    <message>
+        <source>- (not measured yet)</source>
+        <translation>-（尚未量測）</translation>
+    </message>
+    <message>
+        <source>Click: show it in the Hardware Designer</source>
+        <translation>點一下：在硬體設計器中顯示</translation>
+    </message>
+    <message>
+        <source>(hardware changed: restart to apply)</source>
+        <translation>（硬體已變更：重新開始 Debug 才會套用）</translation>
+    </message>
+    <message>
+        <source>start debugging (F5) for values</source>
+        <translation>開始 Debug（F5）後顯示數值</translation>
+    </message>
+    <message>
+        <source>no XFER yet</source>
+        <translation>尚無 XFER</translation>
+    </message>
+    <message>
+        <source>XFER %1   NACK %2</source>
+        <translation>XFER %1 次   NACK %2</translation>
+    </message>
 </context>
 <context>
     <name>ListingPanel</name>
@@ -1265,6 +1986,50 @@ Double click on the time line: wind the simulator back to that cycle (what is la
     <message>
         <source>Line</source>
         <translation>行</translation>
+    </message>
+    <message>
+        <source>Runs</source>
+        <translation>次數</translation>
+    </message>
+    <message>
+        <source>Where Main (M) and Peri (P) are, breakpoints, faults, and code that differs from what the decoder fetched</source>
+        <translation>Main（M）與 Peri（P）目前的位置、中斷點、fault，以及與解碼器實際取到的內容不同的程式碼</translation>
+    </message>
+    <message>
+        <source>The assembler&apos;s planning figure for the instruction (not measured)</source>
+        <translation>組譯器對這道指令的規劃值（不是實際量測）</translation>
+    </message>
+    <message>
+        <source>How many times the simulator has executed the instruction in this session</source>
+        <translation>這次除錯中，模擬器執行這道指令的次數</translation>
+    </message>
+    <message>
+        <source>The decoder fetched: %1  (%2)</source>
+        <translation>解碼器取到：%1  （%2）</translation>
+    </message>
+    <message>
+        <source>The build has: %1</source>
+        <translation>建置結果為：%1</translation>
+    </message>
+    <message>
+        <source>Nothing is built yet.</source>
+        <translation>尚未建置。</translation>
+    </message>
+    <message>
+        <source>The newest build. Start debugging to see where the program is and what has run.</source>
+        <translation>最新的建置結果。開始除錯後，會顯示程式執行到哪裡、哪些指令已執行。</translation>
+    </message>
+    <message>
+        <source>The program being debugged, cycle %1. M / P: where Main and Peri are; Runs: how often each instruction has executed.</source>
+        <translation>正在除錯的程式，第 %1 週期。M／P：Main 與 Peri 目前的位置；次數：每道指令已執行幾次。</translation>
+    </message>
+    <message>
+        <source>The sources were changed since it was built: this is what is running, not what the editor shows.</source>
+        <translation>原始碼在建置後有修改：這裡顯示的是正在執行的程式，不是編輯器目前的內容。</translation>
+    </message>
+    <message>
+        <source>%1 instruction(s) differ from what the decoder fetched from the EEPROM (marked, see the tooltip of the bytes).</source>
+        <translation>有 %1 道指令與解碼器從 EEPROM 取到的內容不同（已標示，詳見位元組欄的提示）。</translation>
     </message>
 </context>
 <context>
@@ -1319,6 +2084,41 @@ Double click on the time line: wind the simulator back to that cycle (what is la
     <message>
         <source>WCET queries</source>
         <translation>WCET 查詢</translation>
+    </message>
+</context>
+<context>
+    <name>ParamSetDialog</name>
+    <message>
+        <source>No parameter belongs to this.</source>
+        <translation>這裡沒有可設定的參數。</translation>
+    </message>
+    <message>
+        <source>Point at a parameter to see what it does and how to measure it.</source>
+        <translation>把滑鼠移到參數上，可以看到它的作用與在 FPGA 上的量法。</translation>
+    </message>
+    <message>
+        <source>All parameters...</source>
+        <translation>所有參數…</translation>
+    </message>
+    <message>
+        <source>Every parameter: search, load and save the parameter file, status and note, restart with them</source>
+        <translation>所有參數：搜尋、載入與儲存參數檔、狀態與備註、用這些參數重新開始</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>initial %1</source>
+        <translation>初始值 %1</translation>
+    </message>
+    <message>
+        <source>Back to the initial value</source>
+        <translation>回到初始值</translation>
+    </message>
+    <message>
+        <source>on the FPGA:</source>
+        <translation>在 FPGA 上：</translation>
     </message>
 </context>
 <context>
@@ -1462,6 +2262,136 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <source>%1 error(s), %2 warning(s)</source>
         <translation>%1 個錯誤、%2 個警告</translation>
     </message>
+    <message>
+        <source>Kind</source>
+        <translation>類別</translation>
+    </message>
+    <message>
+        <source>not a legal encoding</source>
+        <translation>不合法的編碼</translation>
+    </message>
+    <message>
+        <source>breaks a rule of the spec</source>
+        <translation>違反規格</translation>
+    </message>
+    <message>
+        <source>the state when it ran</source>
+        <translation>執行當下的狀態</translation>
+    </message>
+    <message>
+        <source>Fault</source>
+        <translation>執行錯誤</translation>
+    </message>
+    <message>
+        <source>Decoder</source>
+        <translation>解碼</translation>
+    </message>
+    <message>
+        <source>%1
+%2: %3
+The decoder made of the bytes: %4</source>
+        <translation>%1
+%2：%3
+解碼器從燒錄內容解出：%4</translation>
+    </message>
+    <message>
+        <source>(no source: see Decoder)</source>
+        <translation>（沒有原始碼：請看 Decoder 面板）</translation>
+    </message>
+    <message>
+        <source>Build</source>
+        <translation>建置</translation>
+    </message>
+    <message>
+        <source>while debugging: A %1, B %2, C %3</source>
+        <translation>除錯中發現：A %1、B %2、C %3</translation>
+    </message>
+</context>
+<context>
+    <name>ProfileGroup</name>
+    <message>
+        <source>Program counter and code size</source>
+        <translation>程式計數器與程式大小</translation>
+    </message>
+    <message>
+        <source>Optional hardware features</source>
+        <translation>選用的硬體功能</translation>
+    </message>
+    <message>
+        <source>Program SRAM placement</source>
+        <translation>程式 SRAM 的配置</translation>
+    </message>
+    <message>
+        <source>I2C EEPROM (program store)</source>
+        <translation>I2C EEPROM（程式儲存）</translation>
+    </message>
+    <message>
+        <source>Image layout and alignment</source>
+        <translation>映像版面與對齊</translation>
+    </message>
+    <message>
+        <source>Descriptor byte order</source>
+        <translation>描述子的位元組順序</translation>
+    </message>
+    <message>
+        <source>DeviceMap entry packing</source>
+        <translation>DeviceMap 項目的排列</translation>
+    </message>
+    <message>
+        <source>ALU sub-operation numbers</source>
+        <translation>ALU 子運算的編碼數值</translation>
+    </message>
+    <message>
+        <source>Hardware events</source>
+        <translation>硬體事件</translation>
+    </message>
+    <message>
+        <source>Latency numbers</source>
+        <translation>延遲數值</translation>
+    </message>
+</context>
+<context>
+    <name>ProfileGroupWhy</name>
+    <message>
+        <source>How far the code may grow and how wide the program counter is. The spec leaves the PC width and any narrower code limit to the target; ordinary branches still reach only bytes 0..255.</source>
+        <translation>程式可以長到多大、程式計數器有幾位元。規格把 PC 寬度與更小的程式上限留給目標硬體決定；一般的分支仍然只能到達位元組 0..255。</translation>
+    </message>
+    <message>
+        <source>Whether a non-overlapping MOV inside one region is allowed, and whether CSR read-back bytes carry a valid bit. The v31 spec does not decide either; the RTL tests do.</source>
+        <translation>同一區域內不重疊的 MOV 是否允許，以及 CSR 讀回的位元組是否帶有有效位元。v31 規格兩者都沒有決定，要由 RTL 測試決定。</translation>
+    </message>
+    <message>
+        <source>Where the Main and Peri images sit in the one shared SRAM and how much room each has. The spec shows a toy layout only; the real depth, base addresses and capacities are RTL parameters.</source>
+        <translation>Main 與 Peri 的映像放在共用 SRAM 的哪裡、各有多少空間。規格只給了示意的配置；實際的深度、起始位址與容量是 RTL 參數。</translation>
+    </message>
+    <message>
+        <source>The EEPROM the decoders fetch the code, the descriptor tables, the const pool and the DeviceMap from: its size, I2C address, address width and where each region starts. Planning values until the board and the RTL give them.</source>
+        <translation>解碼器讀取程式碼、描述子表、常數池與 DeviceMap 的那顆 EEPROM：容量、I2C 位址、位址寬度，以及各區域的起始位置。在電路板與 RTL 提供之前都是規劃值。</translation>
+    </message>
+    <message>
+        <source>How wide the sideband offset latches are and how sections are aligned. Not stated by the spec; wrong values make the hardware read the wrong table.</source>
+        <translation>旁路的 offset 暫存器有多寬、各區段如何對齊。規格沒有寫；數值錯了，硬體會讀到錯的表。</translation>
+    </message>
+    <message>
+        <source>In which byte order multi-byte descriptors are stored. v31 says to concatenate &apos;in the existing byte order&apos; and leaves the serialization to the target; the SRAM lane mapping alone does not settle it.</source>
+        <translation>多位元組的描述子以什麼位元組順序儲存。v31 只說「依既有的位元組順序」串接，把序列化方式留給目標硬體；單靠 SRAM 的 lane 對應無法確定。</translation>
+    </message>
+    <message>
+        <source>Which bits of a DeviceMap entry hold the bus type and the I2C address, and how many bytes an entry takes. The spec gives only the bit widths.</source>
+        <translation>DeviceMap 項目的哪些位元是匯流排類型、哪些是 I2C 位址，以及一筆項目占幾個位元組。規格只給了位元寬度。</translation>
+    </message>
+    <message>
+        <source>The spec names ADD, SUB, MUL, CMP.EQ ... but never gives their numeric codes. The numbers here are placeholders: a wrong code makes the hardware do a different operation.</source>
+        <translation>規格列出了 ADD、SUB、MUL、CMP.EQ 等名稱，但沒有給它們的編碼數值。這裡的數值是暫定的：編碼錯了，硬體會執行另一種運算。</translation>
+    </message>
+    <message>
+        <source>Number of events and the cycles to enter a handler and return from it. Vector sources, priorities and the cycle bounds are defined by the target.</source>
+        <translation>事件的數量，以及進入處理程序與返回所需的週期。向量來源、優先順序與週期上界由目標硬體定義。</translation>
+    </message>
+    <message>
+        <source>Cycle counts used for the listing, WCET and the simulator. They are the PLANNING numbers of spec section 14, not signoff values; response times are only as good as these.</source>
+        <translation>清單、WCET 與模擬器使用的週期數。它們是規格第 14 章的「規劃」數值，不是簽核值；回應時間的可信度取決於這些數值。</translation>
+    </message>
 </context>
 <context>
     <name>ProjectPanel</name>
@@ -1560,16 +2490,20 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <source>Auto Debug</source>
         <translation>自動除錯</translation>
     </message>
+    <message>
+        <source>Decoder</source>
+        <translation>Decoder 解碼</translation>
+    </message>
+    <message>
+        <source>Program SRAM</source>
+        <translation>程式 SRAM</translation>
+    </message>
 </context>
 <context>
     <name>QuickParams</name>
     <message>
         <source>search parameters (name, group, what it does)</source>
         <translation>搜尋參數（名稱、群組、功能說明）</translation>
-    </message>
-    <message>
-        <source>→ shows it in the Simulator page  ·  ★ pins it here  ·  ↺ back to the initial value</source>
-        <translation>→ 到模擬器頁面看它  ·  ★ 釘選在這裡  ·  ↺ 還原為初始值</translation>
     </message>
     <message>
         <source>Nothing is pinned: search above, or pin a parameter with ★.</source>
@@ -1596,12 +2530,122 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <translation>還原為初始值</translation>
     </message>
     <message>
-        <source>Show it in the Simulator page</source>
-        <translation>在模擬器頁面顯示</translation>
-    </message>
-    <message>
         <source>  (not used yet)</source>
         <translation>（尚未被模擬器使用）</translation>
+    </message>
+    <message>
+        <source>→ shows it in the All parameters window  ·  ★ pins it here  ·  ↺ back to the initial value</source>
+        <translation>→ 在「所有參數」視窗中顯示  ·  ★ 固定在這裡  ·  ↺ 回到初始值</translation>
+    </message>
+    <message>
+        <source>Show it in the All parameters window</source>
+        <translation>在「所有參數」視窗中顯示</translation>
+    </message>
+</context>
+<context>
+    <name>Readiness</name>
+    <message>
+        <source>This group also stands for the shift direction bit (SHL = 0, SHR = 1), which has no key of its own.</source>
+        <translation>這一組同時代表移位方向位元（SHL = 0、SHR = 1），它沒有自己的鍵。</translation>
+    </message>
+    <message>
+        <source>Check the values against the RTL / the board, then add the group to the profile: confirmed = ..., %1</source>
+        <translation>對照 RTL／電路板確認數值，然後把這一組加進 profile：confirmed = ..., %1</translation>
+    </message>
+    <message>
+        <source>The time to fetch an instruction is counted with it, and it is still a planning value (%1).</source>
+        <translation>取指時間是用它計算的，而它目前仍是規劃值（%1）。</translation>
+    </message>
+    <message>
+        <source>Measure it or check it against the RTL, then mark it in the .simparams file: %1.status = measured (or confirmed)</source>
+        <translation>量測它或對照 RTL 確認，然後在 .simparams 檔標記：%1.status = measured（或 confirmed）</translation>
+    </message>
+    <message>
+        <source>fetch.source = sram: fetching takes no time</source>
+        <translation>fetch.source = sram：取指不花時間</translation>
+    </message>
+    <message>
+        <source>fetch.read_mode = instant: fetching takes no time</source>
+        <translation>fetch.read_mode = instant：取指不花時間</translation>
+    </message>
+    <message>
+        <source>A setting for looking at a program, not the hardware: the WCET then counts the execution alone.</source>
+        <translation>這是觀察程式用的設定，不是硬體的行為：此時 WCET 只計執行週期。</translation>
+    </message>
+    <message>
+        <source>Set fetch.source to how the hardware fetches (eeprom or frontend).</source>
+        <translation>把 fetch.source 設成硬體實際的取指方式（eeprom 或 frontend）。</translation>
+    </message>
+    <message>
+        <source>Set fetch.read_mode to how the hardware reads (sequential or per_byte).</source>
+        <translation>把 fetch.read_mode 設成硬體實際的讀取方式（sequential 或 per_byte）。</translation>
+    </message>
+    <message>
+        <source>The time to fetch each instruction is not in the WCET</source>
+        <translation>WCET 沒有計入每道指令的取指時間</translation>
+    </message>
+    <message>
+        <source>This build was made without the hardware parameters, so its WCET counts the execution alone.</source>
+        <translation>這次建置沒有帶硬體參數，所以 WCET 只計執行週期。</translation>
+    </message>
+    <message>
+        <source>Build with the parameters (AssemblyCoreIDE does; asmc with --params, --param or --fetch-time).</source>
+        <translation>帶著參數建置（AssemblyCoreIDE 會自動帶；asmc 要加 --params、--param 或 --fetch-time）。</translation>
+    </message>
+    <message>
+        <source>The WCET does not bound the waiting for the other sequencer</source>
+        <translation>WCET 沒有涵蓋等另一個 sequencer 的時間</translation>
+    </message>
+    <message>
+        <source>Main and Peri share the I2C bus / the program SRAM port, the CSR arbiter, the Status Flag unit and Data Xfer. How long one waits depends on what the other is doing, and the WCET analysis looks at one sequencer alone.</source>
+        <translation>Main 與 Peri 共用 I2C 匯流排／程式 SRAM 的讀取埠、CSR 仲裁器、Status Flag 單元與 Data Xfer。一邊要等多久取決於另一邊當時在做什麼，而 WCET 分析一次只看一個 sequencer。</translation>
+    </message>
+    <message>
+        <source>Not available yet. Until the tools bound these waits, add the longest wait by hand (the simulator shows them) and treat every WCET as planning-only.</source>
+        <translation>工具尚未支援。在工具能對這些等待定出上界之前，請自行加上最長的等待時間（模擬器會顯示），並把所有 WCET 視為僅供規劃。</translation>
+    </message>
+</context>
+<context>
+    <name>ReadinessParam</name>
+    <message>
+        <source>Where the decoders fetch the program from</source>
+        <translation>解碼器從哪裡取指</translation>
+    </message>
+    <message>
+        <source>How a decoder reads an instruction from the I2C EEPROM</source>
+        <translation>解碼器如何從 I2C EEPROM 讀出一道指令</translation>
+    </message>
+    <message>
+        <source>Extra cycles of every EEPROM read of a decoder</source>
+        <translation>解碼器每次讀 EEPROM 的額外週期</translation>
+    </message>
+    <message>
+        <source>Extra cycles per byte for the acknowledge</source>
+        <translation>每個位元組 ACK 的額外週期</translation>
+    </message>
+    <message>
+        <source>Clock stretching per byte</source>
+        <translation>每個位元組的時脈延展</translation>
+    </message>
+    <message>
+        <source>Read latency of the program SRAM</source>
+        <translation>程式 SRAM 的讀取延遲</translation>
+    </message>
+    <message>
+        <source>How the two Frontends share the SRAM port</source>
+        <translation>兩個 Frontend 如何共用 SRAM 讀取埠</translation>
+    </message>
+    <message>
+        <source>Cycles of the Frontend in CMD_HOLD</source>
+        <translation>Frontend 在 CMD_HOLD 的週期數</translation>
+    </message>
+    <message>
+        <source>Cycles of the Frontend in CMD_DEC</source>
+        <translation>Frontend 在 CMD_DEC 的週期數</translation>
+    </message>
+    <message>
+        <source>Cycles of the Frontend in CMD_FIRE</source>
+        <translation>Frontend 在 CMD_FIRE 的週期數</translation>
     </message>
 </context>
 <context>
@@ -1624,6 +2668,41 @@ Double click on the time line: wind the simulator back to that cycle (what is la
     <message>
         <source>Value</source>
         <translation>值</translation>
+    </message>
+</context>
+<context>
+    <name>SimParamFile</name>
+    <message>
+        <source>Hardware parameters of the simulator: only what differs from the initial (planning) values.</source>
+        <translation>模擬器的硬體參數：只列出與初始值（規劃值）不同的項目。</translation>
+    </message>
+    <message>
+        <source>The comment above each parameter says what it is for; the comments are written again on every save.</source>
+        <translation>每個參數上方的註解說明它的用途；註解在每次存檔時重新寫入。</translation>
+    </message>
+    <message>
+        <source>After measuring on the FPGA:  KEY.status = measured (or confirmed)   KEY.note = how it was measured</source>
+        <translation>在 FPGA 上量測之後：KEY.status = measured（或 confirmed）&#x3000;KEY.note = 量測方式</translation>
+    </message>
+    <message>
+        <source>unit:</source>
+        <translation>單位：</translation>
+    </message>
+    <message>
+        <source>initial value:</source>
+        <translation>初始值：</translation>
+    </message>
+    <message>
+        <source>range:</source>
+        <translation>範圍：</translation>
+    </message>
+    <message>
+        <source>one of:</source>
+        <translation>選項：</translation>
+    </message>
+    <message>
+        <source>On the FPGA:</source>
+        <translation>在 FPGA 上：</translation>
     </message>
 </context>
 <context>
@@ -1678,6 +2757,591 @@ Double click on the time line: wind the simulator back to that cycle (what is la
     </message>
 </context>
 <context>
+    <name>SimParamMeasure</name>
+    <message>
+        <source>latency.br_cond</source>
+        <translation>連續執行 N 道 BR.COND：總週期 ÷ N</translation>
+    </message>
+    <message>
+        <source>latency.cascade</source>
+        <translation>一個 N 段的 cascade：總週期 ÷ (2N)</translation>
+    </message>
+    <message>
+        <source>latency.alu</source>
+        <translation>連續執行 N 道 ALU 運算：總週期 ÷ N</translation>
+    </message>
+    <message>
+        <source>latency.mul</source>
+        <translation>連續執行 N 道 MUL：總週期 ÷ N</translation>
+    </message>
+    <message>
+        <source>latency.mov_setup</source>
+        <translation>分別量 1 個與 8 個位元組的 MOV：差值得出每位元組的部分，其餘就是固定週期</translation>
+    </message>
+    <message>
+        <source>latency.mov_byte</source>
+        <translation>見 mov_setup</translation>
+    </message>
+    <message>
+        <source>latency.slot_consume_setup</source>
+        <translation>分別量從結果槽搬 1 個與 8 個位元組的 MOV</translation>
+    </message>
+    <message>
+        <source>latency.csr_access</source>
+        <translation>連續執行 N 道 EXEC_CSR WRITE8：（總週期 ÷ N）− 1</translation>
+    </message>
+    <message>
+        <source>latency.csr_byte</source>
+        <translation>分別量 1 個與 8 個位元組的 WRITE_SP</translation>
+    </message>
+    <message>
+        <source>latency.csr_done</source>
+        <translation>見 csr_byte</translation>
+    </message>
+    <message>
+        <source>latency.pub_setup</source>
+        <translation>分別量 1 個與 8 個位元組的 EXEC_PUB</translation>
+    </message>
+    <message>
+        <source>latency.pub_byte</source>
+        <translation>見 pub_setup</translation>
+    </message>
+    <message>
+        <source>latency.event_dispatch</source>
+        <translation>注入事件：從派送到處理程序第一道指令的時間</translation>
+    </message>
+    <message>
+        <source>latency.eret</source>
+        <translation>從處理程序最後一道指令到恢復後第一道指令的時間</translation>
+    </message>
+    <message>
+        <source>latency.xfer_issue</source>
+        <translation>從 EXEC_XFER 發出到第一個 SCL 脈衝的時間（扣掉 i2ch.overhead）</translation>
+    </message>
+    <message>
+        <source>clock.cpu_hz</source>
+        <translation>查 FPGA 的設計</translation>
+    </message>
+    <message>
+        <source>clock.i2c_hz</source>
+        <translation>用邏輯分析儀量 SCL 的週期</translation>
+    </message>
+    <message>
+        <source>clock.timer_hz</source>
+        <translation>以週期 N 啟動計時器，量到完成為止的週期數，除以 N</translation>
+    </message>
+    <message>
+        <source>timing.frame_cycles</source>
+        <translation>感測器／時序產生器的畫面週期</translation>
+    </message>
+    <message>
+        <source>timing.vblank_start</source>
+        <translation>時序產生器</translation>
+    </message>
+    <message>
+        <source>timing.vblank_len</source>
+        <translation>時序產生器</translation>
+    </message>
+    <message>
+        <source>timing.line_cycles</source>
+        <translation>時序產生器</translation>
+    </message>
+    <message>
+        <source>timing.hblank_start</source>
+        <translation>時序產生器</translation>
+    </message>
+    <message>
+        <source>timing.hblank_len</source>
+        <translation>時序產生器</translation>
+    </message>
+    <message>
+        <source>frame.wcet_pgl</source>
+        <translation>Frame Timing 方塊的 WCET 暫存器</translation>
+    </message>
+    <message>
+        <source>frame.wcet_ae</source>
+        <translation>Frame Timing 方塊的 WCET 暫存器</translation>
+    </message>
+    <message>
+        <source>frame.wcet_line</source>
+        <translation>Frame Timing 方塊的 WCET 暫存器</translation>
+    </message>
+    <message>
+        <source>sim.tie_order</source>
+        <translation>讓兩支程式在同一週期存取同一個 CSR</translation>
+    </message>
+    <message>
+        <source>boot.load</source>
+        <translation>從重置結束到第一道指令的時間，對照映像的大小</translation>
+    </message>
+    <message>
+        <source>frontend.sram_latency</source>
+        <translation>RTL 中 SRAM macro 的讀取延遲</translation>
+    </message>
+    <message>
+        <source>frontend.sram_policy</source>
+        <translation>兩支程式同時執行：比較其中一支在有、沒有另一支時的取指時間</translation>
+    </message>
+    <message>
+        <source>frontend.hold_cycles</source>
+        <translation>RTL：CMD_HOLD 到 CMD_OP_GET</translation>
+    </message>
+    <message>
+        <source>frontend.dec_cycles</source>
+        <translation>RTL：CMD_DEC</translation>
+    </message>
+    <message>
+        <source>frontend.fire_cycles</source>
+        <translation>RTL：CMD_FIRE，req_valid 到 req_ready</translation>
+    </message>
+    <message>
+        <source>fetch.read_mode</source>
+        <translation>每種指令各自放在迴圈裡單獨執行：每道指令的週期扣掉它的執行週期，對照它要讀的位元組數</translation>
+    </message>
+    <message>
+        <source>fetch.transaction_overhead</source>
+        <translation>一道單位元組指令：它的取指時間扣掉交易在匯流排上的時間</translation>
+    </message>
+    <message>
+        <source>main.fetch_cycles</source>
+        <translation>連續執行 N 道單週期指令：（總週期 ÷ N）− 1</translation>
+    </message>
+    <message>
+        <source>peri.fetch_cycles</source>
+        <translation>連續執行 N 道 BR 指令：（總週期 ÷ N）− 1</translation>
+    </message>
+    <message>
+        <source>csr.access_main</source>
+        <translation>由 Main 連續執行 N 道 EXEC_CSR</translation>
+    </message>
+    <message>
+        <source>csr.access_peri</source>
+        <translation>由 Peri 連續執行 N 道 EXEC_CSR</translation>
+    </message>
+    <message>
+        <source>reset.boot_cycles</source>
+        <translation>用邏輯分析儀看重置後第一次 CSR 寫入</translation>
+    </message>
+    <message>
+        <source>event.dispatch_extra</source>
+        <translation>注入事件：從發生到派送的時間，扣掉 latency.event_dispatch</translation>
+    </message>
+    <message>
+        <source>event.eret_extra</source>
+        <translation>從處理程序最後一道指令到恢復後第一道指令的時間</translation>
+    </message>
+    <message>
+        <source>timer.main.clock_div</source>
+        <translation>以週期 N 啟動，量到完成為止的週期數，除以 N</translation>
+    </message>
+    <message>
+        <source>timer.main.start_latency</source>
+        <translation>以週期 1 啟動：總時間扣掉完成延遲</translation>
+    </message>
+    <message>
+        <source>timer.main.done_latency</source>
+        <translation>以週期 1 啟動：總時間扣掉啟動延遲</translation>
+    </message>
+    <message>
+        <source>timer.peri.clock_div</source>
+        <translation>以週期 N 啟動，量到完成為止的週期數，除以 N</translation>
+    </message>
+    <message>
+        <source>timer.peri.start_latency</source>
+        <translation>以週期 1 啟動：總時間扣掉完成延遲</translation>
+    </message>
+    <message>
+        <source>timer.peri.done_latency</source>
+        <translation>以週期 1 啟動：總時間扣掉啟動延遲</translation>
+    </message>
+    <message>
+        <source>timer.prescaler</source>
+        <translation>在相差一個週期的時刻（奇數與偶數週期）各啟動同一個計時器：等待時間不同就是 free_running，相同就是 restart</translation>
+    </message>
+    <message>
+        <source>timer.count</source>
+        <translation>分別以週期 1、2、3 啟動：差值得出每個 tick 的週期數，剩下的部分說明是 n 還是 n + 1</translation>
+    </message>
+    <message>
+        <source>timer.phase</source>
+        <translation>free_running：找出等待時間較長的那些啟動週期</translation>
+    </message>
+    <message>
+        <source>i2ch.overhead</source>
+        <translation>從 EXEC_XFER 發出到第一個 SCL 脈衝的時間</translation>
+    </message>
+    <message>
+        <source>i2c.ack_delay</source>
+        <translation>從第 9 個脈衝的 SCL 下降緣到下一個位元組的時間</translation>
+    </message>
+    <message>
+        <source>i2c.stretch</source>
+        <translation>裝置把 SCL 拉低的時間</translation>
+    </message>
+    <message>
+        <source>i2c.turnaround</source>
+        <translation>匯流排上的重複起始</translation>
+    </message>
+    <message>
+        <source>csr.arbiter_policy</source>
+        <translation>兩個解碼器同時開始、各自在迴圈中執行 EXEC_CSR：看誰被拖慢、慢多少</translation>
+    </message>
+    <message>
+        <source>csr.arbiter_penalty</source>
+        <translation>先後兩方完成時間的差，扣掉先得到的一方占用仲裁器的時間</translation>
+    </message>
+    <message>
+        <source>datapath.contention</source>
+        <translation>Peri 執行 EXEC_PUB 的同時，Main 從結果槽 MOV</translation>
+    </message>
+    <message>
+        <source>datapath.contention_cycles</source>
+        <translation>見 datapath.contention</translation>
+    </message>
+    <message>
+        <source>slot.copy_extra</source>
+        <translation>8 個位元組的 EXEC_PUB，與模型比較</translation>
+    </message>
+    <message>
+        <source>slot.valid_delay</source>
+        <translation>PUB 之後由 Main 輪詢 PERI_RESULT_VALID</translation>
+    </message>
+    <message>
+        <source>flag.arbiter_policy</source>
+        <translation>兩個解碼器同時開始、各自在緊密迴圈中輪詢一個旗標：看誰被拖慢、慢多少</translation>
+    </message>
+    <message>
+        <source>flag.access_cycles</source>
+        <translation>兩道 BR 在同一週期讀旗標：第一道與第二道之間相隔的週期</translation>
+    </message>
+    <message>
+        <source>flag.arbiter_penalty</source>
+        <translation>見 flag.access_cycles</translation>
+    </message>
+    <message>
+        <source>flag.sample_delay_main</source>
+        <translation>切換一個條件，找出第一道看到它的 BR</translation>
+    </message>
+    <message>
+        <source>flag.sample_delay_peri</source>
+        <translation>切換一個條件，找出第一道看到它的 BR</translation>
+    </message>
+</context>
+<context>
+    <name>SimParamPurpose</name>
+    <message>
+        <source>latency.br_cond</source>
+        <translation>BR.COND 一道指令的執行週期（條件成立與否相同）</translation>
+    </message>
+    <message>
+        <source>latency.cascade</source>
+        <translation>CASCADE_BEGIN／CASCADE_END 一道指令的執行週期</translation>
+    </message>
+    <message>
+        <source>latency.alu</source>
+        <translation>ALU 加、減、比較、邏輯、移位一道指令的執行週期</translation>
+    </message>
+    <message>
+        <source>latency.mul</source>
+        <translation>ALU 乘法一道指令的執行週期</translation>
+    </message>
+    <message>
+        <source>latency.mov_setup</source>
+        <translation>MOV 的固定週期（MOV 的執行週期＝固定週期＋每位元組週期 × 長度）</translation>
+    </message>
+    <message>
+        <source>latency.mov_byte</source>
+        <translation>MOV 每搬一個位元組的週期</translation>
+    </message>
+    <message>
+        <source>latency.slot_consume_setup</source>
+        <translation>從 PERI_RESULT_SLOT 取用結果的 MOV 的固定週期（總週期＝固定週期＋每位元組週期 × 長度）</translation>
+    </message>
+    <message>
+        <source>latency.csr_access</source>
+        <translation>一次 CSR 存取的週期（單位元組 EXEC_CSR＝1＋存取；SET8／CLR8 讀改寫＝1＋2 × 存取）</translation>
+    </message>
+    <message>
+        <source>latency.csr_byte</source>
+        <translation>多位元組 EXEC_CSR 每個位元組的週期</translation>
+    </message>
+    <message>
+        <source>latency.csr_done</source>
+        <translation>多位元組 EXEC_CSR 結尾的週期</translation>
+    </message>
+    <message>
+        <source>latency.pub_setup</source>
+        <translation>EXEC_PUB 的固定週期（總週期＝固定週期＋每位元組週期 × 長度）</translation>
+    </message>
+    <message>
+        <source>latency.pub_byte</source>
+        <translation>EXEC_PUB 每發佈一個位元組的週期</translation>
+    </message>
+    <message>
+        <source>latency.event_dispatch</source>
+        <translation>事件派送時轉向處理程序向量所花的週期</translation>
+    </message>
+    <message>
+        <source>latency.eret</source>
+        <translation>BR.ERET 回到返回位址所花的週期</translation>
+    </message>
+    <message>
+        <source>latency.xfer_issue</source>
+        <translation>EXEC_XFER 發出交易的固定週期（不含匯流排上的時間）</translation>
+    </message>
+    <message>
+        <source>clock.cpu_hz</source>
+        <translation>ISA 時脈的頻率（規格 14.1）；所有「週期」都以它為單位</translation>
+    </message>
+    <message>
+        <source>clock.i2c_hz</source>
+        <translation>I2C 匯流排時脈的頻率；決定 EXEC_XFER 與從 EEPROM 取指的時間（27 MHz 下 400 kHz＝每個 SCL 脈衝 67.5 個 ISA 週期）</translation>
+    </message>
+    <message>
+        <source>clock.timer_hz</source>
+        <translation>Main 與 Peri 兩個計時器共用的計數時脈（13.5 MHz＝ISA 時脈除以 2，即每個 tick 2 個 ISA 週期）</translation>
+    </message>
+    <message>
+        <source>timing.frame_cycles</source>
+        <translation>一個畫面的長度；0＝沒有畫面時序（FRAME_END_EVT 不會發生）</translation>
+    </message>
+    <message>
+        <source>timing.vblank_start</source>
+        <translation>垂直消隱視窗在畫面中的起點</translation>
+    </message>
+    <message>
+        <source>timing.vblank_len</source>
+        <translation>垂直消隱視窗的長度</translation>
+    </message>
+    <message>
+        <source>timing.line_cycles</source>
+        <translation>一行的長度；0＝沒有行時序</translation>
+    </message>
+    <message>
+        <source>timing.hblank_start</source>
+        <translation>水平消隱視窗在一行中的起點</translation>
+    </message>
+    <message>
+        <source>timing.hblank_len</source>
+        <translation>水平消隱視窗的長度</translation>
+    </message>
+    <message>
+        <source>frame.wcet_pgl</source>
+        <translation>Frame Timing 的 WCET：PGL 提交最壞要花的時間（消隱視窗剩餘時間不少於它，PGL_COMMIT_ELIGIBLE 才成立）</translation>
+    </message>
+    <message>
+        <source>frame.wcet_ae</source>
+        <translation>Frame Timing 的 WCET：AE 提交最壞要花的時間（AE_COMMIT_ELIGIBLE 的門檻）</translation>
+    </message>
+    <message>
+        <source>frame.wcet_line</source>
+        <translation>Frame Timing 的 WCET：行提交最壞要花的時間（LINE_COMMIT_ELIGIBLE 的門檻）</translation>
+    </message>
+    <message>
+        <source>sim.speed</source>
+        <translation>IDE 讓模擬器以多快的速度執行（真實時間每秒幾個 ISA 週期），只為了方便觀看：20～100 可以逐道指令跟著看，0＝全速。不影響程式的行為與時序</translation>
+    </message>
+    <message>
+        <source>sim.tie_order</source>
+        <translation>兩個 sequencer 在同一週期都可以執行時誰先（計時事件永遠最先）。I2C 匯流排、CSR 仲裁器、Status Flag 各有自己的規則，不由它決定</translation>
+    </message>
+    <message>
+        <source>sim.unmapped_csr</source>
+        <translation>EXEC_CSR 存取環境檔沒有定義的位址時：當成 RAM，或視為 fault</translation>
+    </message>
+    <message>
+        <source>sim.fault_stops</source>
+        <translation>發生 fault 時只停下那一個 sequencer，或兩個都停</translation>
+    </message>
+    <message>
+        <source>fetch.source</source>
+        <translation>兩個解碼器從哪裡取指：eeprom＝每道指令都經 I2C 從 EEPROM 讀出（依硬體的口述說明）；frontend＝開機把 ROM 載入程式 SRAM、之後從 SRAM 讀（依規格 v31）；sram＝直接用組譯結果、不花時間</translation>
+    </message>
+    <message>
+        <source>boot.load</source>
+        <translation>fetch.source = frontend 時，開機把兩份映像從 ROM 讀進程式 SRAM 要多久：i2c＝讀六個區域的匯流排時間；instant＝不花時間。載入完成前兩個 sequencer 都停住</translation>
+    </message>
+    <message>
+        <source>frontend.sram_latency</source>
+        <translation>fetch.source = frontend 時，程式 SRAM 從送出讀取要求到回應的 SRAM 週期數（每個 ISA 週期 2 個 SRAM 週期）</translation>
+    </message>
+    <message>
+        <source>frontend.sram_policy</source>
+        <translation>fetch.source = frontend 時，兩個 Frontend 如何共用一個 SRAM 讀取埠：shared＝先到先得、同時則 Main 先；slots＝每個 ISA 週期 Main、Peri 各有一個時槽</translation>
+    </message>
+    <message>
+        <source>frontend.hold_cycles</source>
+        <translation>fetch.source = frontend 時，Frontend 在 CMD_HOLD（取下一道指令之前）停留的週期</translation>
+    </message>
+    <message>
+        <source>frontend.dec_cycles</source>
+        <translation>fetch.source = frontend 時，Frontend 在 CMD_DEC（檢查並組成正規化命令）停留的週期</translation>
+    </message>
+    <message>
+        <source>frontend.fire_cycles</source>
+        <translation>fetch.source = frontend 時，Frontend 在 CMD_FIRE（等執行引擎接受要求）停留的週期</translation>
+    </message>
+    <message>
+        <source>fetch.read_mode</source>
+        <translation>fetch.source = eeprom 時，解碼器如何從 EEPROM 讀一道指令：sequential＝每個連續區段一次讀取；per_byte＝每個位元組各自一次讀取；instant＝不花匯流排時間</translation>
+    </message>
+    <message>
+        <source>fetch.transaction_overhead</source>
+        <translation>解碼器每次讀 EEPROM 的交易額外週期</translation>
+    </message>
+    <message>
+        <source>main.fetch_cycles</source>
+        <translation>Main 解碼器在每道指令上多花的週期（取描述子與解碼）</translation>
+    </message>
+    <message>
+        <source>peri.fetch_cycles</source>
+        <translation>Peri 解碼器在每道指令上多花的週期（取描述子與解碼）</translation>
+    </message>
+    <message>
+        <source>csr.access_main</source>
+        <translation>Main 這一側一次 CSR 存取的週期；-1＝與 latency.csr_access 相同</translation>
+    </message>
+    <message>
+        <source>csr.access_peri</source>
+        <translation>Peri 這一側一次 CSR 存取的週期；-1＝與 latency.csr_access 相同</translation>
+    </message>
+    <message>
+        <source>reset.boot_cycles</source>
+        <translation>從重置結束到兩個 sequencer 執行第一道指令的週期</translation>
+    </message>
+    <message>
+        <source>event.dispatch_extra</source>
+        <translation>事件派送在 latency.event_dispatch 之外多花的週期（檢查點取樣、載入向量）</translation>
+    </message>
+    <message>
+        <source>event.eret_extra</source>
+        <translation>BR.ERET 在 latency.eret 之外多花的週期</translation>
+    </message>
+    <message>
+        <source>timer.main.clock_div</source>
+        <translation>Main 計時器的時脈：0＝與另一個計時器一樣數 clock.timer_hz（正常情況）；填數字＝只有這個計時器每隔那麼多個 ISA 週期一個 tick（測試用）</translation>
+    </message>
+    <message>
+        <source>timer.main.start_latency</source>
+        <translation>Main 計時器：從啟動它的 EXEC_CSR 到第一個 tick 的週期</translation>
+    </message>
+    <message>
+        <source>timer.main.done_latency</source>
+        <translation>Main 計時器：從最後一個 tick 到 BR 看得到完成旗標的週期</translation>
+    </message>
+    <message>
+        <source>timer.peri.clock_div</source>
+        <translation>Peri 計時器的時脈：0＝與另一個計時器一樣數 clock.timer_hz（正常情況）；填數字＝只有這個計時器每隔那麼多個 ISA 週期一個 tick（測試用）</translation>
+    </message>
+    <message>
+        <source>timer.peri.start_latency</source>
+        <translation>Peri 計時器：從啟動它的 EXEC_CSR 到第一個 tick 的週期</translation>
+    </message>
+    <message>
+        <source>timer.peri.done_latency</source>
+        <translation>Peri 計時器：從最後一個 tick 到 BR 看得到完成旗標的週期</translation>
+    </message>
+    <message>
+        <source>timer.prescaler</source>
+        <translation>兩個計時器的 tick 怎麼產生：free_running＝除頻後的時脈一直在跑，tick 落在固定的格線上，等待時間與啟動時機有關；restart＝啟動時除頻器也重新開始，每次等待都剛好是週期 × 每 tick 的週期數</translation>
+    </message>
+    <message>
+        <source>timer.count</source>
+        <translation>週期設為 N 時實際數幾個 tick：n＝N 個；n_plus_1＝N＋1 個（在下溢時才完成）</translation>
+    </message>
+    <message>
+        <source>timer.phase</source>
+        <translation>只用於 free_running：重置後第一個 tick 所在的週期（tick 的格線由它起算）</translation>
+    </message>
+    <message>
+        <source>i2ch.overhead</source>
+        <translation>從 EXEC_XFER 到 I2C 主控端開始動作的額外週期（i2ch 方塊）</translation>
+    </message>
+    <message>
+        <source>i2c.ack_delay</source>
+        <translation>I2C 每個位元組階段在 ACK 上多花的週期</translation>
+    </message>
+    <message>
+        <source>i2c.stretch</source>
+        <translation>I2C 每個位元組階段的時脈延展週期</translation>
+    </message>
+    <message>
+        <source>i2c.turnaround</source>
+        <translation>帶暫存器位址的讀取在換向（重複起始）時多花的週期</translation>
+    </message>
+    <message>
+        <source>csr.arbiter_policy</source>
+        <translation>Main／Peri 共用的 CSR 仲裁器：先到先得，被占用時另一邊的 EXEC_CSR 要等。兩邊同一週期抵達時由它決定誰先（none＝不模擬競爭）</translation>
+    </message>
+    <message>
+        <source>csr.arbiter_penalty</source>
+        <translation>CSR 仲裁器空出來之後，等待的一方還要多等的週期（交接）</translation>
+    </message>
+    <message>
+        <source>datapath.contention</source>
+        <translation>是否模擬 Data Xfer 的競爭：Peri 的 EXEC_PUB 與 Main 從 PERI_RESULT_SLOT 的 MOV 共用它，被占用時要等</translation>
+    </message>
+    <message>
+        <source>datapath.contention_cycles</source>
+        <translation>Data Xfer 空出來之後，等待的一方還要多等的週期</translation>
+    </message>
+    <message>
+        <source>slot.copy_extra</source>
+        <translation>EXEC_PUB 把 rx_buf 複製到結果槽多花的週期：指令變長，結果也晚這麼久才看得到</translation>
+    </message>
+    <message>
+        <source>slot.valid_delay</source>
+        <translation>從複製完成到 Main 看得到 PERI_RESULT_VALID 的延遲</translation>
+    </message>
+    <message>
+        <source>flag.arbiter_policy</source>
+        <translation>Main／Peri 共用的 Status Flag 單元：會讀旗標的 BR 占用它，另一邊的 BR 要等。兩邊同一週期抵達時由它決定誰先（none＝不模擬競爭）</translation>
+    </message>
+    <message>
+        <source>flag.access_cycles</source>
+        <translation>一道 BR 占用 Status Flag 單元多久</translation>
+    </message>
+    <message>
+        <source>flag.arbiter_penalty</source>
+        <translation>Status Flag 單元空出來之後，等待的 BR 還要多等的週期（交接）</translation>
+    </message>
+    <message>
+        <source>flag.sample_delay_main</source>
+        <translation>Main 的 BR 看到的是幾個週期以前的旗標（計時器、影像視窗、結果槽等；不含 ALU 旗標）</translation>
+    </message>
+    <message>
+        <source>flag.sample_delay_peri</source>
+        <translation>Peri 的 BR 看到的是幾個週期以前的旗標</translation>
+    </message>
+</context>
+<context>
+    <name>SimParamUnit</name>
+    <message>
+        <source>Hz</source>
+        <translation>Hz</translation>
+    </message>
+    <message>
+        <source>ISA cycles</source>
+        <translation>ISA 週期</translation>
+    </message>
+    <message>
+        <source>ISA cycles per byte</source>
+        <translation>ISA 週期／位元組</translation>
+    </message>
+    <message>
+        <source>ISA cycles per second</source>
+        <translation>ISA 週期／秒</translation>
+    </message>
+    <message>
+        <source>ISA cycles per tick</source>
+        <translation>ISA 週期／tick</translation>
+    </message>
+    <message>
+        <source>SRAM cycles</source>
+        <translation>SRAM 週期</translation>
+    </message>
+</context>
+<context>
     <name>SimParams</name>
     <message>
         <source>Parameters: initial values</source>
@@ -1695,6 +3359,93 @@ Double click on the time line: wind the simulator back to that cycle (what is la
     <message>
         <source>Simulator</source>
         <translation>模擬器</translation>
+    </message>
+</context>
+<context>
+    <name>SramPanel</name>
+    <message>
+        <source>Word</source>
+        <translation>Word</translation>
+    </message>
+    <message>
+        <source>Data [31:0]</source>
+        <translation>資料 [31:0]</translation>
+    </message>
+    <message>
+        <source>Image</source>
+        <translation>映像</translation>
+    </message>
+    <message>
+        <source>Byte</source>
+        <translation>位元組</translation>
+    </message>
+    <message>
+        <source>Section</source>
+        <translation>區段</translation>
+    </message>
+    <message>
+        <source>Read now for</source>
+        <translation>目前讀取的用途</translation>
+    </message>
+    <message>
+        <source>The 32-bit word as it is written: byte +0 is bits [7:0], byte +3 is bits [31:24]</source>
+        <translation>寫入的 32 位元 word：位元組 +0 是 bits [7:0]，位元組 +3 是 bits [31:24]</translation>
+    </message>
+    <message>
+        <source>The byte offset of lane +0 in the logical image of its domain (word address - base word) * 4</source>
+        <translation>lane +0 在該 domain 邏輯映像中的位元組偏移：（word 位址 - 起始 word）× 4</translation>
+    </message>
+    <message>
+        <source>While debugging: what the Frontend of Main (M) and of Peri (P) reads from this word to form the instruction it is at</source>
+        <translation>除錯時：Main（M）與 Peri（P）的 Frontend 為了組成目前這道指令，從這個 word 讀取的內容</translation>
+    </message>
+    <message>
+        <source>Nothing is built yet.</source>
+        <translation>尚未建置。</translation>
+    </message>
+    <message>
+        <source>%1 word(s) of the window reserved for this image: not written by boot</source>
+        <translation>保留給這個映像的範圍中還有 %1 個 word：開機載入時不會寫入</translation>
+    </message>
+    <message>
+        <source>%1: words %2..%3 (%4 bytes; window of %5 words)</source>
+        <translation>%1：第 %2..%3 個 word（%4 個位元組；保留範圍 %5 個 word）</translation>
+    </message>
+    <message>
+        <source>One shared 32-bit program SRAM of %1 words, as boot loads it from the ROM; read-only while the program runs.</source>
+        <translation>一顆共用的 32 位元程式 SRAM，共 %1 個 word，內容為開機時從 ROM 載入的結果；程式執行期間只讀不寫。</translation>
+    </message>
+    <message>
+        <source>The placement breaks a rule (overlap, depth or capacity): see memory_proof.json.</source>
+        <translation>配置違反規則（重疊、深度或容量）：請看 memory_proof.json。</translation>
+    </message>
+    <message>
+        <source>%1 at PC 0x%2: %3</source>
+        <translation>%1 在 PC 0x%2：%3</translation>
+    </message>
+    <message>
+        <source>opcode</source>
+        <translation>opcode</translation>
+    </message>
+    <message>
+        <source>inline byte(s)</source>
+        <translation>inline 位元組</translation>
+    </message>
+    <message>
+        <source>constants</source>
+        <translation>常數</translation>
+    </message>
+    <message>
+        <source>Read now (bold: the opcode byte): %1</source>
+        <translation>目前讀取（粗體為 opcode 位元組）：%1</translation>
+    </message>
+    <message>
+        <source>Start debugging to see which bytes each Frontend reads for the instruction it is at.</source>
+        <translation>開始除錯後，會標出各 Frontend 為目前的指令讀取哪些位元組。</translation>
+    </message>
+    <message>
+        <source>(fetch.source = sram: the decoders read these words directly)</source>
+        <translation>（fetch.source = sram：解碼器直接讀這些 word）</translation>
     </message>
 </context>
 <context>
@@ -2029,6 +3780,30 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <source>Heat: how often each block ran</source>
         <translation>熱度：每個積木執行了幾次</translation>
     </message>
+    <message>
+        <source>Set parameters...</source>
+        <translation>設定參數…</translation>
+    </message>
+    <message>
+        <source>%1: instruction parameters</source>
+        <translation>%1：指令參數</translation>
+    </message>
+    <message>
+        <source>Cycle time (%1)</source>
+        <translation>指令週期（%1）</translation>
+    </message>
+    <message>
+        <source>Related (the hardware around it, the decoder)</source>
+        <translation>相關參數（周邊硬體、解碼器）</translation>
+    </message>
+    <message>
+        <source>(none)</source>
+        <translation>（不指定）</translation>
+    </message>
+    <message>
+        <source>Set &quot;%1&quot;</source>
+        <translation>設定「%1」</translation>
+    </message>
 </context>
 <context>
     <name>acide::BlockToolbox</name>
@@ -2126,6 +3901,78 @@ Double click on the time line: wind the simulator back to that cycle (what is la
     <message>
         <source>Step now acts on the %1 sequencer</source>
         <translation>單步現在作用在 %1 序列器</translation>
+    </message>
+    <message>
+        <source>Fix %1: %2 (check the result)</source>
+        <translation>修正 %1：%2（請檢查結果）</translation>
+    </message>
+    <message>
+        <source>Fix %1: %2</source>
+        <translation>修正 %1：%2</translation>
+    </message>
+    <message>
+        <source>No automatic fix for %1: %2</source>
+        <translation>%1 沒有可自動修正的方法：%2</translation>
+    </message>
+    <message>
+        <source>Fix: %1</source>
+        <translation>修正：%1</translation>
+    </message>
+    <message>
+        <source>Fix %1, line %2: could not be put into the blocks: %3</source>
+        <translation>修正 %1，第 %2 行：無法套用到積木：%3</translation>
+    </message>
+    <message>
+        <source>Fixed %1, line %2: %3</source>
+        <translation>已修正 %1，第 %2 行：%3</translation>
+    </message>
+    <message>
+        <source>(a guess: check it)</source>
+        <translation>（這是推測，請檢查）</translation>
+    </message>
+    <message>
+        <source>No problems are left: the program can be run or debugged.</source>
+        <translation>已沒有任何問題：程式可以執行或開始除錯。</translation>
+    </message>
+    <message>
+        <source>%1 warning(s) left; the program builds and can be run or debugged.</source>
+        <translation>還有 %1 個警告；程式可以建置，並可執行或除錯。</translation>
+    </message>
+    <message>
+        <source>%1 error(s) and %2 warning(s) left.</source>
+        <translation>還有 %1 個錯誤、%2 個警告。</translation>
+    </message>
+    <message>
+        <source>Fix: nothing here has one sure repair.</source>
+        <translation>修正：這裡沒有可確定的修正方法。</translation>
+    </message>
+    <message>
+        <source>Fix All Problems That Have One Sure Repair</source>
+        <translation>修正所有可確定修正的問題</translation>
+    </message>
+    <message>
+        <source>Fixed %1 problem(s). Nothing is left: the program can be run or debugged.</source>
+        <translation>已修正 %1 個問題。已沒有任何問題：程式可以執行或開始除錯。</translation>
+    </message>
+    <message>
+        <source>Fixed %1 problem(s). %2 warning(s) are left; the program can be run or debugged.</source>
+        <translation>已修正 %1 個問題。還有 %2 個警告；程式可以執行或除錯。</translation>
+    </message>
+    <message>
+        <source>Fixed %1 problem(s). %2 error(s) and %3 warning(s) are left: they have no sure repair, or show only now.</source>
+        <translation>已修正 %1 個問題。還有 %2 個錯誤、%3 個警告：它們沒有可確定的修正方法，或是現在才出現。</translation>
+    </message>
+    <message>
+        <source>Nothing was changed: no problem has one sure repair. %1 error(s) and %2 warning(s) are left.</source>
+        <translation>沒有修改任何內容：沒有可確定修正的問題。還有 %1 個錯誤、%2 個警告。</translation>
+    </message>
+    <message>
+        <source>Fixing the problem on line %1...</source>
+        <translation>正在修正第 %1 行的問題…</translation>
+    </message>
+    <message>
+        <source>Fixing all problems that have one sure repair...</source>
+        <translation>正在修正所有可確定修正的問題…</translation>
     </message>
 </context>
 <context>
@@ -2311,6 +4158,14 @@ Double click on the time line: wind the simulator back to that cycle (what is la
     <message>
         <source>the CSR arbiter, which the other one is using</source>
         <translation>另一個正在使用的 CSR 仲裁器</translation>
+    </message>
+    <message>
+        <source>the Status Flag unit, which the other one is using</source>
+        <translation>另一個正在使用的 Status Flag 單元</translation>
+    </message>
+    <message>
+        <source>the I2C bus (an EEPROM fetch or an EXEC_XFER of the other one)</source>
+        <translation>I2C 匯流排（另一個正在從 EEPROM 取指令或做 EXEC_XFER）</translation>
     </message>
 </context>
 <context>
@@ -2591,10 +4446,6 @@ default、nack、write_nack、extra_cycles：整個裝置的行為</translation>
         <translation>類型</translation>
     </message>
     <message>
-        <source>Register</source>
-        <translation>暫存器</translation>
-    </message>
-    <message>
         <source>Add row</source>
         <translation>新增一列</translation>
     </message>
@@ -2771,6 +4622,180 @@ sim：tie_order、unmapped_csr、fault_stops    timing：frame_cycles、vblank_s
     <message>
         <source>Hardware: %1</source>
         <translation>硬體: %1</translation>
+    </message>
+    <message>
+        <source>Virtual I2C module (made-up values; docs/SIM.md section 4b):
+init A = b0 b1 ...  register contents; readonly A / w1c A = bit mask
+field NAME = A s16be scale=0.01 unit=C  where a value sits and how it is coded
+gen NAME = fixed | ramp | sine | noise | random | table ... (terms joined with +)
+measure = continuous period=N | on_write A delay=N, with ready=A:bit
+fault nack_every / stuck / jump; seed, autoinc, default, extra_cycles</source>
+        <translation>虛擬 I2C 模組（模擬的假資料；docs/SIM.md 第 4b 節）：
+init A = b0 b1 ...  暫存器內容；readonly A／w1c A = 位元遮罩
+field 名稱 = A s16be scale=0.01 unit=C  數值放在哪裡、怎麼編碼
+gen 名稱 = fixed | ramp | sine | noise | random | table ...（多個項目用 + 相加）
+measure = continuous period=N | on_write A delay=N，可加 ready=A:bit
+fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</translation>
+    </message>
+    <message>
+        <source>Register / name</source>
+        <translation>暫存器／名稱</translation>
+    </message>
+    <message>
+        <source>Sensor definition</source>
+        <translation>Sensor 定義</translation>
+    </message>
+    <message>
+        <source>Sensor definition from file...</source>
+        <translation>從檔案匯入 Sensor 定義...</translation>
+    </message>
+    <message>
+        <source>The sensor this device is. A virtual device takes its fields, generators and identity register from the definition (rows of its own win); every device gets register names DEVICE_FIELD in the generated definitions.</source>
+        <translation>這個裝置是哪一顆 sensor。虛擬裝置會從定義取得欄位、產生器與識別暫存器（裝置自己的列優先）；每個裝置都會在產生的定義檔中得到暫存器名稱 裝置_欄位。</translation>
+    </message>
+    <message>
+        <source>Gyroscope</source>
+        <translation>陀螺儀</translation>
+    </message>
+    <message>
+        <source>Accelerometer</source>
+        <translation>加速度計</translation>
+    </message>
+    <message>
+        <source>Temperature</source>
+        <translation>溫度</translation>
+    </message>
+    <message>
+        <source>Humidity</source>
+        <translation>濕度</translation>
+    </message>
+    <message>
+        <source>Pressure</source>
+        <translation>氣壓</translation>
+    </message>
+    <message>
+        <source>Light</source>
+        <translation>光照</translation>
+    </message>
+    <message>
+        <source>Distance</source>
+        <translation>距離</translation>
+    </message>
+    <message>
+        <source>Magnetometer</source>
+        <translation>磁力計</translation>
+    </message>
+    <message>
+        <source>e.g. dps, degC, %RH (no spaces)</source>
+        <translation>例如 dps、degC、%RH（不可有空白）</translation>
+    </message>
+    <message>
+        <source>0x00 .. 0x7F (optional)</source>
+        <translation>0x00 .. 0x7F（選填）</translation>
+    </message>
+    <message>
+        <source>register (optional)</source>
+        <translation>暫存器（選填）</translation>
+    </message>
+    <message>
+        <source>value it reads</source>
+        <translation>讀到的值</translation>
+    </message>
+    <message>
+        <source>Output unit</source>
+        <translation>輸出單位</translation>
+    </message>
+    <message>
+        <source>Default I2C address</source>
+        <translation>預設 I2C 位址</translation>
+    </message>
+    <message>
+        <source>Identity register (WHO_AM_I)</source>
+        <translation>識別暫存器（WHO_AM_I）</translation>
+    </message>
+    <message>
+        <source>A sensor you define (there is no built-in list; lib/sensors has examples). Fields: where each value sits, how it is coded and its unit (empty = the output unit); the value = raw x scale + offset. The default generator is what a virtual I2C module made from this definition produces (docs/SIM.md section 4b). A device that names this definition gets register names DEVICE_FIELD.</source>
+        <translation>由你自己定義的 sensor（沒有內建清單；lib/sensors 有範例）。欄位：數值在哪個暫存器、怎麼編碼、單位（空白 = 輸出單位）；數值 = 原始值 × 倍率 + 偏移。預設產生器是用這份定義建立的虛擬 I2C 模組所產生的值（docs/SIM.md 第 4b 節）。選用這份定義的裝置會得到暫存器名稱 裝置_欄位。</translation>
+    </message>
+    <message>
+        <source>Field</source>
+        <translation>欄位</translation>
+    </message>
+    <message>
+        <source>Register</source>
+        <translation>暫存器</translation>
+    </message>
+    <message>
+        <source>Format</source>
+        <translation>格式</translation>
+    </message>
+    <message>
+        <source>Scale</source>
+        <translation>倍率</translation>
+    </message>
+    <message>
+        <source>Offset</source>
+        <translation>偏移</translation>
+    </message>
+    <message>
+        <source>Unit</source>
+        <translation>單位</translation>
+    </message>
+    <message>
+        <source>Default generator</source>
+        <translation>預設產生器</translation>
+    </message>
+    <message>
+        <source>Add field</source>
+        <translation>新增欄位</translation>
+    </message>
+    <message>
+        <source>Remove field</source>
+        <translation>移除欄位</translation>
+    </message>
+    <message>
+        <source>Export to lib/sensors...</source>
+        <translation>匯出到 lib/sensors...</translation>
+    </message>
+    <message>
+        <source>Writes NAME.achw (this definition) and NAME.inc (its register names) into a folder, by default lib/sensors</source>
+        <translation>把 名稱.achw（這份定義）和 名稱.inc（暫存器名稱）寫到一個資料夾，預設是 lib/sensors</translation>
+    </message>
+    <message>
+        <source>Other keys for the virtual I2C module, one per line (measure = ..., init A = ..., readonly A = ..., w1c A = ..., default, autoinc, seed):</source>
+        <translation>虛擬 I2C 模組的其他設定，一行一個（measure = ...、init A = ...、readonly A = ...、w1c A = ...、default、autoinc、seed）：</translation>
+    </message>
+    <message>
+        <source>There is no sensor definition called %1</source>
+        <translation>沒有名為 %1 的 Sensor 定義</translation>
+    </message>
+    <message>
+        <source>Import sensor definition</source>
+        <translation>匯入 Sensor 定義</translation>
+    </message>
+    <message>
+        <source>Hardware description (*.achw)</source>
+        <translation>硬體描述 (*.achw)</translation>
+    </message>
+    <message>
+        <source>This description already has %1. Replace it with the imported definition?</source>
+        <translation>這份描述已經有 %1。要用匯入的定義取代嗎？</translation>
+    </message>
+    <message>
+        <source>Export sensor definition</source>
+        <translation>匯出 Sensor 定義</translation>
+    </message>
+    <message>
+        <source>%1.achw already exists in this folder. Replace it?</source>
+        <translation>這個資料夾已經有 %1.achw。要取代嗎？</translation>
+    </message>
+    <message>
+        <source>Sensor definitions</source>
+        <translation>Sensor 定義</translation>
+    </message>
+    <message>
+        <source>  (not defined)</source>
+        <translation>  （未定義）</translation>
     </message>
 </context>
 <context>
@@ -3208,10 +5233,6 @@ An IDE for the Sensor Micro-Sequencer ISA, built on the AssemblyCore assembler.<
         <translation>資料中斷點</translation>
     </message>
     <message>
-        <source>FAULT</source>
-        <translation>錯誤（FAULT）</translation>
-    </message>
-    <message>
         <source>both sequencers are idle</source>
         <translation>兩個定序器都已閒置</translation>
     </message>
@@ -3474,6 +5495,218 @@ An IDE for the Sensor Micro-Sequencer ISA, built on the AssemblyCore assembler.<
     <message>
         <source>Step Peri</source>
         <translation>單步 Peri</translation>
+    </message>
+    <message>
+        <source>Debug from an EEPROM Image...</source>
+        <translation>從 EEPROM 映像除錯…</translation>
+    </message>
+    <message>
+        <source>The decoders fetch every instruction from a burned EEPROM image (PREFIX.eeprom.bin with its .eeprom.json); the Decoder panel compares what they decode with the source</source>
+        <translation>Decoder 從一份燒錄好的 EEPROM 映像（PREFIX.eeprom.bin 與旁邊的 .eeprom.json）取每一條指令；Decoder 解碼面板會把解出的指令和原始碼比對</translation>
+    </message>
+    <message>
+        <source>Debug from an EEPROM image</source>
+        <translation>從 EEPROM 映像除錯</translation>
+    </message>
+    <message>
+        <source>EEPROM images (*.eeprom.bin);;All files (*)</source>
+        <translation>EEPROM 映像 (*.eeprom.bin);;所有檔案 (*)</translation>
+    </message>
+    <message>
+        <source>EEPROM image</source>
+        <translation>EEPROM 映像</translation>
+    </message>
+    <message>
+        <source>The decoders fetch from %1</source>
+        <translation>Decoder 從 %1 取指令</translation>
+    </message>
+    <message>
+        <source>Debug from the Build&apos;s EEPROM</source>
+        <translation>使用建置產生的 EEPROM 除錯</translation>
+    </message>
+    <message>
+        <source>The decoders fetch from the EEPROM image of the newest build (from the next start)</source>
+        <translation>Decoder 改從最新建置產生的 EEPROM 映像取指令（下次開始除錯時生效）</translation>
+    </message>
+    <message>
+        <source>Build the EEPROM Image...</source>
+        <translation>產生 EEPROM 燒錄檔…</translation>
+    </message>
+    <message>
+        <source>Verify an EEPROM Image...</source>
+        <translation>驗證 EEPROM 燒錄檔…</translation>
+    </message>
+    <message>
+        <source>Disassemble an EEPROM Image...</source>
+        <translation>反組譯 EEPROM 燒錄檔…</translation>
+    </message>
+    <message>
+        <source>The decoder finds problems in the bytes of the program before it runs: A (not a legal encoding) %1, B (breaks a rule of the spec) %2 -- see Problems</source>
+        <translation>解碼器在程式執行前就發現燒錄內容有問題：A（不合法的編碼）%1 條、B（違反規格）%2 條，請看「問題」面板</translation>
+    </message>
+    <message>
+        <source>FAULT %1 (%2)</source>
+        <translation>執行錯誤 %1 類（%2）</translation>
+    </message>
+    <message>
+        <source>not a legal encoding</source>
+        <translation>不合法的編碼</translation>
+    </message>
+    <message>
+        <source>breaks a rule of the spec</source>
+        <translation>違反規格</translation>
+    </message>
+    <message>
+        <source>the state when it ran</source>
+        <translation>執行當下的狀態</translation>
+    </message>
+    <message>
+        <source>This project debugs from the burned EEPROM image %1 (debug_eeprom); Debug &gt; Debug from the Build&apos;s EEPROM switches back</source>
+        <translation>這個專案從燒錄檔 %1 除錯（debug_eeprom）；除錯 →「使用建置產生的 EEPROM 除錯」可以切回</translation>
+    </message>
+    <message>
+        <source>debug_eeprom %1 cannot be used: %2</source>
+        <translation>debug_eeprom 指定的 %1 無法使用：%2</translation>
+    </message>
+    <message>
+        <source>  Cycle counts and WCET use the simulator&apos;s hardware parameters: %1</source>
+        <translation>  週期數與 WCET 採用模擬器的硬體參數：%1</translation>
+    </message>
+    <message>
+        <source>%1 cycles (%2 executing + %3 fetching the instructions)</source>
+        <translation>%1 個週期（執行 %2 ＋ 取指 %3）</translation>
+    </message>
+    <message>
+        <source>  Fetch time is counted as: %1. Waiting for the other sequencer (shared bus, arbiters) is not counted.</source>
+        <translation>  取指時間的算法：%1。不含等待另一個 sequencer（共用匯流排、仲裁器）的時間。</translation>
+    </message>
+    <message>
+        <source>How far the outputs of the build may be trusted (L0 structural, L1 binary-approved, L2 timing-approved): click to see what is missing</source>
+        <translation>建置結果可以相信到什麼程度（L0 結構、L1 二進位核准、L2 時序核准）：點一下看還缺什麼</translation>
+    </message>
+    <message>
+        <source>L0 structural</source>
+        <translation>L0 結構</translation>
+    </message>
+    <message>
+        <source>L1 binary-approved</source>
+        <translation>L1 二進位核准</translation>
+    </message>
+    <message>
+        <source>L2 timing-approved</source>
+        <translation>L2 時序核准</translation>
+    </message>
+    <message>
+        <source>No build yet: this is the level of the default profile.</source>
+        <translation>尚未建置：這是預設 profile 的等級。</translation>
+    </message>
+    <message>
+        <source>Check the program (syntax, fields, ranges, data flow), look at the layout, simulate and compare alternatives.</source>
+        <translation>檢查程式（語法、欄位、範圍、資料流）、查看版面、模擬並比較不同做法。</translation>
+    </message>
+    <message>
+        <source>Burn the images: the encoding, the placement and the load plan are the hardware&apos;s.</source>
+        <translation>燒錄映像：編碼、擺放位置與載入計畫都與硬體一致。</translation>
+    </message>
+    <message>
+        <source>Sign off the timing: the WCET and the event latency are bounded with confirmed numbers.</source>
+        <translation>簽核時序：WCET 與事件延遲以已確認的數值算出上界。</translation>
+    </message>
+    <message>
+        <source>That the image boots or runs correctly on the hardware, or that any cycle count is a guarantee.</source>
+        <translation>這份映像能在硬體上開機或正確執行，或任何週期數是保證值。</translation>
+    </message>
+    <message>
+        <source>That a WCET or an event latency is a guarantee: the timing is planning-only.</source>
+        <translation>WCET 或事件延遲是保證值：時序僅供規劃。</translation>
+    </message>
+    <message>
+        <source>Timing behaviour of an architecture nobody has validated in RTL.</source>
+        <translation>未經 RTL 驗證的架構時序行為。</translation>
+    </message>
+    <message>
+        <source>You may:</source>
+        <translation>可以做：</translation>
+    </message>
+    <message>
+        <source>Do not claim:</source>
+        <translation>不可宣稱：</translation>
+    </message>
+    <message>
+        <source>The level is decided by what has been confirmed against the hardware, not by whether the program builds. It changes nothing that is computed.</source>
+        <translation>等級取決於哪些數值已對照硬體確認，與程式是否建置成功無關；它不會改變任何計算結果。</translation>
+    </message>
+    <message>
+        <source>Missing for %1</source>
+        <translation>要達到 %1 還缺</translation>
+    </message>
+    <message>
+        <source>profile group</source>
+        <translation>profile 群組</translation>
+    </message>
+    <message>
+        <source>hardware parameter</source>
+        <translation>硬體參數</translation>
+    </message>
+    <message>
+        <source>not in the tools yet</source>
+        <translation>工具尚未支援</translation>
+    </message>
+    <message>
+        <source>Readiness: L%1</source>
+        <translation>就緒等級：L%1</translation>
+    </message>
+    <message>
+        <source>Readiness of the build</source>
+        <translation>建置的就緒等級</translation>
+    </message>
+    <message>
+        <source>  The WCET is planning-only, not a guarantee: readiness is %1 (click the level in the status bar to see what is missing).</source>
+        <translation>  WCET 僅供規劃，不是保證值：就緒等級為 %1（點狀態列的等級看還缺什麼）。</translation>
+    </message>
+    <message>
+        <source>Default Fetch Model</source>
+        <translation>預設取指方式</translation>
+    </message>
+    <message>
+        <source>Every instruction is read from the I2C EEPROM (as the hardware was described)</source>
+        <translation>每道指令都從 I2C EEPROM 讀出（依硬體的口述說明）</translation>
+    </message>
+    <message>
+        <source>fetch.source = eeprom: before it executes an instruction, the decoder reads it from the EEPROM over the I2C bus. Thousands of cycles each; shares the bus with EXEC_XFER.</source>
+        <translation>fetch.source = eeprom：解碼器執行每道指令之前，先經 I2C 匯流排從 EEPROM 讀出它。每道數千個週期；與 EXEC_XFER 共用匯流排。</translation>
+    </message>
+    <message>
+        <source>Boot loads the program into the SRAM (as specification v31 has it)</source>
+        <translation>開機時把程式載入 SRAM（依規格 v31）</translation>
+    </message>
+    <message>
+        <source>fetch.source = frontend: at power-on boot copies the ROM into the program SRAM, then the two Frontends fetch from the SRAM. A few cycles each.</source>
+        <translation>fetch.source = frontend：開機時 Boot 把 ROM 複製到程式 SRAM，之後兩個 Frontend 從 SRAM 取指。每道只要幾個週期。</translation>
+    </message>
+    <message>
+        <source>Default fetch model: %1. This project sets fetch.source itself (%2), which wins.</source>
+        <translation>預設取指方式：%1。這個專案自己設定了 fetch.source（%2），以專案為準。</translation>
+    </message>
+    <message>
+        <source>Default fetch model: %1. Cycle counts and the WCET are counted again.</source>
+        <translation>預設取指方式：%1。週期數與 WCET 會重新計算。</translation>
+    </message>
+    <message>
+        <source>This project sets fetch.source itself: %1</source>
+        <translation>這個專案自己設定了 fetch.source：%1</translation>
+    </message>
+    <message>
+        <source>In use now: %1</source>
+        <translation>目前使用：%1</translation>
+    </message>
+    <message>
+        <source>The project has no hardware description</source>
+        <translation>專案沒有硬體描述</translation>
+    </message>
+    <message>
+        <source>No device %1 in the hardware description</source>
+        <translation>硬體描述中沒有裝置 %1</translation>
     </message>
 </context>
 <context>

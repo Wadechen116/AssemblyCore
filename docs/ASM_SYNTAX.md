@@ -16,11 +16,17 @@ asmc [選項] file.asm [file2.asm ...]
   -I DIR               .include 的搜尋目錄（同時搜尋含入檔所在目錄）
   --list --map --dbg --hex     產生 .lst / .map / .dbg.json / .hex
   --wcet A:B           Main 標籤 A 到 B 之間的最壞情況週期數（可重複）
+  --params FILE        模擬器的硬體參數檔（.simparams），用於週期數與 WCET
+  --param KEY=VALUE    單一硬體參數，例如 clock.i2c_hz=1000000（可重複；優先於 --params）
+  --fetch-time         以預設參數把取指時間算進 WCET（給了 --params／--param 就已包含）
+  --readiness          列出就緒等級（L0 結構／L1 二進位核准／L2 時序核准）、可以做什麼、還缺什麼，然後結束
   --pad-tables         每個描述子表補到 profile 的深度
   --werror             警告視為錯誤
 ```
 
 輸出：`PREFIX.main.bin`、`PREFIX.peri.bin`（映像檔，第 8 節）。有錯誤時不寫任何檔案，結束碼 1。
+
+**WCET 的兩種算法**。不加上面三個選項時，WCET 只是指令的執行週期（原本的行為）。加了任何一個，`asmc` 就和 AssemblyCoreIDE、模擬器用同一種算法：參數中的 `latency.*`、`clock.*_hz` 取代 profile 的數字，並加上硬體取出每道指令的時間（`fetch.source` 預設是 I2C EEPROM；`frontend` 為程式 SRAM；`sram` 或 `fetch.read_mode = instant` 不加）。輸出分開列出，例如 `WCET T: 33443 cycles (10 executing + 33433 fetching the instructions)`。不含等另一個 sequencer 的時間。映像不受這些選項影響。要得到和 IDE 相同的數字：專案有 `.simparams` 就用 `--params 那個檔`，沒有就用 `--fetch-time`。參數清單：`asmsim --list-params`。
 
 建置本專案（只需要 C++17 編譯器與 CMake）：`cmake -S . -B build && cmake --build build && ctest --test-dir build`。
 
@@ -281,15 +287,16 @@ Peri:  程式碼 | PeriXferOneByteDesc | PeriXferMultiByteDesc | PeriPublishDesc
 
 | # | 假設 | 規格書狀況 | 如何改 |
 |---|---|---|---|
-| 1 | ALU 子運算碼：arith ADD=0 SUB=1 MUL=2 INC=3 DEC=4；cmp EQ=0 NE=1 LT=2 GE=3；logic AND=0 OR=1 XOR=2 NOT=3；shift SHL=0 SHR=1 | 6.3 只列名稱 | `isa.h` |
+| 1 | ALU 子運算碼：arith ADD=0 SUB=1 MUL=2 INC=3 DEC=4；cmp EQ=0 NE=1 LT=2 GE=3；logic AND=0 OR=1 XOR=2 NOT=3 | 6.3 只列名稱 | profile `alu_*`（見第 11 項） |
 | 2 | 多位元組描述子在映像檔中為小端 | 未規定 | profile `big_endian` |
 | 3 | ImageLayout 旁路欄位寬 16 位元，順序同 3.1 列舉 | v31 只說是 sideband，寬度由 profile | profile `layout_offset_bits` |
 | 4 | DeviceMap 項目 1 位元組：bit7 = bus_type，bit6:0 = I2C 位址 | 只給位元寬度 | profile `device_map_entry_bytes`、`_bus_shift`、`_addr_shift` |
 | 5 | 描述子表只輸出用到的項目（`--pad-tables` 可補滿） | 3.1 允許兩種 | `--pad-tables` |
 | 6 | 延遲數值採規格 14.3／14.4 的**規劃數值**（MOV = 1+len、一位元組 CSR = 1+2、BR = 1…），CSR_ACCESS_CYC = 2、CSR_BYTE_CYC = 2 是我取的 | 7.4.5 要求實作提供最終表 | profile `[latency]` 鍵 |
 | 7 | 普通 BR 的目標欄位 8 位元（0..255）；程式大小上限由 PC 寬度與容量決定，兩者是不同的限制 | v31 7.2 | profile `main_pc_width`、`peri_pc_width`、`max_code_bytes` |
-| 10 | 實體 SRAM：深度 1024 word、Main 基底 0、Peri 基底 512、各 2048 位元組 | v31 只給玩具例 | profile `physical_sram_depth_words`、`*_image_base_word`、`*_capacity_bytes` |
+| 10 | 實體 SRAM：深度 1024 word、Main 基底 0、Peri 基底 512、各 2048 位元組 | v31 只給玩具例 | profile `sram_depth_words`、`*_image_base_word`、`*_capacity_bytes` |
 | 11 | ALU 子運算碼數值可由 profile 重映射（兩版規格都沒定義數值） | 未規定 | profile `alu_*` |
+| 12 | 移位方向位元 `shift_dir`（SHIFT 描述子 bit 4）：SHL=0、SHR=1 | 交接文件說 SHIFT 已明確可依定義編碼；規格 6.3／6.7 只見名稱，未見數值（兩者不一致，待 RTL 確認） | `isa.h` 的 `ShiftDir`（沒有 profile 鍵） |
 | 8 | CSR 位址、service_id、DeviceMap 由使用者的 `.csr`/`.service`/`.devmap` 提供 | 規格只給名稱 | 你的 `.inc` |
 | 9 | （已解決）v31 5.1 明定：常數池只能進 scratchpad，csrbuf 只是 MOV 來源；同區域只禁止重疊（是否容許不重疊的自拷貝仍需 RTL 測試確認，profile `same_region_mov`） | v31 5.1、5.2 | `lower.cpp` `movChecks`、profile |
 

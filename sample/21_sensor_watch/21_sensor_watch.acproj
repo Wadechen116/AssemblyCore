@@ -1,0 +1,12 @@
+# AssemblyCoreIDE project
+name = 21_sensor_watch
+source = board.gen.inc
+source = sensor_watch.asm
+hardware = board.achw
+environment = board.gen.env.cfg
+scenario = sensor_watch.scn
+simparams = sensor_watch.simparams
+call_model = inline
+dataflow = warn
+output_dir = out_sample21
+sample_expect = ok

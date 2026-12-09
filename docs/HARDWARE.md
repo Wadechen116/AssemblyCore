@@ -33,7 +33,8 @@ board.achw ──asmhw gen / 設計器──►  board.gen.inc      （組譯器
 | 板子 | 名稱、說明、產生檔的檔名 | — |
 | 常數 | `.equ` 具名數值、`.const`（1 或 2 位元組） | `.equ`、`.const` |
 | CSR 暫存器 | 名稱、位址、種類（ram／value／action／status／const）、重置值、訊號綁定、**每個位元**的模擬動作與組譯器角色 | `.csr`、`.csrbit`、`[csr]` |
-| I2C 裝置 | 名稱、7 位元位址、DeviceMap 項目、暫存器內容表 | `.devmap`、`[device]` |
+| I2C 裝置 | 名稱、7 位元位址、DeviceMap 項目、種類（`scripted` 或虛擬 I2C 模組 `virtual`）、暫存器內容表（列的類型跟著種類：`virtual` 是 init／readonly／w1c／field／gen／measure／fault…） 、選用的 sensor 定義 | `.devmap`、`[device]`、暫存器名稱 `.equ` |
+| Sensor 定義 | 類型、名稱、輸出單位、預設位址、識別暫存器、欄位（暫存器、格式、倍率、偏移、單位、預設產生器）、虛擬模組的其他預設鍵 | 選用它的裝置：`[device]` 的鍵與 `.equ 裝置_欄位` |
 | 服務 | 名稱、id、資料位元組數、線上位元組序 | `.service … , len=, big/little` |
 | 模擬器環境 | `[sim]` `[timing]` `[latency]` `[inject]`…（一行一個 `key = value`） | 環境檔對應區段 |
 | 組譯器行 | 設計器不認得的行（例如 `.include`） | 原封不動寫進定義檔 |
@@ -53,6 +54,7 @@ board.achw ──asmhw gen / 設計器──►  board.gen.inc      （組譯器
 - 表單由「每個鍵的說明表」產生（`asmcore/profile_info.h`），每個群組一個頁籤：描述子表深度、PC 寬度、SRAM 配置、映像佈局與對齊、描述子位元組序、DeviceMap 排列、ALU 子運算碼、softret、重置狀態、事件、延遲數字。範圍由程式碼決定，不會填出載入器拒絕的值。
 - **只改那一行**：保留檔案的註解、順序與縮排；重複的鍵改最後一個（載入器採用的那個）；沒有的鍵附加在檔尾。修改立即成為工作區的未存檔緩衝區，下一次建置／除錯就用新值。
 - **缺口清單**：規格沒有給、也沒有人確認過的數值（ALU 編號、描述子位元組序、SRAM 配置、DeviceMap 排列、映像佈局、PC 寬度、事件、延遲、兩項選用硬體功能）是「規劃值」。工具照樣能用它們，但頁面頂端明講「結果只能當規劃參考」。硬體負責人確認某群組後，勾選該頁籤的確認框，profile 多一行 `confirmed = alu, placement`。
+- **就緒等級**：缺口決定建置結果可以相信到什麼程度。編碼／擺放類的八組（`pc_width`、`same_region`、`placement`、`eeprom`、`layout`、`descriptor_endian`、`device_map`、`alu`）全部確認是 L1（可燒錄）；`latency`、`events` 屬於 L2（時序）。IDE 狀態列顯示目前等級，`asmc --readiness` 列出還缺什麼。說明見 `docs/PROJECT_STATUS.md` 2.15。
 - 命令列：`asmc --profile-gaps` 列出缺口、原因與涵蓋的鍵；`asmc --artifacts` 的 `manifest.json` 記錄 `unconfirmed`。
 - 可確認的群組：`pc_width`、`same_region`、`placement`、`layout`、`descriptor_endian`、`device_map`、`alu`、`events`、`latency`。
 
@@ -91,6 +93,29 @@ reg 0x3a = 0x00, 0x00, 0x01      ; 其餘鍵同環境檔（docs/SIM.md 第 4 節
 block 0x43 = 0x00 0x0A 0x00 0x14
 ; simulated = false              ; 只有 DeviceMap 項目，環境檔不產生（模擬器回 NACK）
 
+[device env]                     ; 虛擬 I2C 模組：kind = virtual，鍵見 docs/SIM.md 第 4b 節
+addr = 0x44
+index = 1
+kind = virtual
+field temp = 0x00 s16be scale=0.01 unit=C
+gen temp = ramp from=20 to=30 time=2700000 + noise amp=0.05
+
+[device gyro]                    ; 用 sensor 定義：sensor = 定義名稱
+addr = 0x69
+index = 2
+kind = virtual
+sensor = MPU6050
+gen gyro_z = fixed value=3       ; 裝置自己的鍵優先於定義
+
+[sensor MPU6050]                 ; sensor 定義（見下方「Sensor 定義」）
+type = 陀螺儀
+unit = dps
+addr = 0x68
+id = 0x75:0x68
+field gyro_x = 0x43 s16be scale=0.00763
+gen gyro_x = sine amp=100 period=270000 + noise amp=1
+measure = continuous period=27000 ready=0x3a:0
+
 [service SID_IMU_GYRO_RAW]
 id = 1
 len = 6
@@ -102,6 +127,29 @@ tie_order = main peri
 [raw_inc]                        ; 設計器不認得的組譯器行
 line = .include "other.inc"
 ```
+
+## Sensor 定義（`[sensor 名稱]`）
+
+使用者自己定義的 sensor（`docs/EDGE_SENSORS.md` 10.2.2；**沒有內建清單**，`lib/sensors/` 只是範例）。一份定義可以給好幾個裝置用。
+
+| 鍵 | 意思 |
+|---|---|
+| `type` | 類型（自由文字：陀螺儀、溫度、濕度…；設計器有常用清單）。必填 |
+| `unit` | 輸出單位；欄位沒寫 `unit=` 時用它。不可有空白 |
+| `addr` | 預設 7-bit 位址：設計器裡裝置選了這份定義時帶入 |
+| `id = 暫存器:值` | 識別暫存器（WHO_AM_I）與讀到的值 |
+| `field 名稱 = 暫存器 格式 [scale=] [offset=] [unit=]` | 數值在哪、怎麼編碼（同 `docs/SIM.md` 第 4b 節）。名稱用小寫 |
+| `gen 名稱 = ...` | 虛擬 I2C 模組的預設產生器（第 4b 節） |
+| `measure`、`init A`、`readonly A`、`w1c A`、`default`、`autoinc`、`seed` | 虛擬 I2C 模組的其他預設值 |
+| `description` | 說明 |
+
+裝置用 `sensor = 名稱` 選定義：
+
+- **`kind = virtual`**：產生環境檔時，把定義的識別暫存器（成為 `init`）、其他鍵、欄位、產生器放進 `[device]`；裝置自己寫的同名鍵優先（`init 0x75` 與 `init 117` 算同一個）。模擬器看到的是展開後的鍵，不知道有 sensor 定義。
+- **其他種類**（`scripted`）：不展開，定義只用於暫存器名稱與之後的數值換算（`docs/EDGE_SENSORS.md` W-9h）。
+- **暫存器名稱**：每個選了定義的裝置，在產生的定義檔得到 `.equ 裝置_欄位 = 暫存器`、`.equ 裝置_ID = 識別暫存器`（大寫），例如 `IMU_GYRO_X`。這些名稱和 CSR、服務、常數共用名稱空間。
+
+匯出／匯入：設計器的 sensor 定義頁可以「匯出到 lib/sensors」，寫出 `<名稱>.achw`（只有這份定義）與 `<名稱>.inc`（`名稱_ADDR`、`名稱_欄位`、`名稱_ID`）；「新增 → 從檔案匯入 Sensor 定義」讀回來，同名的定義先問再取代。預設資料夾是程式旁邊的 `lib/sensors`（開發時往上找到原始碼目錄的 `lib/sensors`）。
 
 ## 命令列：`asmhw`
 
@@ -118,7 +166,8 @@ asmhw import --inc defs.inc [--env env.cfg] -o board.achw     由既有檔案建
 |---|---|
 | 名稱 | CSR、服務、常數、`.equ`、DeviceMap 名稱共用組譯器的**同一個**名稱空間；必須是識別字且不重複 |
 | CSR | 位址 0x000..0xFFF 且不重複（`value` 種類佔 `bytes` 個位址）；種類正確；`value` 要有 `bind`、bytes 1..4；`const` 與重置值要能放進一個位元組；動作名稱存在；角色是四種之一；角色與模擬動作不一致會警告 |
-| 裝置 | I2C 位址 7 位元且不重複；DeviceMap 項目 0..7 且不重複；種類存在；暫存器位址與值是數字、值 0..255；`nack` 等只能 true／false；沒有 DeviceMap 項目會警告 |
+| 裝置 | I2C 位址 7 位元且不重複；DeviceMap 項目 0..7 且不重複；種類存在；暫存器位址與值是數字、值 0..255；`nack` 等只能 true／false；沒有 DeviceMap 項目會警告。`kind = virtual`：由模擬器同一個解析程式檢查所有鍵（欄位、產生器、量測、錯誤注入），產生器可能超出欄位格式時警告（數值會被截斷） |
+| Sensor 定義 | 名稱是識別字且不重複；類型不可空白；單位沒有空白；位址 7 位元；識別值 0..255；欄位名稱小寫且不重複、暫存器 0x0000..0xFFFF；欄位、產生器、其他鍵要能組成一個虛擬 I2C 模組（同一個解析程式）。警告：沒有欄位、暫存器大於 0x3FF（寫不到，`docs/EDGE_SENSORS.md` NO-2）、兩個欄位或識別暫存器共用同一個 byte、產生器超出欄位格式。裝置引用不存在的定義是錯誤 |
 | 服務 | id 1..15 且不重複；長度 1..32；沒宣告長度或多位元組卻沒宣告位元組序會警告（組譯器就無法檢查 W517／W514） |
 | 常數 | 至少一個值；值放得進寬度；總量不超過 256 位元組 |
 

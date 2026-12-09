@@ -4,9 +4,22 @@ namespace acide {
 
 // Every change goes into the workspace buffer of the file at once (like an edit of any file): the tab shows it is unsaved, Save / Save All / the question when
 // closing take care of it.
+namespace {
+std::function<asmcore::SimParams::FileWords()>& wordsSource() { static std::function<asmcore::SimParams::FileWords()> f; return f; }
+}  // namespace
+
+void setSimParamsFileWords(std::function<asmcore::SimParams::FileWords()> words) { wordsSource() = std::move(words); }
+asmcore::SimParams::FileWords simParamsFileWords() { return wordsSource() ? wordsSource()() : asmcore::defaultFileWords(); }
+
+// The text of the file: the values, each with a comment that says what the parameter is for.
+std::string SimParamsStore::serialized() const {
+    const asmcore::SimParams::FileWords w = simParamsFileWords();
+    return p_.serialize(&w);
+}
+
 void SimParamsStore::touch() {
     dirty_ = true;
-    if (!path_.empty()) ws_.setText(path_, p_.serialize());
+    if (!path_.empty()) ws_.setText(path_, serialized());
     changed.fire();
 }
 
@@ -46,6 +59,11 @@ bool SimParamsStore::load(const std::string& absPath, std::vector<std::string>& 
     else if (!ws_.fileSystem()->read(absPath, text)) { errors.push_back("cannot read " + absPath); return false; }
     asmcore::SimParams n;
     const bool ok = n.load(text, errors);
+    {   // a note that only repeats the purpose was written by a writer of the file (FileWords::defaultNote), in its language or in the catalog's:
+        // it is not the user's note
+        const asmcore::SimParams::FileWords w = simParamsFileWords();
+        n.dropNotesThatAre([&](const asmcore::ParamDef& d, const std::string& note) { return note == d.help || (w.defaultNote && note == w.defaultNote(d)); });
+    }
     p_ = n;
     path_ = absPath;
     dirty_ = false;
@@ -55,7 +73,7 @@ bool SimParamsStore::load(const std::string& absPath, std::vector<std::string>& 
 
 bool SimParamsStore::save(std::string& error) {
     if (path_.empty()) { error = "these values belong to no file yet: use Save As"; return false; }
-    ws_.setText(path_, p_.serialize());
+    ws_.setText(path_, serialized());
     if (!ws_.save(path_, error)) return false;
     dirty_ = false;
     changed.fire();

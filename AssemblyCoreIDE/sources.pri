@@ -21,6 +21,7 @@ SERVICE_SOURCES = \
     $$IDE_DIR/services/auto_fix.cpp \
     $$IDE_DIR/services/exec_values.cpp \
     $$IDE_DIR/services/isa_layout.cpp \
+    $$IDE_DIR/services/instr_params.cpp \
     $$IDE_DIR/services/sim_compare.cpp \
     $$IDE_DIR/services/trace_ring.cpp \
     $$IDE_DIR/services/blocks/block_theme.cpp \
@@ -55,9 +56,12 @@ UI_SOURCES = \
     $$IDE_DIR/ui/block_toolbox.cpp \
     $$IDE_DIR/ui/cursor_bar.cpp \
     $$IDE_DIR/ui/isa_top_view.cpp \
+    $$IDE_DIR/ui/eeprom_tool.cpp \
     $$IDE_DIR/ui/sim_panels.cpp \
     $$IDE_DIR/ui/custom_block_dialog.cpp \
     $$IDE_DIR/ui/block_texts.cpp \
+    $$IDE_DIR/ui/readiness_texts.cpp \
+    $$IDE_DIR/ui/param_texts.cpp \
     $$IDE_DIR/ui/typeblock_box.cpp
 
 # headers that declare Q_OBJECT classes (qmake runs moc on the HEADERS it is given)

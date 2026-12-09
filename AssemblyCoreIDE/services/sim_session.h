@@ -55,9 +55,17 @@ struct SimView {
     std::vector<uint32_t> hits[2];                             // [0] Main, [1] Peri: how many times the instruction at each pc was executed
     std::vector<std::pair<std::string, bool>> conditions[2];   // the branch conditions of each sequencer and whether they are true now
     std::vector<std::pair<std::string, uint8_t>> csrs;          // the CSRs the program names (.csr)
+    std::vector<asmcore::sim::DeviceStatus> devices;            // the I2C devices of the environment (the ISA Top device cards)
     std::vector<asmcore::sim::CallFrame> stack[2];              // innermost first
     std::vector<asmcore::sim::Breakpoint> breakpoints;
     std::vector<WatchValue> watches;                           // the expression list set with setWatchExprs
+    // what the decoders make of the program they fetch (from the EEPROM through the region registers): every instruction of each domain
+    std::vector<asmcore::sim::DecodedLine> decoded[2];
+    uint32_t regionAddr[asmcore::ER_COUNT] = {0, 0, 0, 0, 0, 0};       // the region registers now (main_code_addr ... peri_devmap_addr)
+    bool fromEeprom = true;                                    // fetch.source = eeprom
+    // fetch.source = frontend: where the seven-state Frontend of each sequencer is at this cycle, and how far boot has come (inactive otherwise)
+    asmcore::sim::FrontendStatus frontend[2];
+    asmcore::sim::BootStatus boot;
     asmcore::Domain domainOf(int i) const { return i == 0 ? asmcore::Domain::Main : asmcore::Domain::Peri; }
 };
 using ViewPtr = std::shared_ptr<const SimView>;
@@ -101,7 +109,9 @@ public:
 
     // ---- owner-thread API (all asynchronous)
     // Starts a simulator for a built program. The program snapshot stays referenced: it is what the pcs of every view refer to.
-    void load(SnapshotPtr program, const std::string& environmentText, const asmcore::Profile& profile, const asmcore::SimParams& params = asmcore::SimParams());
+    // `eeprom` (with its map): the burned EEPROM the decoders fetch from; null = the one the build would burn
+    void load(SnapshotPtr program, const std::string& environmentText, const asmcore::Profile& profile, const asmcore::SimParams& params = asmcore::SimParams(),
+              std::shared_ptr<const std::pair<std::vector<uint8_t>, asmcore::EepromMap>> eeprom = nullptr);
     void unload();
     void run(const RunSpec& spec = RunSpec());
     void pause();
@@ -143,6 +153,7 @@ private:
     bool stop_ = false;
     std::atomic<bool> pause_{false};
     std::atomic<bool> running_{false};
+    std::atomic<bool> uiBusy_{false};                  // an update was posted to the owner thread and it has not been handled yet
     std::atomic<int> pendingRuns_{0};                          // runs asked for that the worker has not started yet (Pause applies to them too)
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 

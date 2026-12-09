@@ -41,6 +41,12 @@ void listParams() {
 void usage() {
     std::puts(
         "usage: asmsim [options] file.asm [more.asm ...]\n"
+        "       asmsim [options] --eeprom PREFIX.eeprom.bin [file.asm ...]\n"
+        "  --eeprom FILE        run what is burned into the EEPROM (asmc --eeprom): the decoders fetch every instruction from these bytes. With\n"
+        "                       the source too, the source only names things (labels, lines); without it, the binary alone is run\n"
+        "  --eeprom-map FILE    the map of the EEPROM image (default: PREFIX.eeprom.json next to it)\n"
+        "  --verify-eeprom FILE check a burned EEPROM image against the program (no run): every byte of the six regions, then every\n"
+        "                       instruction as the decoders read it; exit status 1 if anything differs. Its map (FILE's .json) is checked too\n"
         "  --env FILE           environment file (CSR behaviours, I2C devices, video timing; docs/SIM.md)\n"
         "  --scenario FILE      run a scenario script instead of a plain run\n"
         "  --cycles N           plain run: stop after N cycles (default 1000000)\n"
@@ -57,6 +63,8 @@ void usage() {
         "  --events FILE        every event as CSV\n"
         "  --vcd FILE           value-change dump (GTKWave)\n"
         "  --dump               print the final state\n"
+        "  --decoded            print what the decoders make of the program they fetch (EEPROM address, bytes, instruction, fetch cycles, source);\n"
+        "                       a line that is not what the assembler produced is marked !!\n"
         "Exit status: 0 ok, 1 assembly error / failed scenario / fault, 2 usage or I/O error.");
 }
 }  // namespace
@@ -65,10 +73,10 @@ int main(int argc, char** argv) {
     Options opt;
     sim::SimConfig cfg;
     std::vector<std::string> inputs, incDirs;
-    std::string envPath, scnPath, untilExpr, tracePath, eventsPath, vcdPath, profilePath, paramsPath;
+    std::string verifyPath, eepromPath, eepromMapPath, envPath, scnPath, untilExpr, tracePath, eventsPath, vcdPath, profilePath, paramsPath;
     std::vector<std::string> paramArgs;
     long long cycles = 1000000;
-    bool dump = false;
+    bool dump = false, decoded = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto need = [&]() -> std::string {
@@ -77,6 +85,9 @@ int main(int argc, char** argv) {
         };
         if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "--env") envPath = need();
+        else if (a == "--eeprom") eepromPath = need();
+        else if (a == "--eeprom-map") eepromMapPath = need();
+        else if (a == "--verify-eeprom") verifyPath = need();
         else if (a == "--scenario") scnPath = need();
         else if (a == "--cycles") cycles = std::atoll(need().c_str());
         else if (a == "--until") untilExpr = need();
@@ -92,10 +103,11 @@ int main(int argc, char** argv) {
         else if (a == "--events") eventsPath = need();
         else if (a == "--vcd") vcdPath = need();
         else if (a == "--dump") dump = true;
+        else if (a == "--decoded") decoded = true;
         else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "asmsim: unknown option %s\n", a.c_str()); return 2; }
         else inputs.push_back(a);
     }
-    if (inputs.empty()) { usage(); return 2; }
+    if (inputs.empty() && eepromPath.empty()) { usage(); return 2; }
     if (!profilePath.empty()) {
         std::string t;
         std::vector<std::string> errs;
@@ -128,11 +140,53 @@ int main(int argc, char** argv) {
         for (auto& p : tries) if (readFile(p, out.text)) { out.name = p.string(); return true; }
         return false;
     };
-    Result r = assemble(sources, resolver, opt);
-    std::fputs(r.diagnosticsText().c_str(), stderr);
-    if (!r.ok) return 1;
+    Result r;
+    if (!sources.empty()) {
+        r = assemble(sources, resolver, opt);
+        std::fputs(r.diagnosticsText().c_str(), stderr);
+        if (!r.ok) return 1;
+    }
+    if (!eepromPath.empty()) {                                          // the burned EEPROM: these bytes are what the decoders fetch
+        if (eepromMapPath.empty()) {
+            const size_t dot = eepromPath.rfind(".bin");
+            eepromMapPath = (dot != std::string::npos && dot + 4 == eepromPath.size() ? eepromPath.substr(0, dot) : eepromPath) + ".json";
+        }
+        std::string bin, t, err;
+        if (!readFile(eepromPath, bin)) { std::fprintf(stderr, "asmsim: cannot read %s\n", eepromPath.c_str()); return 2; }
+        if (!readFile(eepromMapPath, t) || !loadEepromMapJson(t, cfg.eepromMap, err)) { std::fprintf(stderr, "asmsim: the EEPROM map %s: %s\n", eepromMapPath.c_str(), err.empty() ? "cannot be read" : err.c_str()); return 2; }
+        cfg.eepromImage.assign(bin.begin(), bin.end());
+        if (sources.empty()) {                                          // no source: the images are what the EEPROM holds
+            if (!domainImagesFromEeprom(cfg.eepromImage, cfg.eepromMap, r.main, r.peri, err)) { std::fprintf(stderr, "asmsim: %s\n", err.c_str()); return 2; }
+            r.ok = true;
+        }
+    }
 
     cfg.profile = opt.profile;
+    if (!verifyPath.empty()) {                                          // a burned image against the program: report, no run
+        if (sources.empty()) { std::fprintf(stderr, "asmsim: --verify-eeprom needs the program's source\n"); return 2; }
+        std::string bin, mapText, err;
+        if (!readFile(verifyPath, bin)) { std::fprintf(stderr, "asmsim: cannot read %s\n", verifyPath.c_str()); return 2; }
+        const size_t dot = verifyPath.rfind(".bin");
+        const std::string mp = (dot != std::string::npos && dot + 4 == verifyPath.size() ? verifyPath.substr(0, dot) : verifyPath) + ".json";
+        EepromMap imap;
+        const bool haveMap = readFile(mp, mapText) && loadEepromMapJson(mapText, imap, err);
+        const std::vector<uint8_t> image(bin.begin(), bin.end());
+        const sim::EepromVerifyReport rep = sim::verifyEepromImage(r, cfg, image, haveMap ? &imap : nullptr);
+        std::printf("EEPROM image %s (%zu bytes) against %s:\n", verifyPath.c_str(), image.size(), sources[0].name.c_str());
+        if (!haveMap) std::printf("  (no map %s: the regions are where the program places them)\n", mp.c_str());
+        for (const std::string& p : rep.problems) std::printf("  problem: %s\n", p.c_str());
+        size_t shown = 0;
+        for (const sim::EepromByteDiff& d : rep.diffs) {
+            if (shown++ == 64) { std::printf("  ... %zu more byte(s)\n", rep.diffs.size() - 64); break; }
+            if (d.missing) std::printf("  %-12s @%04X  expected %02X, the image has ended\n", eepromRegionName(d.region), d.addr, d.expected);
+            else std::printf("  %-12s @%04X  expected %02X, burned %02X\n", eepromRegionName(d.region), d.addr, d.expected, d.actual);
+        }
+        for (const sim::DecodedLine& L : rep.instructions)
+            std::printf("  %s %03X @%04X: decodes to  %s\n               should be   %s%s\n", domainName(L.domain), L.pc, L.eepromAddr, L.text.c_str(), L.expected.c_str(),
+                        L.source.empty() ? "" : ("   ; " + L.source).c_str());
+        std::printf("%s: %u byte(s) compared, %zu differ, %zu instruction(s) differ\n", rep.ok ? "OK" : "MISMATCH", rep.bytesCompared, rep.diffs.size(), rep.instructions.size());
+        return rep.ok ? 0 : 1;
+    }
     if (!envPath.empty() && !readFile(envPath, cfg.env)) { std::fprintf(stderr, "asmsim: cannot read %s\n", envPath.c_str()); return 2; }
     sim::Simulator s(r, cfg);
     for (auto& e : s.configErrors()) std::fprintf(stderr, "%s: %s\n", envPath.empty() ? "environment" : envPath.c_str(), e.c_str());
@@ -166,6 +220,24 @@ int main(int argc, char** argv) {
         }
     }
     if (dump) std::fputs(s.dumpState().c_str(), stdout);
+    if (decoded) {                                                      // what the decoders make of the bytes they fetch, compared with the source
+        int differ = 0, classA = 0, classB = 0;
+        for (Domain d : {Domain::Main, Domain::Peri}) {
+            const std::vector<sim::DecodedLine> lines = s.decodedProgram(d);
+            if (lines.empty()) continue;
+            std::printf("%s (decoded from the EEPROM; the number is the cycles of reading it over the I2C bus):\n", domainName(d));
+            for (const sim::DecodedLine& L : lines) {
+                std::string bytes;
+                char b[8];
+                for (uint8_t x : L.bytes) { std::snprintf(b, sizeof b, "%02X ", x); bytes += b; }
+                std::printf("  %s %03X  @%04X  %-9s %-46s %7llu  %s\n", L.matches ? "  " : "!!", L.pc, L.eepromAddr, bytes.c_str(), L.text.c_str(), (unsigned long long)L.fetchCycles, L.source.empty() ? "" : ("; " + L.source).c_str());
+                if (!L.matches) { differ++; std::printf("        the assembler produced: %s\n", L.expected.c_str()); }
+                if (L.problemClass() == 'A') { classA++; std::printf("        A (not a legal encoding): %s\n", L.problem.c_str()); }
+                if (L.problemClass() == 'B') { classB++; std::printf("        B (a legal encoding that breaks a rule of the spec): %s\n", L.specProblem.c_str()); }
+            }
+        }
+        std::printf("%d instruction(s) differ from what the assembler produced; problems in the bytes: A %d, B %d\n", differ, classA, classB);
+    }
     if (vsink) vsink->finish(s.now());
     bool io = true;
     if (!tracePath.empty()) io &= writeText(tracePath, trace);

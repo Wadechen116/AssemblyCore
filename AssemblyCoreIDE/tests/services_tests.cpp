@@ -16,6 +16,8 @@
 #include "auto_fix.h"
 #include "exec_values.h"
 #include "isa_layout.h"
+#include "instr_params.h"
+#include "asmcore/sim_params.h"
 #include "trace_ring.h"
 #include "sim_compare.h"
 #include "sim_params_store.h"
@@ -34,6 +36,19 @@
 using namespace acide;
 
 static int g_pass = 0, g_fail = 0;
+// The tests below measure the IDE's services, not the EEPROM fetch: they pin it to no bus time (fetch.read_mode = instant) under everything else.
+static asmcore::SimParams pinnedWith(asmcore::SimParams p) {                 // (a set of the test's own, with the fetch pinned unless it sets it)
+    std::string e;
+    if (!p.isSet("fetch.read_mode")) p.set("fetch.read_mode", "instant", e);
+    return p;
+}
+static asmcore::SimParams pinnedBase() {
+    asmcore::SimParams p;
+    std::string e;
+    p.set("fetch.read_mode", "instant", e);
+    return p;
+}
+
 static void check(bool ok, const std::string& name, const std::string& detail = "") {
     if (ok) g_pass++;
     else { g_fail++; std::printf("  FAIL  %s\n        %s\n", name.c_str(), detail.c_str()); }
@@ -70,9 +85,9 @@ static void t_project() {
     std::printf("\nProject file\n");
     Project p;
     std::vector<std::string> errs;
-    std::string text = "name = imu\nsource = defs.inc\nsource = main.asm\ninclude_dir = inc\ncall_model = softret\ndataflow = error\nsuppress = W502\nsuppress = W510\nwcet = a:b\nwerror = 1\nfuture_key = 7\n";
+    std::string text = "name = imu\nsource = defs.inc\nsource = main.asm\ninclude_dir = inc\ncall_model = softret\ndataflow = error\nsuppress = W502\nsuppress = W510\nwcet = a:b\nwerror = 1\ndebug_eeprom = burned/x.eeprom.bin\nfuture_key = 7\n";
     check(Project::parse(text, p, errs) && errs.empty(), "parse");
-    check(p.name == "imu" && p.sources.size() == 2 && p.callModel == asmcore::CallModel::SoftRet && p.dataflow == asmcore::DataflowMode::Error && p.suppress.size() == 2 && p.werror, "fields");
+    check(p.name == "imu" && p.sources.size() == 2 && p.callModel == asmcore::CallModel::SoftRet && p.dataflow == asmcore::DataflowMode::Error && p.suppress.size() == 2 && p.werror && p.debugEeprom == "burned/x.eeprom.bin", "fields");
     Project q;
     check(Project::parse(p.serialize(), q, errs) && q.serialize() == p.serialize(), "serialize round trip");
     check(q.extra.size() == 1 && q.extra[0].first == "future_key", "unknown keys are kept");
@@ -236,17 +251,91 @@ static asmcore::Result simAssemble(const std::string& text) {
     return asmcore::assemble({asmcore::Source{"p.asm", text}}, nullptr, o);
 }
 
+// A .simparams file explains itself: above every parameter a comment says what it is for (with its unit, initial value and range), and the file
+// reads back to the same values. The words come from whoever writes the file (the core's English ones here; the IDE's in its language).
+static void t_sim_params_file_words() {
+    std::printf("\nSimulator parameters: the file says what each parameter is for\n");
+    asmcore::SimParams p;
+    std::string e;
+    p.set("latency.alu", "7", e);
+    p.set("fetch.source", "frontend", e);
+    p.set("datapath.contention", "true", e);
+    p.setStatus("latency.alu", "measured", e);
+    p.setNote("latency.alu", "ILA run 3");
+    check(p.serialize() == "[params]\nlatency.alu = 7\nlatency.alu.status = measured\nlatency.alu.note = ILA run 3\ndatapath.contention = true\nfetch.source = frontend\n"
+          || p.serialize().find("; ") == std::string::npos, "without words the file is the bare values, as before", p.serialize());
+    const asmcore::SimParams::FileWords w = asmcore::defaultFileWords();
+    const std::string text = p.serialize(&w);
+    check(text.find("; Hardware parameters of the simulator") == 0 && text.find("\n[params]\n") != std::string::npos, "the header comes first, as comments", text.substr(0, 80));
+    check(text.find("; ALU add / sub / compare / logic / shift\n; (unit: ISA cycles; initial value: 1; range: 0 .. 100000)\nlatency.alu = 7\n") != std::string::npos,
+          "above latency.alu: what it is for, its unit, initial value and range", text);
+    check(text.find("initial value: eeprom; one of: eeprom | sram | frontend)\nfetch.source = frontend\n") != std::string::npos, "a choice lists its options");
+    check(text.find("initial value: false; one of: true | false)\ndatapath.contention = true\n") != std::string::npos, "a switch says true | false");
+    asmcore::SimParams back;
+    std::vector<std::string> errs;
+    check(text.find("\nfetch.source = frontend\nfetch.source.note = where the two decoders read the code") != std::string::npos
+          && text.find("\nlatency.alu.note = ILA run 3\n") != std::string::npos && text.find("latency.alu.note = ALU add") == std::string::npos,
+          "KEY.note is never missing: the user's own note, or -- when there is none -- the purpose");
+    check(back.load(text, errs) && errs.empty() && back.get("latency.alu") == 7 && back.text("fetch.source") == "frontend" && back.status("latency.alu") == "measured"
+          && back.note("latency.alu") == "ILA run 3" && back.note("fetch.source").find("where the two decoders") == 0,
+          "the file reads back: the values, the status, the user's note -- and the purpose notes as they were written", errs.empty() ? "" : errs[0]);
+    back.dropNotesThatAre([](const asmcore::ParamDef& d, const std::string& n) { return n == d.help; });
+    check(back.serialize() == p.serialize(), "with the purpose notes dropped it is the same set as before: they are the writer's, not the user's", back.serialize());
+    // every parameter of the catalog can be described (no empty purpose)
+    bool all = true;
+    for (const asmcore::ParamDef& d : asmcore::paramCatalog()) all = all && !d.help.empty() && asmcore::describeParam(d).find("initial value:") != std::string::npos;
+    check(all, "every parameter of the catalog has a purpose and its facts");
+    // the store writes its file with them
+    auto fs = std::make_shared<MemoryFileSystem>();
+    fs->write("/p/p.acproj", "name = p\nsource = a.asm\n");
+    fs->write("/p/a.asm", ".main\nh: JMP h\n");
+    Workspace ws(fs);
+    std::vector<std::string> oe;
+    ws.openProject("/p/p.acproj", oe);
+    SimParamsStore st(ws);
+    st.set("i2ch.overhead", "4", e);
+    check(st.saveAs("/p/x.simparams", e), "the store saves a file", e);
+    std::string disk;
+    fs->read("/p/x.simparams", disk);
+    check(disk.find("; extra cycles from EXEC_XFER to the I2C master starting (the i2ch block)\n") != std::string::npos && disk.find("\ni2ch.overhead = 4\n") != std::string::npos,
+          "the saved file carries the purpose of the parameter", disk);
+    check(disk.find("\ni2ch.overhead = 4\ni2ch.overhead.note = extra cycles from EXEC_XFER to the I2C master starting (the i2ch block)\n") != std::string::npos,
+          "... also as KEY.note, since the user wrote none", disk);
+    {
+        SimParamsStore again(ws);
+        std::vector<std::string> le;
+        check(again.load("/p/x.simparams", le) && again.params().get("i2ch.overhead") == 4 && again.params().note("i2ch.overhead").empty() && !again.dirty(),
+              "read back, that note is not taken for the user's: the store has no note for it");
+        std::string e3;
+        again.setNote("i2ch.overhead", "scope capture 12");
+        again.save(e3);
+        std::string d2;
+        fs->read("/p/x.simparams", d2);
+        check(d2.find("\ni2ch.overhead.note = scope capture 12\n") != std::string::npos && d2.find("i2ch.overhead.note = extra cycles") == std::string::npos,
+              "a note of the user's is written instead of the purpose", d2);
+        SimParamsStore third(ws);
+        check(third.load("/p/x.simparams", le) && third.params().note("i2ch.overhead") == "scope capture 12", "... and is kept when the file is read");
+        again.setNote("i2ch.overhead", "");
+        again.save(e3);
+    }
+    setSimParamsFileWords([] { asmcore::SimParams::FileWords x; x.header = "H"; x.describe = [](const asmcore::ParamDef& d) { return "about " + d.key; }; return x; });
+    st.set("i2ch.overhead", "5", e);
+    check(ws.find("/p/x.simparams") && ws.find("/p/x.simparams")->text == "; H\n[params]\n; about i2ch.overhead\ni2ch.overhead = 5\n",
+          "a front end's own words are used at the next write", ws.find("/p/x.simparams") ? ws.find("/p/x.simparams")->text : "");
+    setSimParamsFileWords(nullptr);
+}
+
 static void t_sim_compare() {
     std::printf("\nSimulator runs: trace and comparison\n");
     const std::string alus = ".main\ns: ALU ADD unsigned\n ALU ADD unsigned\n ALU ADD unsigned\n ALU ADD unsigned\n ALU ADD unsigned\n ALU ADD unsigned\n ALU ADD unsigned\n ALU ADD unsigned\n ALU ADD unsigned\n ALU ADD unsigned\nh: JMP h\n";
     const asmcore::Result ra = simAssemble(alus);
     check(ra.ok, "(the program of the comparison assembles)", ra.diagnosticsText());
-    asmcore::sim::SimConfig cfg;
+    asmcore::sim::SimConfig cfg; cfg.baseParams = pinnedBase();
     const RunTrace base = recordRun(ra, cfg, 100000);
     check(base.ok() && base.rows.size() == 11 && base.instrs[0] >= 10 && base.rows[0].what.find("ALU") != std::string::npos && base.rows[0].at == 0, "a run is recorded: every instruction with its cycle, mnemonic and pc", std::to_string(base.rows.size()));
     check(base.endOf(0) == base.rows[1].at && base.endOf(10) >= base.rows[10].at, "a row lasts until the next of the same sequencer");
     check(compareTraces(base, recordRun(ra, cfg, 100000)).same, "the same run twice is the same");
-    asmcore::sim::SimConfig slow;
+    asmcore::sim::SimConfig slow; slow.baseParams = pinnedBase();
     std::string e;
     slow.params.set("main.fetch_cycles", "1", e);
     const TraceDiff d = compareTraces(base, recordRun(ra, slow, 100000));
@@ -260,7 +349,7 @@ static void t_sim_compare() {
     // Peri: the bus time shows in the next row and in the bus marker
     const std::string prog = ".devmap 0, I2C, 0x68, DEV0\n.main\nh: JMP h\n.peri\ns: EXEC_XFER READ dev=0, addr=0x10, addrlen=1, ptr=0\nq: JMP q\n";
     const asmcore::Result rp = simAssemble(prog);
-    asmcore::sim::SimConfig dev;
+    asmcore::sim::SimConfig dev; dev.baseParams = pinnedBase();
     dev.env = "[device d]\naddr = 0x68\nreg 0x10 = 0x55\n";
     const RunTrace pb = recordRun(rp, dev, 100000);
     asmcore::sim::SimConfig dev2 = dev;
@@ -271,7 +360,7 @@ static void t_sim_compare() {
     for (const TraceMarker& m : pb.marks) bus |= m.kind == 'b' && m.what == "i2c.read";
     check(bus, "the end of the I2C transaction is a marker");
     // a bad environment is said, not thrown
-    asmcore::sim::SimConfig bad;
+    asmcore::sim::SimConfig bad; bad.baseParams = pinnedBase();
     bad.env = "[nonsense]\n";
     check(!recordRun(ra, bad, 1000).ok(), "an environment the simulator refuses is reported as an error of the trace");
     // the limit
@@ -316,6 +405,48 @@ static void t_block_link() {
     auto gen = generatedFiles(ws);
     check(gen.size() == 1 && gen["/p/hello.asm"] == "/p/hello.acblk", "the generated files of the project (an unreadable program is skipped)");
     check(detachBlocks(ws, "/p/hello.acblk", err) && ws.project().blocks.size() == 1 && ws.project().sources.back() == "hello.asm" && generatedFiles(ws).empty(), "detach: the program goes, the file stays a source and is plain text again", err);
+}
+
+// Sensor definitions: export to <NAME>.achw + <NAME>.inc, import back, and find lib/sensors (docs/HARDWARE.md).
+static void t_sensor_library() {
+    std::printf("\nSensor definitions\n");
+    MemoryFileSystem fs;
+    asmcore::HwSensor s;
+    s.name = "GYRO6";
+    s.type = "gyroscope";
+    s.unit = "dps";
+    s.addr = 0x68;
+    s.idReg = 0x75;
+    s.idValue = 0x68;
+    asmcore::HwSensorField f;
+    f.name = "gyro_x";
+    f.reg = 0x43;
+    f.format = "s16be";
+    f.scale = "0.5";
+    f.gen = "sine amp=10 period=2700";
+    s.fields.push_back(f);
+    std::string err;
+    check(exportSensor(fs, "/lib/sensors/", s, err), "export a sensor definition", err);
+    std::string achw, inc;
+    check(fs.read("/lib/sensors/GYRO6.achw", achw) && achw.find("[sensor GYRO6]") != std::string::npos && fs.read("/lib/sensors/GYRO6.inc", inc) && inc.find(".equ GYRO6_GYRO_X = 0x43") != std::string::npos,
+          "...writes <NAME>.achw and <NAME>.inc");
+    std::vector<asmcore::HwSensor> in;
+    std::vector<std::string> errs;
+    check(readSensorFile(fs, "/lib/sensors/GYRO6.achw", in, errs) && in.size() == 1 && asmcore::serializeHardware([&] { asmcore::Hardware h; h.name = "GYRO6"; h.sensors = in; return h; }()) == achw,
+          "import reads the same definition back");
+    fs.write("/x/plain.achw", "[hardware]\nname = plain\n");
+    errs.clear();
+    check(!readSensorFile(fs, "/x/plain.achw", in, errs) && !errs.empty() && errs[0].find("no [sensor]") != std::string::npos, "a description without a sensor is not a sensor file");
+    asmcore::Hardware hw;
+    hw.sensors.push_back(s);
+    hw.sensors[0].type = "old";
+    asmcore::HwSensor other = s;
+    other.name = "TEMP1";
+    std::vector<std::string> replaced = mergeSensors(hw, {s, other});
+    check(hw.sensors.size() == 2 && hw.sensors[0].type == "gyroscope" && replaced.size() == 1 && replaced[0] == "GYRO6", "merging replaces a definition of the same name and adds the others");
+    fs.write("/app/lib/sensors/README.md", "x");
+    check(findSensorLibrary(fs, "/app/build/AssemblyCoreIDE/ui") == "/app/lib/sensors" && findSensorLibrary(fs, "/app") == "/app/lib/sensors", "lib/sensors is found next to the program or above it (a build tree)");
+    check(findSensorLibrary(fs, "/other/bin").empty(), "...and not found where there is none");
 }
 
 // The Hardware Designer's bridge: description, generated files and the project are kept in step, and the build uses them unsaved.
@@ -403,6 +534,9 @@ static void t_build() {
         check(fs->read("/w/out/imu.main.layout.json", layout) && layout.find("main_move_desc_offset") != std::string::npos, "the sideband ImageLayout is written next to the image (v31: the .bin has none)");
         check(fs->exists("/w/out/imu.sram.hex") && fs->exists("/w/out/imu.boot.json") && fs->exists("/w/out/imu.memory.json") && fs->exists("/w/out/imu.events.json") && fs->exists("/w/out/imu.validation.json"), "the v31 artifact set is written");
         check(fs->read("/w/out/imu.manifest.json", manifest) && manifest.find("\"sources\"") != std::string::npos, "the manifest hashes the sources that were built");
+        std::string eep, emap;
+        check(fs->read("/w/out/imu.eeprom.bin", eep) && fs->read("/w/out/imu.eeprom.json", emap) && emap.find("main_desc_addr") != std::string::npos && fs->exists("/w/out/imu.eeprom.hex") &&
+              eep.size() >= s->result.main.bytes.size(), "the EEPROM image is written too: what is burned, its Intel HEX, and the map of its regions");
         ArtifactOptions plain;
         plain.v31 = false;
         std::string e2;
@@ -592,7 +726,7 @@ struct SessionRig {
     bool loadSource(const std::string& src, const std::string& env = "") {
         SnapshotPtr prog = buildSource(src);
         if (!prog->result.ok) { std::printf("        build failed: %s\n", prog->result.diagnosticsText().c_str()); return false; }
-        ses.load(prog, env, asmcore::Profile());
+        ses.load(prog, env, asmcore::Profile(), pinnedBase());
         return disp->pumpUntil([&] { return loadedCount > 0; }, 5000);
     }
 };
@@ -615,6 +749,7 @@ struct DebugRig {
     bool loadedOk = false;
     explicit DebugRig(const std::string& src, const std::string& projectExtra = "")
         : ws(fs), ses(disp), dbg(ses, ws, &settings, [this] { return latest; }) {
+        dbg.setBaseParams(pinnedBase());
         fs->write("/p/p.acproj", "name = p\nsource = a.asm\n" + projectExtra);
         fs->write("/p/a.asm", src);
         std::vector<std::string> errs;
@@ -631,6 +766,206 @@ struct DebugRig {
     }
     bool waitStop(size_t n, int ms = 5000) { return disp->pumpUntil([&] { return stops.size() >= n; }, ms); }
 };
+
+// The assembler's cycle model follows the simulator's hardware parameters: the WCET and the cycle column of a build are counted with the numbers a
+// run uses (BuildInput::params), and a build is asked for again when one of those numbers changes -- and only then.
+static void t_build_follows_params() {
+    std::printf("\nBuild: WCET follows the hardware parameters\n");
+    auto lang = asmcore::lang::Language::defaults();
+    const std::string src = ".main\n.wcet T, a, b\na: MOV CONST(1, 2) -> MAIN_SCRATCHPAD[0..1]\n MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA\n"
+                            " MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPB\n ALU ADD unsigned\nb: JMP b\n";
+    auto aluCycles = [](const SnapshotPtr& s) { for (auto& i : s->result.instrs) if (i.text.find("ALU ADD") != std::string::npos) return i.cycles; return -1; };
+    // executing only: what the cycle model gives (the fetch time is looked at on its own below)
+    auto wcetOf = [](const SnapshotPtr& s) { return s->result.wcet.empty() ? (int64_t)-1 : (int64_t)(s->result.wcet[0].cycles - s->result.wcet[0].fetchCycles); };
+    auto fetchOf = [](const SnapshotPtr& s) { return s->result.wcet.empty() ? (int64_t)-1 : (int64_t)s->result.wcet[0].fetchCycles; };
+    {
+        auto fs = std::make_shared<MemoryFileSystem>();
+        fs->write("/p/p.acproj", "name = p\nsource = a.asm\n");
+        fs->write("/p/a.asm", src);
+        Workspace ws(fs);
+        std::vector<std::string> errs;
+        ws.openProject("/p/p.acproj", errs);
+        SnapshotPtr plain = buildNow(ws.snapshot(), lang);
+        check(plain->result.ok && wcetOf(plain) == 10 && aluCycles(plain) == 1 && plain->cycleOverrides.empty(),
+              "without parameters the build counts with the profile (WCET 10, ALU 1 cycle, nothing overridden)", std::to_string(wcetOf(plain)));
+
+        int fired = 0;
+        ws.buildParamsChanged.connect([&] { fired++; });
+        const uint64_t rev = ws.revision();
+        asmcore::SimParams p;
+        std::string e;
+        p.set("latency.alu", "7", e);
+        ws.setBuildParams(p);
+        SnapshotPtr slow = buildNow(ws.snapshot(), lang);
+        check(fired == 1 && ws.revision() == rev, "a parameter of the cycle model asks for a build; the revision does not move (no text changed)", std::to_string(fired));
+        check(slow->result.ok && aluCycles(slow) == 7 && wcetOf(slow) == 16, "latency.alu = 7: the ALU instruction costs 7 and the WCET grows by 6",
+              std::to_string(aluCycles(slow)) + " / " + std::to_string(wcetOf(slow)));
+        check(slow->cycleOverrides.size() == 1 && slow->cycleOverrides[0] == "latency.alu = 7 (profile: 1)", "the build says which numbers came from the parameters",
+              slow->cycleOverrides.empty() ? "" : slow->cycleOverrides[0]);
+        check(slow->profile.latency.alu == 7, "the snapshot's profile carries the cycle model it was built with");
+        check(slow->result.image(asmcore::Domain::Main).bytes == plain->result.image(asmcore::Domain::Main).bytes, "the image is the same: only the counting changed");
+
+        p.set("sim.speed", "40", e);
+        p.set("csr.arbiter_policy", "main_first", e);
+        ws.setBuildParams(p);
+        check(fired == 1, "parameters outside the cycle model (speed, arbiter) ask for no build", std::to_string(fired));
+        p.set("latency.alu", "1", e);
+        ws.setBuildParams(p);
+        SnapshotPtr same = buildNow(ws.snapshot(), lang);
+        check(fired == 2 && same->cycleOverrides.empty() && wcetOf(same) == 10, "set to the profile's own value: built again, nothing listed as overridden", std::to_string(fired));
+        ws.setBuildParams(asmcore::SimParams());
+        check(fired == 3 && wcetOf(buildNow(ws.snapshot(), lang)) == 10, "all parameters cleared: back to the profile");
+
+        // ---- the time to fetch the instructions is part of the WCET, counted the way the simulator's decoders fetch
+        // default: the I2C EEPROM, one read per region, 400 kHz, 2 address bytes. A read of n bytes is 2 + 2 + n byte phases of 9 SCL pulses (607.5 ISA
+        // cycles each, rounded up over the read) + 2 cycles: 1 byte 3040, 2 bytes 3647, 4 bytes 4862. The path a..b is MOV const (code 1, descriptor 4,
+        // constants 2 = 11549), two MOVs (code 1, descriptor 4 = 7902 each) and the ALU (code 1, descriptor 1 = 6080); the JMP at b is not on it.
+        check(fetchOf(plain) == 11549 + 7902 + 7902 + 6080 && plain->result.wcet[0].cycles == 10 + 33433,
+              "by default the WCET adds the fetching from the I2C EEPROM (33433 cycles for four instructions)", std::to_string(fetchOf(plain)));
+        check(plain->fetchModel == "I2C EEPROM, one read per region, 400000 Hz", "the build says how the fetch time was counted", plain->fetchModel);
+        {
+            int f0 = -1, c0 = -1;
+            for (auto& i : plain->result.instrs) if (i.text.find("ALU ADD") != std::string::npos) { f0 = i.fetchCycles; c0 = i.cycles; }
+            check(f0 == 6080 && c0 == 1, "an instruction keeps its execution cycles; the fetching is beside it", std::to_string(c0) + " / " + std::to_string(f0));
+        }
+        asmcore::SimParams fp;
+        fp.set("fetch.read_mode", "instant", e);
+        ws.setBuildParams(fp);
+        SnapshotPtr inst = buildNow(ws.snapshot(), lang);
+        check(fired == 4 && fetchOf(inst) == 0 && inst->result.wcet[0].cycles == 10 && inst->fetchModel.empty(),
+              "fetch.read_mode = instant: a build is asked for, and nothing is added", std::to_string(fetchOf(inst)));
+        check(inst->result.wcet[0].note.find("placeholders until the real table") != std::string::npos, "... and the note of the WCET is the plain one");
+        fp.set("fetch.read_mode", "per_byte", e);
+        ws.setBuildParams(fp);
+        SnapshotPtr perByte = buildNow(ws.snapshot(), lang);
+        check(fired == 5 && fetchOf(perByte) == 3040 * (7 + 5 + 5 + 2), "per_byte: every byte is a read of its own (19 bytes x 3040)", std::to_string(fetchOf(perByte)));
+        fp.clear("fetch.read_mode");
+        fp.set("clock.i2c_hz", "1000000", e);
+        ws.setBuildParams(fp);
+        SnapshotPtr fast = buildNow(ws.snapshot(), lang);
+        check(fetchOf(fast) < fetchOf(plain) / 2 && fetchOf(fast) > fetchOf(plain) / 3, "a 1 MHz bus: the fetching is 2.5 times shorter",
+              std::to_string(fetchOf(fast)));
+        asmcore::SimParams fe;
+        fe.set("fetch.source", "frontend", e);
+        ws.setBuildParams(fe);
+        SnapshotPtr front = buildNow(ws.snapshot(), lang);
+        check(fetchOf(front) > 0 && fetchOf(front) < 200 && front->fetchModel.find("program SRAM through the Frontend") == 0,
+              "fetch.source = frontend: a few cycles per instruction from the program SRAM", std::to_string(fetchOf(front)) + " " + front->fetchModel);
+        check(front->result.wcet[0].note.find("waiting for the other sequencer") != std::string::npos, "the note says what is not counted");
+        fe.set("frontend.dec_cycles", "5", e);
+        ws.setBuildParams(fe);
+        check(fetchOf(buildNow(ws.snapshot(), lang)) == fetchOf(front) + 4 * 4, "frontend.dec_cycles 1 -> 5: four more cycles for each of the four instructions");
+        asmcore::SimParams sr;
+        sr.set("fetch.source", "sram", e);
+        sr.set("main.fetch_cycles", "3", e);
+        ws.setBuildParams(sr);
+        SnapshotPtr extra = buildNow(ws.snapshot(), lang);
+        check(fetchOf(extra) == 12 && extra->fetchModel == "main.fetch_cycles / peri.fetch_cycles", "fetch.source = sram with main.fetch_cycles = 3: 3 per instruction",
+              std::to_string(fetchOf(extra)) + " " + extra->fetchModel);
+        check(front->result.image(asmcore::Domain::Main).bytes == plain->result.image(asmcore::Domain::Main).bytes && plain->result.debugJson().find("\"fetchCycles\":33433") != std::string::npos
+              && inst->result.debugJson().find("fetch") == std::string::npos, "the image never depends on it; the debug JSON carries the fetch numbers only when there are any");
+        ws.setBuildParams(asmcore::SimParams());
+        fired = 5;                                                           // (the profile tests below count from here)
+
+        // the profile is the base, the parameters win over it -- the simulator's order
+        fs->write("/p/t.profile", "alu = 3\nmov_byte = 2\n");
+        fs->write("/p/p.acproj", "name = p\nsource = a.asm\nprofile = t.profile\n");
+        ws.openProject("/p/p.acproj", errs);
+        SnapshotPtr prof = buildNow(ws.snapshot(), lang);
+        check(prof->result.ok && aluCycles(prof) == 3 && prof->cycleOverrides.empty(), "a profile's [latency] numbers are used when no parameter is set", std::to_string(aluCycles(prof)));
+        asmcore::SimParams q;
+        q.set("latency.alu", "9", e);
+        ws.setBuildParams(q);
+        SnapshotPtr over = buildNow(ws.snapshot(), lang);
+        check(aluCycles(over) == 9 && over->profile.latency.movByte == 2 && over->cycleOverrides.size() == 1 && over->cycleOverrides[0] == "latency.alu = 9 (profile: 3)",
+              "a parameter wins over the profile; the numbers it does not set stay the profile's", over->cycleOverrides.empty() ? "" : over->cycleOverrides[0]);
+
+        // what the build counts is what a run takes
+        asmcore::sim::SimConfig cfg;
+        cfg.profile = asmcore::Profile();
+        std::vector<std::string> pe;
+        cfg.profile.load("alu = 3\nmov_byte = 2\n", pe);
+        cfg.params = q;
+        std::string pin;
+        cfg.baseParams.set("fetch.read_mode", "instant", pin);
+        asmcore::sim::Simulator sim(over->result, cfg);
+        check(sim.params().get("latency.alu") == 9, "the simulator given the same profile and parameters runs with the same number");
+    }
+    {   // the Debugger owns the parameters and keeps the workspace's copy up to date
+        DebugRig r(src);
+        int fired = 0;
+        r.ws.buildParamsChanged.connect([&] { fired++; });
+        std::string e;
+        check(r.dbg.simParams().set("latency.mul", "5", e) && fired == 1 && r.ws.buildParams().get("latency.mul") == 5,
+              "a value set in the parameter store reaches the builds", e);
+        r.rebuild();
+        check(r.latest->cycleOverrides.size() == 1 && r.latest->cycleOverrides[0] == "latency.mul = 5 (profile: 2)", "... and the next build uses it",
+              r.latest->cycleOverrides.empty() ? "" : r.latest->cycleOverrides[0]);
+        check(r.ws.buildParams().isSet("fetch.read_mode"), "the bench's base parameters are part of what the builds get (setBaseParams)");
+        r.dbg.simParams().set("sim.speed", "100", e);
+        check(fired == 1, "the speed of the run asks for no build", std::to_string(fired));
+        r.dbg.simParams().clear("latency.mul");
+        r.rebuild();
+        check(fired == 2 && r.latest->cycleOverrides.empty(), "cleared: the builds are back on the profile", std::to_string(fired));
+    }
+}
+
+// The default fetch model is the user's choice (setting sim.fetch_default): "eeprom" (as the hardware was described, the initial choice) or
+// "frontend" (as spec v31 has it). It reaches the builds and the simulator; a project that sets fetch.source itself wins; it is not a change
+// of the project's parameters.
+static void t_fetch_default() {
+    std::printf("\nDefault fetch model (the user's setting)\n");
+    const std::string src = ".main\n.wcet T, a, b\na: MOV CONST(1, 2) -> MAIN_SCRATCHPAD[0..1]\n MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA\n"
+                            " MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPB\n ALU ADD unsigned\nb: JMP b\n";
+    auto fetchOf = [](const SnapshotPtr& s) { return s->result.wcet.empty() ? (int64_t)-1 : (int64_t)s->result.wcet[0].fetchCycles; };
+    DebugRig r(src);
+    r.dbg.setBaseParams(asmcore::SimParams());                              // (this test looks at the fetching: no bench pin on it)
+    int builds = 0, changed = 0;
+    r.ws.buildParamsChanged.connect([&] { builds++; });
+    r.dbg.fetchDefaultChanged.connect([&] { changed++; });
+    check(r.dbg.fetchDefault() == "eeprom" && r.dbg.effectiveFetchSource() == "eeprom" && !r.dbg.effectiveParams().isSet("fetch.source"),
+          "never chosen: eeprom, the catalog's own initial value (nothing is set)");
+    r.rebuild();
+    check(r.latest->fetchModel == "I2C EEPROM, one read per region, 400000 Hz" && fetchOf(r.latest) == 33433, "the build counts the EEPROM fetch", r.latest->fetchModel);
+    check(!r.dbg.setFetchDefault("sram") && !r.dbg.setFetchDefault("") && r.dbg.fetchDefault() == "eeprom" && changed == 0, "only eeprom and frontend can be the default");
+
+    check(r.dbg.setFetchDefault("frontend") && changed == 1 && builds == 1, "choosing frontend asks for a build");
+    check(r.dbg.effectiveFetchSource() == "frontend" && r.settings.get("sim.fetch_default") == "frontend", "it is what the simulator will use, and it is saved in the settings");
+    check(!r.dbg.simParams().dirty() && r.dbg.simParams().changedCount() == 0 && !r.dbg.projectSetsFetchSource(), "it is not a change of the project's parameters");
+    r.rebuild();
+    check(r.latest->fetchModel.find("program SRAM through the Frontend") == 0 && fetchOf(r.latest) > 0 && fetchOf(r.latest) < 200,
+          "the build counts the fetch from the program SRAM", r.latest->fetchModel + " " + std::to_string(fetchOf(r.latest)));
+    {
+        std::string why;
+        const bool began = r.begin(why);
+        r.disp->pumpUntil([&] { return r.ses.view() && r.ses.view()->frontend[0].active; }, 3000);
+        check(began && r.ses.view() && r.ses.view()->frontend[0].active, "a debug session started now runs the Frontend model", why);
+        r.dbg.stop();
+    }
+    check(r.dbg.setFetchDefault("frontend") && changed == 1, "choosing it again changes nothing");
+
+    // a project that says where it fetches from is left alone
+    std::string e;
+    r.dbg.simParams().set("fetch.source", "eeprom", e);
+    check(r.dbg.projectSetsFetchSource() && r.dbg.effectiveFetchSource() == "eeprom", "the project's own fetch.source wins over the default");
+    r.rebuild();
+    check(r.latest->fetchModel.find("I2C EEPROM") == 0, "... also in the build", r.latest->fetchModel);
+    r.dbg.simParams().clear("fetch.source");
+    check(r.dbg.effectiveFetchSource() == "frontend", "cleared: the default is back");
+
+    // the setting is the user's: the next Debugger (the next start of the IDE) has it
+    {
+        auto fs = std::make_shared<MemoryFileSystem>();
+        auto disp = std::make_shared<QueueDispatcher>();
+        Workspace ws(fs);
+        SimSession ses(disp);
+        Debugger again(ses, ws, &r.settings, [] { return SnapshotPtr(); });
+        check(again.fetchDefault() == "frontend" && again.effectiveFetchSource() == "frontend" && ws.buildParams().text("fetch.source") == "frontend",
+              "a new Debugger with the same settings starts with frontend, builds included");
+    }
+    check(r.dbg.setFetchDefault("eeprom") && r.settings.get("sim.fetch_default") == "eeprom" && r.dbg.effectiveFetchSource() == "eeprom" && !r.dbg.effectiveParams().isSet("fetch.source"),
+          "back to eeprom");
+}
 
 static void t_debugger() {
     std::printf("\nDebugger (lines, locations, stale)\n");
@@ -735,6 +1070,27 @@ static void t_debugger() {
         q.disp->pumpUntil([&] { return q.ses.state() == SimState::Failed; }, 3000);
         check(q.ses.state() == SimState::Failed, "...(the unsaved text has the error)");
     }
+}
+
+// SimView::devices (the ISA Top device cards): every I2C device of the environment with its counts, its last transaction and, for a virtual one, its fields.
+static void t_session_devices() {
+    std::printf("\nsimulator session: device status\n");
+    SessionRig r;
+    const char* src = ".devmap 0, I2C, 0x48, DEV_T\n.main\nh: JMP h\n.peri\nl: EXEC_XFER READ dev=DEV_T, len=2, ptr=0, ext=[0x00]\n JMP l\n";
+    const char* env = "[device tmp]\naddr = 0x48\nkind = virtual\nfield temp = 0x00 s16be scale=0.0625 unit=C\ngen temp = fixed value=25\n";
+    check(r.loadSource(src, env), "a program with a virtual device loads");
+    RunSpec spec;
+    spec.maxCycles = 20000;
+    spec.stopOnIdle = false;
+    r.clear();
+    r.ses.run(spec);
+    const SimUpdate* u = r.waitStop(10000);
+    check(u && u->view && u->view->devices.size() == 1, "the view carries the devices of the environment");
+    if (!u || !u->view || u->view->devices.size() != 1) return;
+    const asmcore::sim::DeviceStatus& d = u->view->devices[0];
+    check(d.name == "tmp" && d.kind == "virtual" && d.addr == 0x48 && d.xfers > 0 && d.last.valid && d.last.read && d.last.data == std::vector<uint8_t>{0x01, 0x90},
+          "name, kind, address, counts and the last transaction (25 / 0.0625 = 400 = 0x0190)");
+    check(d.fields.size() == 1 && d.fields[0].valid && d.fields[0].value == 25 && d.fields[0].unit == "C", "the field: what a read now would give, with its unit");
 }
 
 static void t_session() {
@@ -887,11 +1243,11 @@ static void t_session() {
     }
     {   // bad inputs
         SessionRig r;
-        r.ses.load(buildSource(".main\nx: JMP nowhere\n"), "", asmcore::Profile());
+        r.ses.load(buildSource(".main\nx: JMP nowhere\n"), "", asmcore::Profile(), pinnedBase());
         r.disp->pumpUntil([&] { return r.loadedCount > 0; }, 3000);
         check(r.loadedCount == 1 && !r.loadedOk && !r.loadErrors.empty() && r.ses.state() == SimState::Failed, "a program with errors cannot be simulated");
         SessionRig e;
-        e.ses.load(buildSource(kFinite), "[csr X]\nkind = banana\n", asmcore::Profile());
+        e.ses.load(buildSource(kFinite), "[csr X]\nkind = banana\n", asmcore::Profile(), pinnedBase());
         e.disp->pumpUntil([&] { return e.loadedCount > 0; }, 3000);
         check(e.loadedCount == 1 && !e.loadedOk && !e.loadErrors.empty(), "an environment file with errors is reported", e.loadErrors.empty() ? "" : e.loadErrors[0]);
         e.ses.run();                                            // commands without a simulator are ignored
@@ -903,7 +1259,7 @@ static void t_session() {
         auto disp = std::make_shared<QueueDispatcher>();
         {
             SimSession ses(disp);
-            ses.load(buildSource(kEndless), "", asmcore::Profile());
+            ses.load(buildSource(kEndless), "", asmcore::Profile(), pinnedBase());
             RunSpec forever;
             forever.maxCycles = 0;
             forever.maxMillis = 0;
@@ -933,7 +1289,7 @@ static void t_live_run() {
     live.stopOnIdle = false;
     {   // the pace
         SessionRig r;
-        r.ses.load(buildSource(kEndless), "", Profile(), slow);
+        r.ses.load(buildSource(kEndless), "", Profile(), pinnedWith(slow));
         r.disp->pumpUntil([&] { return r.ses.view() != nullptr; }, 3000);
         r.ses.run(live);
         wait(r, 500);
@@ -967,7 +1323,7 @@ static void t_live_run() {
     }
     {   // a breakpoint set while it runs
         SessionRig r;
-        r.ses.load(buildSource(kEndless), "", Profile(), slow);
+        r.ses.load(buildSource(kEndless), "", Profile(), pinnedWith(slow));
         r.disp->pumpUntil([&] { return r.ses.view() != nullptr; }, 3000);
         r.ses.run(live);
         wait(r, 150);
@@ -987,7 +1343,7 @@ static void t_live_run() {
         SessionRig r;
         SimParams one = slow;
         one.set("sim.speed", "1", err);
-        r.ses.load(buildSource(kEndless), "", Profile(), one);
+        r.ses.load(buildSource(kEndless), "", Profile(), pinnedWith(one));
         r.disp->pumpUntil([&] { return r.ses.view() != nullptr; }, 3000);
         r.ses.run(live);
         wait(r, 100);
@@ -1004,7 +1360,7 @@ static void t_auto_debug() {
         SnapshotPtr prog = buildSource(src);
         AutoDebugReport r;
         if (!prog->result.ok) { r.error = "build: " + prog->result.diagnosticsText(); return r; }
-        sim::SimConfig cfg;
+        sim::SimConfig cfg; cfg.baseParams = pinnedBase();
         cfg.env = env;
         cfg.params = p;
         AutoDebugOptions o;
@@ -1084,7 +1440,7 @@ static void t_auto_debug() {
         auto lang = asmcore::lang::Language::defaults();
         SnapshotPtr prog = buildNow(ws.snapshot(), lang);
         check(prog->result.ok, "the shipped example builds", prog->result.diagnosticsText());
-        sim::SimConfig cfg;
+        sim::SimConfig cfg; cfg.baseParams = pinnedBase();
         cfg.env = slurp(d + "main_peri_env.cfg");
         AutoDebugOptions o;
         AutoDebugReport good = autoDebug(prog->result, cfg, o);
@@ -1124,6 +1480,35 @@ static void t_auto_fix() {
     {
         AutoFixResult r = fixIt(kFinite);
         check(r.clean() && r.steps.empty() && r.texts.empty(), "a program without errors is left alone");
+    }
+    {   // one problem only (the editor's "Fix" entry): the line that was asked for is mended, the other problem stays
+        const std::string two = ".main\ns: MVO CONST(1,1) -> MAIN_SCRATCHPAD[0..0]\n JMP strat\nstart: JMP s\n";
+        auto one = [&](const std::string& src, int line, const std::string& code) {
+            auto fs = std::make_shared<MemoryFileSystem>();
+            fs->write("/p/p.acproj", "name = p\nsource = a.asm\n");
+            fs->write("/p/a.asm", src);
+            Workspace ws(fs);
+            std::vector<std::string> errs;
+            ws.openProject("/p/p.acproj", errs);
+            auto lang = asmcore::lang::Language::defaults();
+            AutoFixOptions o;
+            o.onlyFile = "/p/a.asm";
+            o.onlyLine = line;
+            o.onlyCode = code;
+            return autoFix(ws.snapshot(), lang, o);
+        };
+        AutoFixResult r = one(two, 2, "");
+        check(r.steps.size() == 1 && r.steps[0].line == 2 && r.steps[0].code == "E101" && has(text(r), "MOV CONST(1,1)") && has(text(r), "JMP strat"), "one problem asked for: only its line is mended",
+              r.steps.empty() ? "no step" : r.steps[0].what);
+        check(!r.clean() && !r.remaining.empty(), "...and what is left is still reported");
+        // (the assembler says the undefined target only once the instruction above it is one it knows: the second problem shows after the first repair)
+        AutoFixResult r3 = one(text(r), 3, "E301");
+        check(r3.steps.size() == 1 && r3.steps[0].line == 3 && has(text(r3), "JMP start") && r3.clean(), "then the other line, by its code: nothing is left and the program builds",
+              r3.remaining.empty() ? "" : r3.remaining[0].code + " " + r3.remaining[0].msg);
+        AutoFixResult none = one(two, 2, "E999");
+        check(none.steps.empty() && none.texts.empty(), "a code that is not on the line: nothing is done");
+        AutoFixResult all = fixIt(two);
+        check(all.clean() && all.steps.size() == 2, "(without the limit both are mended and the program builds)");
     }
     {
         AutoFixResult r = fixIt(".main\ns: MVO CONST(1,1) -> MAIN_SCRATCHPAD[0..0]\n JMP s\n");
@@ -1242,6 +1627,31 @@ static void t_isa_layout() {
     for (const IsaBox& b : L.boxes) inside &= b.x >= 0 && b.y >= 0 && b.x + b.w <= L.width && b.y + b.h <= L.height;
     for (const IsaWire& w : L.wires) for (const auto& p : w.points) inside &= p.first >= 0 && p.first <= L.width && p.second >= 0 && p.second <= L.height;
     check(inside, "every box and wire lies on the canvas");
+    {   // the device cards' area (docs/EDGE_SENSORS.md 10.13)
+        const IsaDevSlot& D = L.devslot;
+        check(D.present && D.cols == 4 && D.y >= L.height && D.cardX(3) + D.w <= L.width && D.cardY(4) == D.y + D.h + IsaDevSlot::kGap,
+              "the built-in layout puts the device cards under the diagram, four in a row");
+        IsaLayout a = parseIsaLayout("canvas 400 300\ndevslot 10 320 150 90 cols=2 \"Cards\"\n");
+        check(a.errors.empty() && a.devslot.present && a.devslot.cols == 2 && a.devslot.caption == "Cards" && a.devslot.cardX(1) == 170 && a.devslot.cardY(2) == 420,
+              "devslot X Y W H cols=N \"Caption\"", a.errors.empty() ? "" : a.errors[0]);
+        IsaLayout b = parseIsaLayout("canvas 400 300\ndevslot 10 320 50 90\ndevslot 1 1 200 100 cols=9\ndevslot 1 1 200 100 x y\n");
+        check(b.errors.size() == 3 && !b.devslot.present, "a card too small, cols out of range and extra words are errors");
+        check(D.from == "i2cm", "the built-in cards' line starts at i2cm_top");
+        IsaLayout f = parseIsaLayout("canvas 400 300\nbox a 0 0 100 50 data \"A\"\ndevslot 10 320 150 90 from=a\ndevslot 10 320 150 90 from=nobox\n");
+        check(f.devslot.from == "a" && f.errors.size() == 1, "devslot from=BOX; only the first devslot counts, the second is an error");
+        IsaLayout g = parseIsaLayout("canvas 400 300\ndevslot 10 320 150 90 from=nobox\n");
+        check(g.errors.size() == 1 && g.devslot.present && g.devslot.from.empty(), "from= an unknown box: an error, the cards stay without a line");
+        {
+            const auto ds = environmentDevices("; c\n[csr X]\naddr = 0x10\n[device imu]\naddr = 0x68\nkind = Virtual\nfield gx = 0x43 s16be scale=0.5 unit=dps\n"
+                                               "gen gx = sine center=0 amp=1 period=10 + noise amp=1\nfield id = 0x75 u8\n[device plain]\naddr = 80\nreg 1 = 2\n[device bad]\nkind = virtual\n");
+            check(ds.size() == 2 && ds[0].name == "imu" && ds[0].kind == "virtual" && ds[0].addr == 0x68 && ds[1].name == "plain" && ds[1].kind == "scripted" && ds[1].addr == 80,
+                  "environmentDevices: the [device] sections, their address and kind (one without addr is left out)");
+            check(ds.size() == 2 && ds[0].fields.size() == 2 && ds[0].fields[0].unit == "dps" && ds[0].fields[0].generator == "sine + noise" && ds[0].fields[1].generator == "registers" && ds[1].fields.empty(),
+                  "...and the fields of a virtual one with their unit and generator");
+        }
+        IsaLayout c = parseIsaLayout("canvas 400 300\nbox a 0 0 100 50 data \"A\"\n");
+        check(c.errors.empty() && !c.devslot.present, "a layout without devslot: no cards, no error");
+    }
     // no two boxes overlap
     bool overlap = false;
     for (size_t i = 0; i < L.boxes.size(); i++)
@@ -1258,6 +1668,19 @@ static void t_isa_layout() {
     check(L.wiresFor(1, "EXEC_XFER READ dev=0, len=1, ptr=0, ext=[0x10]").size() >= 6, "an EXEC_XFER lights the way to the device");
     check(L.wiresFor(0, "BR.COND PERI_RESULT_VALID, take, safe") == L.wiresFor(0, "BR.IF_X"), "BR.COND and BR.* share the BR path (the longest mnemonic that starts the text)");
     check(L.wiresFor(0, "MAIN_NOTHING").empty() && L.wiresFor(1, "ALU ADD").empty(), "an instruction of no path (or of the other side) lights nothing");
+    {   // the units an instruction uses (they flash with it)
+        auto has = [](const std::vector<std::string>& v, const char* id) { return std::find(v.begin(), v.end(), id) != v.end(); };
+        const auto alu = L.boxesFor(0, "ALU ADD unsigned"), cmp = L.boxesFor(0, "ALU CMP.EQ unsigned");
+        check(has(alu, "alu") && has(alu, "flags") && !has(alu, "scratch") && alu == cmp, "an ALU operation uses the ALU and the Status Flag");
+        const auto in = L.boxesFor(0, "MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA"), out = L.boxesFor(0, "MOV ALU_OUT[0..1] -> MAIN_SCRATCHPAD[4..5]"), k = L.boxesFor(0, "MOV CONST(5, 2) -> MAIN_SCRATCHPAD[0..1]");
+        check(has(in, "scratch") && has(in, "alu") && has(out, "alu") && has(out, "scratch") && has(k, "scratch") && !has(k, "alu"), "a MOV uses the boxes of the regions it reads and writes");
+        check(has(L.boxesFor(0, "EXEC_CSR WRITE8 C, 1"), "csr") && has(L.boxesFor(0, "EXEC_CSR READ8 C -> MAIN_CSR_DATA_BUF[0]"), "csrbuf") && has(L.boxesFor(0, "BR.COND ALU_CMP_TRUE, x"), "flags"),
+              "EXEC_CSR uses the arbiter and the CSRs (a read also its buffer), a branch the Status Flag");
+        check(has(L.boxesFor(1, "EXEC_XFER READ dev=0, addr=0, addrlen=1, ptr=0"), "dev") && has(L.boxesFor(1, "EXEC_PUB service=1, src=0, len=1"), "slot") && L.boxesFor(1, "ALU ADD").empty(),
+              "Peri: a transfer reaches the device, a publish the result slot; Peri has no ALU");
+        IsaLayout bad = parseIsaLayout("canvas 400 300\nbox a 0 0 10 10 data \"A\"\ntouch main ALU = nothere\n");
+        check(!bad.errors.empty() && bad.errors[0].find("unknown box") != std::string::npos, "a touch that names a box the layout does not have is reported", bad.errors.empty() ? "" : bad.errors[0]);
+    }
     // the parser reports what is wrong and keeps the rest
     IsaLayout bad = parseIsaLayout("canvas 500 400\nbox a 0 0 100 50 data \"A\"\nbox b 0 0 100 50 blob \"B\"\nrow a \"x\" pc nowhere\nrow z \"y\" cycle\nrow a \"ok\" cycle\nwire w \"\" 1,1\npath main MOV = ghost\nfoo\n");
     check(bad.boxes.size() == 1 && bad.boxes[0].rows.size() == 1, "a bad box / row is left out, the rest stays");
@@ -1281,6 +1704,56 @@ static void t_isa_layout() {
     check(val("", "csr") == "MARK=0x7F", "the CSRs the program names", val("", "csr"));
     check(val("cycle", "dev") == "1234", "the cycle");
     check(isaValue(L.boxes[0].rows[0].src, nullptr, at) == "-" && isaValue(L.box("main_code")->rows[1].src, nullptr, at) == "tables + pool", "without a view every value is -, static text stays");
+}
+
+// Where each simulator parameter is set: a box of the ISA Top diagram (right button), an instruction (the right button on a block), or the overall ones.
+// Every parameter has at least one place; every key named there is a parameter.
+static void t_param_places() {
+    std::printf("\n== where the parameters are set (ISA Top boxes, instructions, overall)\n");
+    const IsaLayout L = parseIsaLayout(defaultIsaLayoutText());
+    check(L.errors.empty(), "the default diagram reads without errors", L.errors.empty() ? "" : L.errors[0]);
+    std::set<std::string> boxes, instr, global(globalParamKeys().begin(), globalParamKeys().end()), unknown;
+    int boxesWith = 0;
+    for (const IsaBox& b : L.boxes) {
+        if (!b.params.empty()) boxesWith++;
+        for (const std::string& k : b.params) { boxes.insert(k); if (!asmcore::findParam(k)) unknown.insert(b.id + ":" + k); }
+    }
+    const char* lines[] = {"MOV CONST(1, 1) -> MAIN_SCRATCHPAD[0..0]", "MOV PERI_RESULT_SLOT[0..3] -> MAIN_SCRATCHPAD[0..3]", "ALU ADD unsigned", "ALU MUL unsigned",
+                           "EXEC_CSR WRITE8 A, 1", "EXEC_CSR WRITE_SP A, len=2, ptr=0", "EXEC_PUB service=1, src=0, len=2", "EXEC_XFER READ dev=0, addr=0x10, addrlen=1, ptr=0",
+                           "BR.COND PERI_RESULT_VALID, x, safe", "BR.IF_TIMER_DONE d", "JMP x", "CALL p", "RET", "BR.ERET", "CASCADE_BEGIN 0", "CASCADE_END 0"};
+    for (int d = 0; d < 2; d++)
+        for (const char* l : lines) {
+            const InstrParams p = instructionParams(l, d);
+            for (const std::string& k : p.own) { instr.insert(k); if (!asmcore::findParam(k)) unknown.insert(std::string(l) + ":" + k); }
+            for (const std::string& k : p.related) { instr.insert(k); if (!asmcore::findParam(k)) unknown.insert(std::string(l) + ":" + k); }
+        }
+    for (const std::string& k : global) if (!asmcore::findParam(k)) unknown.insert("global:" + k);
+    std::string bad;
+    for (const std::string& u : unknown) bad += u + " ";
+    check(unknown.empty(), "every key a box, an instruction or the overall list names is a parameter", bad);
+    std::string missing;
+    int total = 0, onlyInstr = 0, onlyBox = 0, both = 0;
+    for (const asmcore::ParamDef& d : asmcore::paramCatalog()) {
+        total++;
+        const bool b = boxes.count(d.key) != 0, i = instr.count(d.key) != 0, g = global.count(d.key) != 0;
+        if (!b && !i && !g) missing += d.key + " ";
+        if (i && !b) onlyInstr++;
+        if (b && !i) onlyBox++;
+        if (b && i) both++;
+    }
+    check(missing.empty(), "every parameter can be set somewhere (a box, a block or the overall ones)", missing);
+    std::printf("        %d parameters: on the blocks %zu (only there %d), in %d boxes of the diagram %zu (only there %d), in both %d, overall %zu\n",
+                total, instr.size(), onlyInstr, boxesWith, boxes.size(), onlyBox, both, global.size());
+    // the instruction of a line, the rest of the line
+    const InstrParams mv = instructionParams("loop:  MOV CONST(1, 1) -> MAIN_SCRATCHPAD[0..0]   ; a comment", 0);
+    check(mv.own == std::vector<std::string>{"latency.mov_setup", "latency.mov_byte"} && mv.mnemonics == std::vector<std::string>{"MOV"}, "a label in front and a comment after: MOV, its setup and per-byte cycles");
+    check(instructionParams("EXEC_CSR WRITE8 A, 1", 1).own == std::vector<std::string>{"latency.csr_access", "csr.access_peri"}, "a Peri EXEC_CSR: the access as Peri's decoder sees it");
+    check(instructionParams(".csr A = 0x50", 0).empty() && instructionParams("; only a comment", 0).empty() && instructionParams("x:", 0).empty(), "a directive, a comment, a lone label: nothing");
+    const InstrParams br = instructionParams("BR.COND MAIN_TIMER_DONE, go", 0), jmp = instructionParams("JMP go", 0);
+    auto hasKey = [](const std::vector<std::string>& v, const char* k) { return std::find(v.begin(), v.end(), k) != v.end(); };
+    check(hasKey(br.related, "flag.sample_delay_main") && !hasKey(jmp.related, "flag.sample_delay_main"), "a conditional branch also shows what decides what it sees (the Status Flag); JMP does not");
+    const InstrParams two = instructionParams(std::vector<std::string>{"MOV CONST(1, 1) -> MAIN_SCRATCHPAD[0..0]", "ALU ADD unsigned", "MOV CONST(2, 1) -> MAIN_SCRATCHPAD[1..1]"}, 0);
+    check(two.mnemonics == std::vector<std::string>{"MOV", "ALU"} && two.own.size() == 3, "the lines of one block: merged, once each");
 }
 
 static void t_exec_values() {
@@ -1343,6 +1816,16 @@ static void t_trace_ring() {
         for (int i = 0; i < 240; i++) few.push_back(issue((Cycle)i, 0, (uint32_t)i, "MOV"));
         q.feed(update(few, 240));
         check(q.trace().rows.size() == 240 && q.dropped() == 0, "a few over: not cut yet (the cost of cutting is paid in chunks)");
+    }
+    {   // a run with markers but (almost) no instructions: the program has stopped, the frame timing goes on. The markers are bounded on their own
+        TraceRing r(200);
+        for (int k = 0; k < 50; k++) {
+            std::vector<Event> ev;
+            for (int i = 0; i < 100; i++) ev.push_back(marker((Cycle)(k * 100 + i) * 10, EventType::Consume, 0));
+            r.feed(update(ev, (Cycle)(k + 1) * 1000));
+        }
+        check(r.trace().rows.empty() && r.trace().marks.size() <= 250 && r.trace().marks.size() >= 200, "5000 markers, no rows: only the newest (capacity) are kept", std::to_string(r.trace().marks.size()));
+        check(r.trace().marks.back().at == 49990 && r.firstCycle() == r.trace().marks.front().at && r.firstCycle() > 0, "the newest are kept, and the history says where it starts now");
     }
     {   // what the session could not deliver
         TraceRing r(1000);
@@ -1471,13 +1954,13 @@ static void t_trace_links() {
         // a program in which both decoders fight for the CSR bus
         const std::string prog = ".csr A = 0x50\n.csr B = 0x51\n.main\nm: EXEC_CSR WRITE8 A, 1\n JMP m\n.peri\np: EXEC_CSR WRITE8 B, 1\n JMP p\n";
         SnapshotPtr sp = buildSource(prog);
-        SimConfig cfg;
+        SimConfig cfg; cfg.baseParams = pinnedBase();
         cfg.params.set("csr.arbiter_policy", "main_first", err);
         cfg.params.set("latency.csr_access", "6", err);
         RunTrace rt = recordRun(sp->result, cfg, 2000);
         const TraceStats rs = traceStats(rt);
         check(rs.stalls[0] + rs.stalls[1] > 100 && rs.stallCycles[0] + rs.stallCycles[1] > 300, "a run with the arbiter on: both decoders waited, over and over", std::to_string(rs.stalls[0]) + "/" + std::to_string(rs.stalls[1]));
-        SimConfig off;
+        SimConfig off; off.baseParams = pinnedBase();
         check(traceStats(recordRun(sp->result, off, 2000)).stalls[0] == 0, "...and without it nobody waited");
     }
     {   // a real run: the shipped example 14 has all of it
@@ -1495,9 +1978,9 @@ static void t_trace_links() {
             ws.openProject("/p/p.acproj", errs);
             auto lang = asmcore::lang::Language::defaults();
             SnapshotPtr prog = buildNow(ws.snapshot(), lang);
-            SimConfig cfg;
+            SimConfig cfg;                                                       // (the hardware's EEPROM fetch: few instructions in a million cycles)
             cfg.env = slurp(d + "main_peri_env.cfg");
-            RunTrace t = recordRun(prog->result, cfg, 12000);
+            RunTrace t = recordRun(prog->result, cfg, 1000000);                      // (past the second blanking window: frames of 450,000 cycles)
             const TraceStats st = traceStats(t);
             check(st.published >= 1 && st.taken >= 1 && st.resultLatency.n >= 1, "example 14: Peri publishes, Main takes (with a latency)", std::to_string(st.published) + "/" + std::to_string(st.taken));
             check(st.timersStarted >= 2 && st.timersDone >= 1 && st.timerRun[1].n >= 1, "...Peri's timer runs and finishes", std::to_string(st.timersStarted) + "/" + std::to_string(st.timersDone));
@@ -1505,7 +1988,7 @@ static void t_trace_links() {
             int blanking = 0;
             for (const TraceLink& l : traceLinks(t)) blanking += l.kind == TraceLink::Blanking;
             check(blanking >= 2, "...the blanking window opens and closes (the commit waits for it)", std::to_string(blanking));
-            std::printf("        example 14 in 12000 cycles: %llu published, %llu taken, latency avg %.0f max %llu; Peri timer avg %.0f; %llu bus transfers\n", (unsigned long long)st.published, (unsigned long long)st.taken, st.resultLatency.avg(), (unsigned long long)st.resultLatency.max, st.timerRun[1].avg(), (unsigned long long)st.busTransfers);
+            std::printf("        example 14 in 1000000 cycles: %llu published, %llu taken, latency avg %.0f max %llu; Peri timer avg %.0f; %llu bus transfers\n", (unsigned long long)st.published, (unsigned long long)st.taken, st.resultLatency.avg(), (unsigned long long)st.resultLatency.max, st.timerRun[1].avg(), (unsigned long long)st.busTransfers);
         }
     }
 }
@@ -1516,20 +1999,26 @@ int main() {
     t_project();
     t_workspace();
     t_build();
+    t_build_follows_params();
+    t_fetch_default();
     t_block_link();
     t_sim_params();
+    t_sim_params_file_words();
     t_sim_compare();
     t_hardware_link();
+    t_sensor_library();
     t_samples();
     t_service();
     t_destroy();
     t_settings();
     t_editing();
     t_session();
+    t_session_devices();
     t_live_run();
     t_auto_debug();
     t_auto_fix();
     t_isa_layout();
+    t_param_places();
     t_exec_values();
     t_trace_ring();
     t_trace_links();

@@ -1,0 +1,10 @@
+; Scenario for 18_tmp102_temperature: the hand-computed values of tmp102.asm
+run until slot.valid max 20000000
+expect slot.service_id == 1 :: the result is SID_TEMP_RAW
+expect slot[0] == 0x19 && slot[1] == 0x00 :: 25 degC = 6400 = 0x1900, high byte first
+run until csr[0x130] == 0x90 max 20000000
+expect csr[0x130] == 0x90 && csr[0x131] == 0x01 :: 0x1900 >> 4 = 400 = 0x0190: 400 x 0.0625 = 25.0 degC
+expect peri.error == 0
+run until slot.valid max 40000000
+expect slot[0] == 0x19 && slot[1] == 0x00 :: the next reading: the same 25 degC
+expect slot.overrun == 0 :: Main takes every result before the next one comes

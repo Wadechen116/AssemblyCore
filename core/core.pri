@@ -17,6 +17,7 @@ CORE_SOURCES = \
     $$ASMCORE_DIR/src/diag_names.cpp \
     $$ASMCORE_DIR/src/hardware.cpp \
     $$ASMCORE_DIR/src/profile_info.cpp \
+    $$ASMCORE_DIR/src/readiness.cpp \
     $$ASMCORE_DIR/src/blocks.cpp \
     $$ASMCORE_DIR/src/blocks_import.cpp \
     $$ASMCORE_DIR/src/blocks_values.cpp \
@@ -26,14 +27,18 @@ CORE_SOURCES = \
     $$ASMCORE_DIR/src/image_view.cpp \
     $$ASMCORE_DIR/src/disasm.cpp \
     $$ASMCORE_DIR/src/sim_params.cpp \
+    $$ASMCORE_DIR/src/eeprom.cpp \
     $$ASMCORE_DIR/src/sim/ini.cpp \
     $$ASMCORE_DIR/src/sim/sexpr.cpp \
     $$ASMCORE_DIR/src/sim/impl.cpp \
     $$ASMCORE_DIR/src/sim/env.cpp \
     $$ASMCORE_DIR/src/sim/builtin.cpp \
+    $$ASMCORE_DIR/src/sim/virtual_device.cpp \
     $$ASMCORE_DIR/src/sim/run.cpp \
     $$ASMCORE_DIR/src/sim/main_core.cpp \
     $$ASMCORE_DIR/src/sim/peri_core.cpp \
     $$ASMCORE_DIR/src/sim/debug.cpp \
+    $$ASMCORE_DIR/src/sim/decode.cpp \
+    $$ASMCORE_DIR/src/sim/frontend.cpp \
     $$ASMCORE_DIR/src/sim/scenario.cpp
 CONFIG += c++17

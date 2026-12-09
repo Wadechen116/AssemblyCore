@@ -27,6 +27,7 @@ add_library(asmcore STATIC
   core/src/diag_names.cpp
   core/src/hardware.cpp
   core/src/profile_info.cpp
+  core/src/readiness.cpp
   core/src/blocks.cpp
   core/src/blocks_import.cpp
   core/src/blocks_values.cpp
@@ -36,15 +37,19 @@ add_library(asmcore STATIC
   core/src/image_view.cpp
   core/src/disasm.cpp
   core/src/sim_params.cpp
+  core/src/eeprom.cpp
   core/src/sim/ini.cpp
   core/src/sim/sexpr.cpp
   core/src/sim/impl.cpp
   core/src/sim/env.cpp
   core/src/sim/builtin.cpp
+  core/src/sim/virtual_device.cpp
   core/src/sim/run.cpp
   core/src/sim/main_core.cpp
   core/src/sim/peri_core.cpp
   core/src/sim/debug.cpp
+  core/src/sim/decode.cpp
+  core/src/sim/frontend.cpp
   core/src/sim/scenario.cpp)
 target_include_directories(asmcore PUBLIC core/include)
 
@@ -85,6 +90,7 @@ add_test(NAME asmcore_tests COMMAND asmcore_tests)
 
 add_executable(asmcore_sim_tests tests/sim_tests.cpp)
 target_link_libraries(asmcore_sim_tests PRIVATE asmcore)
+target_include_directories(asmcore_sim_tests PRIVATE core/src)     # the timer tick model (sim/impl.h: timerDoneAt) is tested directly
 target_compile_definitions(asmcore_sim_tests PRIVATE ASMCORE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME asmcore_sim_tests COMMAND asmcore_sim_tests)
 
@@ -92,6 +98,10 @@ add_executable(asmcore_disasm_tests tests/disasm_tests.cpp)
 target_link_libraries(asmcore_disasm_tests PRIVATE asmcore)
 target_compile_definitions(asmcore_disasm_tests PRIVATE ASMCORE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME asmcore_disasm_tests COMMAND asmcore_disasm_tests)
+add_executable(asmcore_crosscheck_tests tests/crosscheck_tests.cpp)
+target_link_libraries(asmcore_crosscheck_tests PRIVATE asmcore)
+target_compile_definitions(asmcore_crosscheck_tests PRIVATE ASMCORE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME asmcore_crosscheck_tests COMMAND asmcore_crosscheck_tests)
 
 add_executable(asmcore_hardware_tests tests/hardware_tests.cpp)
 target_link_libraries(asmcore_hardware_tests PRIVATE asmcore)
@@ -116,6 +126,11 @@ add_test(NAME asmcore_blocks_edit_tests COMMAND asmcore_blocks_edit_tests)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_FOUND AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/sample/check_samples.py)
   add_test(NAME sample_projects COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sample/check_samples.py --bin-dir $<TARGET_FILE_DIR:asmc>)
+  add_test(NAME asmc_params COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_asmc_params.py --bin-dir $<TARGET_FILE_DIR:asmc>)
+  add_test(NAME conformance_kit COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/conformance/make_conformance.py --check --bin-dir $<TARGET_FILE_DIR:asmc> --out ${CMAKE_CURRENT_BINARY_DIR}/conformance_out)
+  add_test(NAME timing_kit COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/conformance/make_timing.py --check --bin-dir $<TARGET_FILE_DIR:asmc> --out ${CMAKE_CURRENT_BINARY_DIR}/timing_out)
+  add_test(NAME guide_figures COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/conformance/figures/make_figures.py --check)     # the figures of HW_TEAM_GUIDE.md are what the script writes
+  add_test(NAME fault_kit COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/conformance/make_faults.py --check --bin-dir $<TARGET_FILE_DIR:asmc> --out ${CMAKE_CURRENT_BINARY_DIR}/fault_out)
 endif()
 
 # The IDE (services + Qt application). Off in a pure core build: cmake -DASMCORE_BUILD_IDE=OFF

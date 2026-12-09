@@ -11,8 +11,36 @@ Debugger::Debugger(SimSession& s, Workspace& w, Settings* settings, std::functio
     : params_(w), session_(s), ws_(w), settings_(settings), latest_(std::move(latest)) {
     if (settings_) trace_.setCapacity((size_t)std::max(1000, std::min(2000000, settings_->getInt("trace.rows", 60000))));
     conns_.add(session_.updated, [this](const SimUpdate& u) { onUpdate(u); });
-    conns_.add(params_.changed, [this] { if (active()) session_.setParams(params_.params()); });                  // a changed value reaches the simulator that is running
+    conns_.add(params_.changed, [this] {
+        if (active()) session_.setParams(effectiveParams());                           // a changed value reaches the simulator that is running
+        ws_.setBuildParams(effectiveParams());                                         // ... and the builds: the WCET counts with the same cycle model
+    });
     conns_.add(ws_.projectChanged, [this] { params_.syncWithProject(); });             // the project's .simparams file is the values of the parameters
+    if (settings_) {                                                                    // the user's default fetch model
+        const std::string f = settings_->get("sim.fetch_default", "eeprom");
+        if (f == "frontend") { fetchDefault_ = f; ws_.setBuildParams(effectiveParams()); }
+    }
+}
+
+// The user's default fetch model, then the bench's starting point, then the project's parameters: the later ones win.
+asmcore::SimParams Debugger::effectiveParams() const {
+    asmcore::SimParams p;
+    std::string e;
+    if (fetchDefault_ != "eeprom") p.set("fetch.source", fetchDefault_, e);          // ("eeprom" is the catalog's own initial value: nothing to set)
+    p.merge(base_);
+    p.merge(params_.params());
+    return p;
+}
+
+bool Debugger::setFetchDefault(const std::string& source) {
+    if (source != "eeprom" && source != "frontend") return false;
+    if (source == fetchDefault_) return true;
+    fetchDefault_ = source;
+    if (settings_) settings_->set("sim.fetch_default", source);
+    if (active()) session_.setParams(effectiveParams());
+    ws_.setBuildParams(effectiveParams());
+    fetchDefaultChanged.fire();
+    return true;
 }
 
 SnapshotPtr Debugger::programForMapping() const {
@@ -27,11 +55,26 @@ bool Debugger::start(std::string& why) {
     std::string env;
     Profile pf;
     if (!inputs(prog, env, pf, why)) return false;
-    session_.load(prog, env, pf, params_.params());
+    session_.load(prog, env, pf, effectiveParams(), eeprom_);
     // re-resolve every breakpoint against this program
     session_.setWatchExprs(watchExprs_);
     session_.setDataWatches(dataWatches_);
     pushBreakpoints();
+    return true;
+}
+
+bool Debugger::useEepromImage(const std::string& path, std::string& why) {
+    std::string bin, map;
+    std::string mapPath = path;
+    const size_t dot = mapPath.rfind(".bin");
+    mapPath = (dot != std::string::npos && dot + 4 == mapPath.size() ? mapPath.substr(0, dot) : mapPath) + ".json";
+    if (!ws_.fileSystem()->read(path, bin)) { why = "cannot read " + path; return false; }
+    if (!ws_.fileSystem()->read(mapPath, map)) { why = "cannot read its map " + mapPath + " (asmc --eeprom writes it next to the image)"; return false; }
+    auto e = std::make_shared<std::pair<std::vector<uint8_t>, asmcore::EepromMap>>();
+    e->first.assign(bin.begin(), bin.end());
+    if (!asmcore::loadEepromMapJson(map, e->second, why)) return false;
+    eeprom_ = e;
+    eepromPath_ = path;
     return true;
 }
 
@@ -97,6 +140,14 @@ void Debugger::runLive(const std::string& until) { session_.run(liveSpec(until))
 
 void Debugger::restart() { session_.reset(); }
 
+void Debugger::stepCycles(asmcore::sim::Cycle cycles) {
+    RunSpec s;
+    s.maxCycles = cycles < 1 ? 1 : cycles;
+    s.maxMillis = 0;
+    s.stopOnIdle = false;                                  // (a cycle passes also when nothing is left to run)
+    session_.run(s);
+}
+
 bool Debugger::autoDebug(const AutoDebugOptions& opt, AutoDebugReport& out, std::string& why, SnapshotPtr program) {
     SnapshotPtr prog = program;
     std::string env;
@@ -111,6 +162,7 @@ bool Debugger::autoDebug(const AutoDebugOptions& opt, AutoDebugReport& out, std:
     cfg.profile = pf;
     cfg.env = env;
     cfg.params = params_.params();
+    cfg.baseParams = base_;
     out = acide::autoDebug(prog->result, cfg, opt);
     return true;
 }
@@ -350,7 +402,66 @@ DebugLocation Debugger::stopLocation(const SimUpdate& u) const {
     return locationOf(d, u.view->pc[d == Domain::Main ? 0 : 1]);
 }
 
+void Debugger::collectRuntimeProblems(const SimUpdate& u) {
+    std::vector<RuntimeProblem> out;
+    std::string key;
+    if (u.view && u.state != SimState::Empty) {
+        auto add = [&](RuntimeProblem p) {
+            const DebugLocation l = locationOf(p.domain, p.pc);
+            if (l.valid) { p.file = l.file; p.line = l.line; }
+            key += p.cls; key += p.code; key += std::to_string((int)p.domain) + ":" + std::to_string(p.pc) + "|";
+            out.push_back(std::move(p));
+        };
+        for (int d = 0; d < 2; d++)
+            for (const sim::DecodedLine& L : u.view->decoded[d]) {
+                const char c = L.problemClass();
+                if (!c) continue;
+                RuntimeProblem p;
+                p.cls = c;
+                p.domain = L.domain;
+                p.pc = L.pc;
+                p.code = c == 'A' ? "D201" : "D205";
+                p.msg = c == 'A' ? L.problem : L.specProblem;
+                p.instruction = L.text;
+                add(p);
+            }
+        for (int d = 0; d < 2; d++)
+            if (u.view->hasFault[d]) {
+                const sim::Fault& f = u.view->fault[d];
+                RuntimeProblem p;
+                p.cls = sim::faultClass(f.code);
+                p.fault = true;
+                p.domain = f.domain;
+                p.pc = f.pc;
+                p.code = f.code;
+                p.msg = f.msg;
+                for (const sim::DecodedLine& L : u.view->decoded[d]) if (L.pc == f.pc) p.instruction = L.text;
+                add(p);
+            }
+    }
+    if (key == runtimeKey_ && out.size() == runtime_.size()) return;
+    runtimeKey_ = key;
+    runtime_ = std::move(out);
+    runtimeProblemsChanged.fire();
+}
+
+std::vector<asmcore::Diagnostic> Debugger::runtimeDiagnosticsFor(const std::string& file) const {
+    std::vector<asmcore::Diagnostic> v;
+    for (const RuntimeProblem& p : runtime_) {
+        if (p.file != file || p.line < 1) continue;
+        asmcore::Diagnostic d;
+        d.sev = asmcore::Diagnostic::Error;
+        d.loc.file = p.file;
+        d.loc.line = p.line;
+        d.code = p.code;
+        d.msg = std::string(p.fault ? "runtime fault " : "decoder ") + p.cls + ": " + p.msg + (p.instruction.empty() ? "" : "  [" + p.instruction + "]");
+        v.push_back(d);
+    }
+    return v;
+}
+
 void Debugger::onUpdate(const SimUpdate& u) {
+    collectRuntimeProblems(u);
     if (u.state == SimState::Empty) trace_.clear();
     else if (u.rewound) trace_.truncateAfter(u.rewoundTo);                  // (the replay re-sends what is already kept)
     else { if (u.eventsReset) trace_.clear(); trace_.feed(u); }

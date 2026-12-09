@@ -41,6 +41,13 @@ DecodedInstr plain(uint32_t length, const std::string& text) {
     d.text = text;
     return d;
 }
+// B: the first rule of the spec the (legal) encoding breaks; the instruction keeps its text
+DecodedInstr& breaks(DecodedInstr& d, const std::string& rule) {
+    if (d.specProblem.empty()) d.specProblem = rule;
+    return d;
+}
+bool conditionDefined(const DecodeContext& c, int code) { return !c.conditionDefined || c.conditionDefined(code); }
+std::string targetRule(uint32_t target, uint32_t codeLimit) { return "branch target " + hx(target) + " is outside the code (" + num((int)codeLimit) + " bytes)"; }
 
 std::string regionText(int id, int off, int len) {
     const char* name = kRegions[id].name;
@@ -69,8 +76,9 @@ DecodedInstr mainCsr(const DecodeContext& c) {
     }
     codec::CsrM x = codec::unpackCsrM(d);
     if (x.op != CSRM_WRITE_SP && x.op != CSRM_READ_BUF) return invalid(2, "EXEC_CSR", "CsrMultiByte csr_op " + num(x.op) + " is reserved");
-    if (x.ptr + x.len > 32) return invalid(2, "EXEC_CSR", std::string("ptr + len exceeds ") + (x.op == CSRM_WRITE_SP ? "MAIN_SCRATCHPAD" : "MAIN_CSR_DATA_BUF"));
-    return plain(2, std::string("EXEC_CSR ") + (x.op == CSRM_WRITE_SP ? "WRITE_SP " : "READ_BUF ") + hx(((uint32_t)x.page << 8) | imm, 3) + ", len=" + num(x.len) + ", ptr=" + num(x.ptr));
+    DecodedInstr r = plain(2, std::string("EXEC_CSR ") + (x.op == CSRM_WRITE_SP ? "WRITE_SP " : "READ_BUF ") + hx(((uint32_t)x.page << 8) | imm, 3) + ", len=" + num(x.len) + ", ptr=" + num(x.ptr));
+    if (x.ptr + x.len > 32) breaks(r, std::string("ptr + len exceeds ") + (x.op == CSRM_WRITE_SP ? "MAIN_SCRATCHPAD" : "MAIN_CSR_DATA_BUF") + " (32 bytes)");
+    return r;
 }
 
 std::string mainCondName(int code) {
@@ -98,13 +106,16 @@ DecodedInstr mainBr(const DecodeContext& c) {
     if (b.type == MB_COND) {
         std::string n = mainCondName(b.arg);
         if (n.empty()) return invalid(1, "BR.COND", "condition " + hx((uint32_t)b.arg, 1) + " is reserved");
+        if (!conditionDefined(c, b.arg)) return invalid(1, "BR.COND", "condition " + n + " (" + hx((uint32_t)b.arg, 1) + ") has no definition here (profile-defined, not given)");
         r.uncond = b.arg == 0;
         r.text = b.arg == 0 ? "JMP {L}" + safe : "BR.COND " + n + ", {L}" + safe;
+        if (b.target >= c.codeLimit) breaks(r, targetRule(b.target, c.codeLimit));
         return r;
     }
     if (b.eventSafe) return invalid(1, "BR", "event_safe is set on a CASCADE descriptor (only an ordinary BR.COND may be an event checkpoint)");
-    if (b.type == MB_CASCADE_BEGIN) { r.text = "CASCADE_BEGIN " + num(b.arg) + ", {L}"; return r; }
-    return [&] { r.text = "CASCADE_END " + num(b.arg) + ", {L}"; return r; }();
+    r.text = (b.type == MB_CASCADE_BEGIN ? "CASCADE_BEGIN " : "CASCADE_END ") + num(b.arg) + ", {L}";
+    if (b.target >= c.codeLimit) breaks(r, std::string(b.type == MB_CASCADE_BEGIN ? "cascade block0 " : "cascade exit ") + hx(b.target) + " is outside the code (" + num((int)c.codeLimit) + " bytes)");
+    return r;
 }
 
 DecodedInstr mainMov(const DecodeContext& c) {
@@ -113,11 +124,22 @@ DecodedInstr mainMov(const DecodeContext& c) {
     codec::Move m = codec::unpackMove(d);
     if (m.rsv) return invalid(1, "MOV", "MainMoveDesc reserved bits are not zero");
     if (m.srcRegion > R_META || m.dstRegion > R_META) return invalid(1, "MOV", "unknown region id");
-    if ((m.dstRegion == R_OPA || m.dstRegion == R_OPB) && (m.dstOff != 0 || m.len != 2)) return invalid(1, "MOV", "ALU operands are loaded with offset 0 and length 2");
-    if (m.srcRegion == R_OPA || m.srcRegion == R_OPB) return invalid(1, "MOV", "ALU_OPA / ALU_OPB cannot be a source");
-    if (m.dstRegion == R_CSRBUF) return invalid(1, "MOV", "MAIN_CSR_DATA_BUF is read-only for MOV (spec v31 5.1)");
-    if (m.srcRegion == R_CONST && m.dstRegion != R_SCRATCH) return invalid(1, "MOV", "MAIN_CONST_POOL can only be moved to MAIN_SCRATCHPAD (spec v31 5.1)");
-    return plain(1, "MOV " + regionText(m.srcRegion, m.srcOff, m.len) + " -> " + regionText(m.dstRegion, m.dstOff, m.len));
+    DecodedInstr r = plain(1, "MOV " + regionText(m.srcRegion, m.srcOff, m.len) + " -> " + regionText(m.dstRegion, m.dstOff, m.len));
+    // B: the rules of spec v31 5.1 / 5.2 -- the direction of each region, the ranges, no overlap
+    const int sr = m.srcRegion, dr = m.dstRegion;
+    if (sr == R_OPA || sr == R_OPB) breaks(r, std::string(kRegions[sr].name) + " cannot be a MOV source");
+    if (dr == R_CSRBUF) breaks(r, "MAIN_CSR_DATA_BUF is read-only for MOV (spec v31 5.1: only EXEC_CSR READ8 / READ_BUF write it)");
+    else if (dr != R_SCRATCH && dr != R_OPA && dr != R_OPB) breaks(r, std::string(kRegions[dr].name) + " cannot be a MOV destination");
+    if (sr == dr) {
+        if (m.srcOff < m.dstOff + m.len && m.dstOff < m.srcOff + m.len) breaks(r, "MOV between overlapping ranges of one region (no memmove semantics, spec v31 5.2)");
+        else if (c.profile && !c.profile->sameRegionMov) breaks(r, "this profile does not allow MOV inside one region");
+    }
+    if (sr == R_CONST && dr != R_SCRATCH) breaks(r, "MAIN_CONST_POOL can only be moved to MAIN_SCRATCHPAD (spec v31 5.1)");
+    if ((dr == R_OPA || dr == R_OPB) && (m.dstOff != 0 || m.len != 2)) breaks(r, "ALU operands are loaded with offset 0 and length 2");
+    const int srcSize = sr == R_CONST ? (int)c.constSize : kRegions[sr].size, dstSize = kRegions[dr].size;
+    if ((sr != R_CONST || c.constSize) && m.srcOff + m.len > srcSize) breaks(r, std::string(kRegions[sr].name) + " source range exceeds the region (" + num(srcSize) + " bytes)");
+    if (dr != R_CONST && m.dstOff + m.len > dstSize) breaks(r, std::string(kRegions[dr].name) + " destination range exceeds the region (" + num(dstSize) + " bytes)");
+    return r;
 }
 
 DecodedInstr mainAlu(const DecodeContext& c) {
@@ -178,11 +200,13 @@ DecodedInstr periBr(const DecodeContext& c) {
         return r;
     }
     if (b.type > 7) return invalid(1, "BR", "condition " + num(b.type) + " is reserved");
+    if (!conditionDefined(c, b.type)) return invalid(1, "BR", std::string("condition ") + kPeriConds[b.type].name + " has no definition here");
     r.branch = true;
     r.target = b.target;
     r.uncond = b.type == 0;
     const std::string safe = b.eventSafe ? ", safe" : "";
     r.text = b.type == 0 ? "JMP {L}" + safe : std::string("BR.") + kPeriConds[b.type].name + " {L}" + safe;
+    if (b.target >= c.codeLimit) breaks(r, targetRule(b.target, c.codeLimit));
     return r;
 }
 
@@ -192,8 +216,18 @@ DecodedInstr periPub(const DecodeContext& c) {
     codec::Pub p = codec::unpackPub(d);
     if (p.rsv) return invalid(1, "EXEC_PUB", "PeriPublishDesc reserved bits are not zero");
     if (p.service == 0) return invalid(1, "EXEC_PUB", "service_id 0 is reserved");
-    if (p.src + p.len > 32) return invalid(1, "EXEC_PUB", "src + len exceeds PERI_RX_BUF");
-    return plain(1, "EXEC_PUB service=" + num(p.service) + ", src=" + num(p.src) + ", len=" + num(p.len));
+    DecodedInstr r = plain(1, "EXEC_PUB service=" + num(p.service) + ", src=" + num(p.src) + ", len=" + num(p.len));
+    if (p.src + p.len > 32) breaks(r, "src + len exceeds PERI_RX_BUF (32 bytes)");
+    return r;
+}
+
+// The DeviceMap entry of an EXEC_XFER: a reserved bus_type is not a legal encoding (A); an entry that is not there breaks the image's rule (B).
+bool deviceEntry(const DecodeContext& c, int dev, DecodedInstr& r) {
+    uint32_t v = 0;
+    if (!c.deviceMap || !c.deviceMap((uint32_t)dev, v)) { breaks(r, "DeviceMap[" + num(dev) + "] is not in the image"); return true; }
+    const Profile defaults;
+    if (codec::unpackDev(c.profile ? *c.profile : defaults, v).busType != 0) { r = invalid(r.length, "EXEC_XFER", "DeviceMap[" + num(dev) + "] bus_type is reserved (baseline: I2C only)"); return false; }
+    return true;
 }
 
 DecodedInstr periXfer(const DecodeContext& c) {
@@ -214,12 +248,12 @@ DecodedInstr periXfer(const DecodeContext& c) {
         } else t += ", data=" + hx(b1);
         DecodedInstr r = plain(2, t);
         if (x.addrLen == 0 && x.addr != 0) r.problem = "xfer_addr is ignored when addr_len = 0 but is not zero; the text drops it";
+        deviceEntry(c, x.dev, r);
         return r;
     }
     codec::XferM x = codec::unpackXferM(d);
     if (!x.rw) return invalid(1 + (uint32_t)(x.addrLen & 3), "EXEC_XFER", "MultiByte WRITE is illegal in the baseline");
     if (x.addrLen == 3) return invalid(1, "EXEC_XFER", "addr_len 3 is reserved");
-    if (x.ptr + x.len > 32) return invalid(1 + (uint32_t)x.addrLen, "EXEC_XFER", "ptr + len exceeds PERI_RX_BUF");
     const uint32_t length = 1 + (uint32_t)x.addrLen;
     if (c.pc + length > c.codeLimit) return invalid(1, "EXEC_XFER", "the address bytes are cut off by the end of the code");
     std::string t = "EXEC_XFER READ dev=" + num(x.dev) + ", len=" + num(x.len) + ", ptr=" + num(x.ptr);
@@ -228,7 +262,10 @@ DecodedInstr periXfer(const DecodeContext& c) {
         for (int i = 0; i < x.addrLen; i++) t += (i ? ", " : "") + hx(c.byteAt(c.pc + 1 + (uint32_t)i));
         t += "]";
     }
-    return plain(length, t);
+    DecodedInstr r = plain(length, t);
+    if (!deviceEntry(c, x.dev, r)) return r;
+    if (x.ptr + x.len > 32) breaks(r, "ptr + len exceeds PERI_RX_BUF (32 bytes)");
+    return r;
 }
 
 }  // namespace
@@ -264,7 +301,7 @@ DisasmResult disassemble(const DomainImage& image, const Profile& pf, const Disa
     const bool mainD = image.domain == Domain::Main;
     auto issue = [&](uint32_t pc, const char* code, const std::string& msg, bool fatal = true) {
         DisasmIssue i;
-        i.pc = pc; i.code = code; i.msg = msg; i.fatal = fatal;
+        i.domain = image.domain; i.pc = pc; i.code = code; i.msg = msg; i.fatal = fatal;
         res.issues.push_back(i);
     };
     ImageView iv;
@@ -289,6 +326,8 @@ DisasmResult disassemble(const DomainImage& image, const Profile& pf, const Disa
         if (ok) used.insert({PT_DEVMAP, dev});
         return ok;
     };
+    base.profile = &pf;
+    if (mainD && iv.end[MT_CONST] > iv.off[MT_CONST]) base.constSize = iv.end[MT_CONST] - iv.off[MT_CONST];
 
     // every branch target named by the BranchDesc table: tells where the code really ends
     std::set<uint32_t> targets;
@@ -327,7 +366,10 @@ DisasmResult disassemble(const DomainImage& image, const Profile& pf, const Disa
         ln.valid = di.valid;
         starts.insert(pc);
         if (!di.valid) issue(pc, "D201", di.problem);
-        else if (!di.problem.empty()) issue(pc, "D202", di.problem, false);
+        else {
+            if (!di.specProblem.empty()) issue(pc, "D205", di.specProblem);             // B: legal encoding, against a rule of the spec
+            if (!di.problem.empty()) issue(pc, "D202", di.problem, false);
+        }
         res.lines.push_back(ln);
         decoded.push_back(di);
         pc += ln.length;
@@ -460,6 +502,141 @@ std::string disassembleResult(const Result& r, const Profile& pf, std::vector<Di
         if (issues) for (const DisasmIssue& i : dr.issues) issues->push_back(i);
     }
     return out;
+}
+
+namespace {
+
+// "0x120" at text[pos..]: its value and length (0 if there is none)
+size_t hexAt(const std::string& t, size_t pos, uint32_t& v) {
+    if (t.compare(pos, 2, "0x") != 0) return 0;
+    size_t e = pos + 2;
+    while (e < t.size() && std::isxdigit((unsigned char)t[e])) e++;
+    if (e == pos + 2) return 0;
+    v = (uint32_t)std::strtoul(t.c_str() + pos + 2, nullptr, 16);
+    return e - pos;
+}
+
+// The names of the symbol file in one disassembled line (the decoders write numbers): the CSR of an EXEC_CSR, the service of an EXEC_PUB,
+// the device of an EXEC_XFER. `used` collects what was named, for the definitions.
+std::string nameLine(std::string t, const EepromSymbols& s, std::set<uint32_t>& csrs, std::set<int64_t>& services) {
+    if (t.compare(0, 9, "EXEC_CSR ") == 0) {
+        const size_t sp = t.find(' ', 9);
+        uint32_t a = 0;
+        const size_t n = sp == std::string::npos ? 0 : hexAt(t, sp + 1, a);
+        auto it = s.csrs.find(a);
+        if (n && it != s.csrs.end()) { t.replace(sp + 1, n, it->second); csrs.insert(a); }
+    } else if (t.compare(0, 9, "EXEC_PUB ") == 0) {
+        const size_t p = t.find("service=");
+        if (p != std::string::npos) {
+            const size_t e = t.find_first_of(", ", p + 8);
+            const int64_t id = std::strtoll(t.c_str() + p + 8, nullptr, 10);
+            auto it = s.services.find(id);
+            if (it != s.services.end()) { t.replace(p + 8, (e == std::string::npos ? t.size() : e) - (p + 8), it->second); services.insert(id); }
+        }
+    } else if (t.compare(0, 10, "EXEC_XFER ") == 0) {
+        const size_t p = t.find("dev=");
+        if (p != std::string::npos) {
+            const size_t e = t.find_first_of(", ", p + 4);
+            const int64_t dv = std::strtoll(t.c_str() + p + 4, nullptr, 10);
+            auto it = s.devices.find(dv);
+            if (it != s.devices.end()) t.replace(p + 4, (e == std::string::npos ? t.size() : e) - (p + 4), it->second);
+        }
+    }
+    return t;
+}
+
+}  // namespace
+
+bool disassembleEeprom(const std::vector<uint8_t>& image, const EepromMap& map, const Profile& pf, const EepromSymbols* syms, bool annotate,
+                       std::string& source, std::vector<DisasmIssue>* issues, std::string& error, std::map<uint32_t, int>* lineOf) {
+    Result r;
+    r.ok = true;
+    if (!domainImagesFromEeprom(image, map, r.main, r.peri, error)) return false;
+    std::string body;
+    std::set<uint32_t> usedCsrs;
+    std::set<int64_t> usedServices;
+    for (Domain d : {Domain::Main, Domain::Peri}) {
+        const DomainImage& im = r.image(d);
+        if (!im.present) continue;
+        const int k = d == Domain::Main ? 0 : 1;
+        DisasmOptions o;
+        if (syms) o.names = &syms->labels[k];
+        DisasmResult dr = disassemble(im, pf, o);
+        if (syms) {
+            for (DisasmLine& ln : dr.lines) {
+                if (!ln.valid) continue;
+                ln.text = nameLine(ln.text, *syms, usedCsrs, usedServices);
+                const size_t p = ln.text.find("MAIN_CONST_POOL[");                // a const pool symbol: as a comment (the pool itself stays as the bytes)
+                if (k == 0 && p != std::string::npos) {
+                    auto it = syms->consts.find((uint32_t)std::strtoul(ln.text.c_str() + p + 16, nullptr, 10));
+                    if (it != syms->consts.end()) ln.comment += (ln.comment.empty() ? "" : "  ") + it->second;
+                }
+            }
+            for (std::string& def : dr.definitions)                              // ".devmap 0, I2C, 0x68" -> "..., DEV_IMU"
+                if (def.compare(0, 8, ".devmap ") == 0) {
+                    auto it = syms->devices.find(std::strtoll(def.c_str() + 8, nullptr, 10));
+                    if (it != syms->devices.end() && std::count(def.begin(), def.end(), ',') == 2) def += ", " + it->second;
+                }
+        }
+        if (lineOf) {                                                          // where each instruction lands in the text: DisasmResult::source writes two header
+            int line = 1 + (int)std::count(body.begin(), body.end(), '\n') + 2 + (int)dr.definitions.size();      // lines, the definitions, then per line an optional label
+            for (const DisasmLine& ln : dr.lines) {
+                if (!ln.label.empty()) line++;
+                lineOf[k][ln.pc] = line++;
+            }
+        }
+        body += dr.source(annotate) + "\n";
+        if (issues) for (const DisasmIssue& i : dr.issues) issues->push_back(i);
+    }
+    std::string head;
+    if (syms) {
+        for (uint32_t a : usedCsrs) { char b[16]; std::snprintf(b, sizeof b, "0x%03X", a); head += ".csr " + syms->csrs.at(a) + " = " + b + "\n"; }
+        for (int64_t id : usedServices) head += ".service " + syms->services.at(id) + " = " + std::to_string(id) + "\n";
+        if (!head.empty()) head = "; names from the symbol file\n" + head;
+    }
+    source = head + body;
+    if (lineOf) {                                                              // (the definitions at the top come before everything)
+        const int shift = (int)std::count(head.begin(), head.end(), '\n');
+        for (int k = 0; k < 2; k++) for (auto& kv : lineOf[k]) kv.second += shift;
+    }
+    return true;
+}
+
+bool checkEepromDisassembly(const std::vector<uint8_t>& image, const EepromMap& map, const Profile& pf, const EepromSymbols* syms, bool annotate,
+                            EepromDisasmCheck& out, std::string& error) {
+    out = EepromDisasmCheck();
+    if (!disassembleEeprom(image, map, pf, syms, annotate, out.source, &out.decodeIssues, error, out.lineOf)) return false;
+    // the text through the assembler, with the profile and the image's own placement: every rule of the specification applies
+    Options opt;
+    opt.profile = pf;
+    opt.profile.eepromCapacity = (int)map.capacity;
+    opt.profile.eepromDevAddr = map.devAddr;
+    opt.profile.eepromAddrBytes = map.addrBytes;
+    opt.profile.eepromFill = map.fill;
+    for (int i = 0; i < ER_COUNT; i++) opt.profile.eepromAddr[i] = (int)map.region[i].addr;
+    std::vector<Source> src{Source{"disassembly.asm", out.source}};
+    const Result back = assemble(src, nullptr, opt);
+    out.specDiags = back.diags;
+    out.assembles = back.ok;
+    if (!back.ok) return true;
+    std::vector<uint8_t> again;
+    EepromMap m2;
+    std::string why;
+    if (!buildEeprom(back, opt.profile, again, m2, why)) { out.specDiags.push_back(Diagnostic{Diagnostic::Error, SrcLoc{}, "EEPROM", "the disassembly does not fit the EEPROM as the image places it: " + why}); out.assembles = false; return true; }
+    for (int i = 0; i < ER_COUNT; i++) {
+        const EepromRegion &a = map.region[i], &b = m2.region[i];
+        const uint32_t n = std::max(a.size, b.size);
+        for (uint32_t k = 0; k < n; k++) {
+            const int x = k < a.size && a.addr + k < image.size() ? image[a.addr + k] : -1;
+            const int y = k < b.size && b.addr + k < again.size() ? again[b.addr + k] : -1;
+            if (x != y) {
+                if (!out.differentBytes) { out.differentRegion = i; out.firstDifference = a.addr + k; }
+                out.differentBytes++;
+            }
+        }
+    }
+    out.identical = out.differentBytes == 0;
+    return true;
 }
 
 }  // namespace asmcore

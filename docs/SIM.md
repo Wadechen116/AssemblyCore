@@ -1,11 +1,14 @@
 # 模擬器（asmsim / `asmcore/sim.h`）
 
-Main 與 Peri 兩個 sequencer 的行為模型，加上可設定的外部環境（CSR、I2C 裝置、影像時序）。核心只用標準 C++17。
+Main 與 Peri 兩個 sequencer 的行為模型，加上可設定的外部環境（CSR、I2C 裝置（`scripted`、虛擬 I2C 模組 `virtual`）、影像時序）。核心只用標準 C++17。
 它吃組譯器的輸出（`asmcore::Result`：映像檔加除錯資訊），所以組譯與模擬在同一個程序內完成，不必先存檔再讀回。
 
+**Decoder 從 EEPROM 取指令**（預設 `fetch.source = eeprom`）：模擬器把組譯結果排成一份 EEPROM 映像（或直接用 `--eeprom` 給的燒錄檔），兩個 Decoder 經由六個區域位址暫存器從 EEPROM 讀 opcode、描述子、常數再執行——執行的是燒錄的 byte，不是原始碼。`--decoded` 列出 Decoder 解出的程式並和原始碼比對。詳見 [EEPROM.md](EEPROM.md)。
+
 ```
-asmsim [--env FILE] [--scenario FILE | --cycles N --until EXPR] [--trace F] [--events F] [--vcd F] [--dump]
-       [--call-model inline|softret] [--profile FILE] [-I DIR]  file.asm ...
+asmsim [--env FILE] [--scenario FILE | --cycles N --until EXPR] [--trace F] [--events F] [--vcd F] [--dump] [--decoded]
+       [--call-model inline|softret] [--profile FILE] [-I DIR] [--eeprom PREFIX.eeprom.bin]  file.asm ...
+asmsim --eeprom PREFIX.eeprom.bin [options]          (only the burned binary, no source)
 asmsim examples/imu_gyro.asm --env examples/imu_env.cfg --scenario examples/imu_gyro.scn --vcd run.vcd
 ```
 
@@ -13,7 +16,7 @@ asmsim examples/imu_gyro.asm --env examples/imu_env.cfg --scenario examples/imu_
 
 - 全域週期計數器（`Cycle`）。每個 domain 有「下一條指令何時可發出」；排程器永遠挑最早的動作執行。
 - 同一時刻的順序：**計時事件先於兩個 domain**，其次 Main 再 Peri（`[sim] tie_order = peri main` 可對調）。
-- 延遲取自 `asmcore::Latency`（組譯器算 WCET 用的同一份，規格 14.6 要求兩者一致）。預設是規格 14.3／14.4 的**規劃數值**：
+- 延遲取自 `asmcore::Latency`（組譯器算 WCET 用的同一份，規格 14.6 要求兩者一致）。硬體參數（`latency.*`、`clock.*_hz`）蓋在 profile 之上；`asmsim --params`／`--param` 與 IDE 的建置都會把同一組值交給組譯器，所以 WCET 與執行用的是同樣的數字（環境檔的 `[latency]` 只影響模擬器）。取指時間也可以算進 WCET：`sim::fetchTimes()` 給出每道指令在沒有別人占用匯流排時的取指週期（解碼器的同一份計算），`sim::assembleWithFetch()` 以它重新組譯；IDE 的建置，以及 `asmc --params`／`--param`／`--fetch-time`，都是這樣做的。預設是規格 14.3／14.4 的**規劃數值**：
   MOV = 1+len、消耗結果槽 = 2+len、EXEC_PUB = 2+len、單位元組 EXEC_CSR = 1+2、ALU = 1（MUL = 2）、BR = 1；
   `EXEC_XFER` = 發出成本 2 + I2C 位元組階段數 × 9 個 SCL 脈衝所需的 ISA 週期（27 MHz／400 kHz：67.5 週期／脈衝，
   與規格表的 1,823／2,430／5,468 週期一致）。
@@ -26,10 +29,10 @@ asmsim examples/imu_gyro.asm --env examples/imu_env.cfg --scenario examples/imu_
 
 所有影響時間或兩個 sequencer 如何交會的數字，都收在**一份參數目錄**（`asmcore/sim_params.h`；完整清單、單位、範圍、在 FPGA 上怎麼量：`docs/SIM_PARAMS.md`，或 `asmsim --list-params`）。
 **沒有設定的參數用初始值（規劃值）**，行為與沒有這個功能之前完全相同；有最佳值就設，沒有就先用初始值，啟動後再調。
-- 環境檔 `[params]` 區段：`latency.alu = 2`、`main.fetch_cycles = 1`、`timer.peri.clock_div = 4`…；`key.status = measured`、`key.note = 說明` 記錄出處。
+- 環境檔 `[params]` 區段：`latency.alu = 2`、`main.fetch_cycles = 1`、`clock.timer_hz = 13500000`…；`key.status = measured`、`key.note = 說明` 記錄出處。
 - 命令列：`asmsim --params FILE`、`asmsim --param main.fetch_cycles=1`（可重複，比環境檔優先）；`asmsim --list-params`。
 - 優先順序：初始值 → 環境檔各區段（`[latency]` `[timing]` `[bus i2c]` `[sim]`）→ `[params]` → 命令列／`SimConfig::params`。
-- 兩個 decoder 各自的取指令週期（`main.fetch_cycles`／`peri.fetch_cycles`）、兩側的 CSR 存取延遲、Timer 的時脈除數與啟動／完成延遲、i2ch／I2C 的額外延遲、事件派送與返回的額外週期、重置到第一條指令、Frame Timing WCET（`frame.wcet_*`）都是參數。
+- 兩個 decoder 各自的取指令週期（`main.fetch_cycles`／`peri.fetch_cycles`）、兩側的 CSR 存取延遲、Timer 的時脈（兩個 Timer 共用 `clock.timer_hz`，預設 13.5 MHz = ISA 27 MHz 除 2）、除頻器模型（`timer.prescaler`：`free_running` 固定 tick 格點／`restart` 啟動時重來）、週期計數（`timer.count`：`n`／`n_plus_1`）、格點相位（`timer.phase`）與各自的啟動／完成延遲、i2ch／I2C 的額外延遲、事件派送與返回的額外週期、重置到第一條指令、Frame Timing WCET（`frame.wcet_*`）都是參數。
 - 圖上畫了但模擬器還沒建模的（CSR Arbiter 裁決、Data Xfer 共用、結果槽的複製與 valid 延遲、Status Flag 取樣延遲）也在目錄裡，標成「尚未被模擬器使用」：先存著，之後建模時直接生效。
 
 ## 2. 環境檔
@@ -104,6 +107,85 @@ extra_cycles = 100                 ; 裝置端延遲
 每次交易讀到某個暫存器，該暫存器的計數器加一（多位元組讀取時每個位址各加一）。位址上沒有裝置、或注入了 NACK，交易以 NACK 結束：
 設 `peri.error`，`PERI_RX_BUF` 不變，指令照常結束。
 
+## 4b. 虛擬 I2C 模組（`kind = virtual`）
+
+完全模擬的假資料，但行為像一顆真的 sensor（設計見 `docs/EDGE_SENSORS.md` 10.2.1）。和 `scripted` 不同：**寫入有效果**、有暫存器指標、
+數值由產生器隨模擬時間產生、可以模擬量測時間與 ready bit、可以注入錯誤。`scripted` 完全不變，兩者可以混用。
+
+```
+[device imu]
+kind = virtual
+addr = 0x68
+default = 0x00                       ; 沒有描述的暫存器
+init 0x75 = 0x68                     ; 暫存器初值（多個 byte = 連續的暫存器）
+readonly 0x75 = 0xFF                 ; 寫入不會改變的位元（遮罩）
+w1c 0x3A = 0x01                      ; 寫 1 清除的位元（遮罩）
+autoinc = true                       ; 每讀寫一個 byte，暫存器指標加一（預設 true）
+field gyro_x = 0x43 s16be scale=0.00763 offset=0 unit=dps
+gen gyro_x = sine center=0 amp=500 period=270000 + noise amp=5
+gen temp = ramp from=20 to=30 time=2700000 hold
+gen hum = random min=40 max=60 every=read
+gen press = table 0:1000, 27000:1002, 54000:1001
+seed = 1
+measure = continuous period=27000 ready=0x3A:0
+; measure = on_write 0x2C delay=405000 ready=0x00:7
+fault nack_every = 0
+fault stuck = gyro_x after=1000000
+fault jump = temp at=500000 value=85 for=27000
+extra_cycles = 0
+```
+
+每一行都是 `key = value`（環境檔的規則），key 會轉成小寫，所以**欄位名稱一律小寫**。
+
+| key | 意思 |
+|---|---|
+| `init A = b0 b1 ...` | 暫存器 A 起的初值 |
+| `default = v` | 其他暫存器的值（預設 0） |
+| `readonly A = mask` | 這些位元寫入無效 |
+| `w1c A = mask` | 這些位元寫 1 清除、寫 0 不變；同一個暫存器的其他位元照常寫入（要唯讀請另加 `readonly`） |
+| `autoinc = true｜false` | 多 byte 讀取依序讀後面的暫存器，或全部讀同一個 |
+| `field 名稱 = A 格式 [scale=] [offset=] [unit=]` | 數值所在的暫存器與編碼。格式：`u8 s8 u16be s16be u16le s16le u24be s24be u24le s24le u32be s32be u32le s32le`。暫存器原始值 ＝ round((數值 − offset) ÷ scale)，超出格式範圍時截斷 |
+| `gen 名稱 = 項目 [+ 項目 ...]` | 欄位的產生器，多個項目相加（用 ` + ` 分隔，前後要有空白） |
+| `seed = n` | 雜訊與亂數的種子（預設 1）；同一個種子每次結果相同 |
+| `measure = continuous [period=N] [ready=A:位元]` | 每 N 個週期取一次樣（預設每個週期）；`ready` 的位元在有新樣本時為 1，讀一次後清為 0 |
+| `measure = on_write A [delay=N] [ready=A:位元]` | 寫到暫存器 A（沒有暫存器位址的寫入則是寫入的那個 byte）就開始量測，N 週期後才有新值、ready 才為 1；新命令會把 ready 清為 0，在新值出來之前仍讀到上一次的值；第一次命令完成之前，欄位讀到的是暫存器本來的內容 |
+| `fault nack_every = N` | 每第 N 筆交易不回 ACK（0 = 不注入） |
+| `fault stuck = 欄位 after=T` | 週期 T 之後，數值停在週期 T 的值 |
+| `fault jump = 欄位 at=T value=V [for=D]` | 從週期 T 起（D 個週期，省略 = 一直）數值變成 V |
+| `extra_cycles = n` | 每筆交易的裝置端延遲 |
+
+產生器（時間一律是**模擬週期**，不是電腦時間）：
+
+| 產生器 | 參數 | 值 |
+|---|---|---|
+| `fixed` | `value=` | 固定值 |
+| `ramp` | `from= to= time=` ＋ `hold`（預設）或 `repeat` | 線性變化，到終點後停住或重來 |
+| `sine` | `amp= period=` ［`center=` `phase=`］ | center + amp × sin(2π (t + phase) ÷ period) |
+| `noise` | `amp=` ［`dist=uniform｜normal`］ | 每個樣本一個擾動：均勻 ±amp，或常態（標準差 amp） |
+| `random` | `min= max=` ［`every=sample｜read｜N`］ | min..max 之間的亂數，不依附其他項目；`sample`（預設）每個樣本換一次、`read` 每讀一次換、`N` 每 N 週期換 |
+| `table` | `t:v, t:v, ...` ［最後加 `step`］ | 依週期內插（或 `step` 保持到下一點）；第一點之前用第一個值，最後一點之後用最後一個值 |
+
+- **可重現、可倒轉**：斜坡、正弦、表格只看取樣時間；雜訊、亂數由「種子＋樣本編號（或讀取次數）」算出；暫存器內容、指標、計數都在模擬器的裝置狀態裡（快照的一部分），所以倒轉後再跑結果相同。
+- **讀到的產生值**：每次讀取欄位時，產生值（換成暫存器 byte 之前的數值）也存在裝置狀態裡。ISA Top 的裝置卡片顯示的是「現在這一刻」的產生值（第 4c 節）。
+- **沒有暫存器位址的寫入**（`addrlen = 0`）把那個 byte 當成暫存器指標；之後沒有位址的讀取從指標接著讀。
+- **從 CSV 檔讀數值**還沒做：核心不讀檔，現在請用 `table` 把數值寫在設定裡；讀檔留到 `docs/EDGE_SENSORS.md` 的 W-9a 由 IDE 與命令列處理。
+- 硬體描述（`.achw`）的 `kind = virtual` 裝置由同一個解析程式檢查（`asmhw check`、硬體設計器的問題清單）；產生器可能超出欄位格式時給警告。
+
+## 4c. 裝置狀態（`Simulator::deviceStatus()`）
+
+給 IDE 的 ISA Top 裝置卡片用（`docs/EDGE_SENSORS.md` 10.13）。每個 `[device]` 一筆 `DeviceStatus`：
+
+| 欄位 | 內容 |
+|---|---|
+| `name`、`kind`、`addr` | 區段名稱、`kind`（預設 `scripted`）、7-bit 位址 |
+| `source` | 數值的來源；目前固定是 `sim`（模擬器自己的模型），留給之後的即時轉送（W-9） |
+| `xfers`、`nacks` | `EXEC_XFER` 打到這個位址的交易次數、其中 NACK 的次數（含 `nack` 注入與 `fault nack_every`） |
+| `last` | 最近一筆交易：讀或寫、是否 ACK、暫存器位址（`addrLen` 個 byte；0 = 沒送位址）、長度、資料（讀：回傳的 byte，NACK 時沒有；寫：寫入的 byte）、完成的週期；`start` = 實際的起始暫存器（`addrLen = 0` 的讀取是裝置當時的暫存器指標）；`touched` = 這筆交易碰到的欄位（只有 `kind = virtual`：讀到 byte 的欄位，`autoinc = false` 時只算起始暫存器；寫入只算沒有產生器的欄位；沒送位址的寫入只設指標，不算；NACK 時沒有），依交易**之前**的裝置狀態算出 |
+| `fields` | 只有 `kind = virtual`：每個欄位的名稱、單位、產生器種類（例如 `sine + noise`；沒有產生器時是 `registers`），以及**程式如果在這個週期讀它會得到的值**（換成暫存器 byte 之前）。`measure = on_write` 在第一次量測完成前 `valid = false`。沒有產生器的欄位依格式、`scale`、`offset` 換算暫存器內容 |
+
+- 統計與最近交易存在模擬器狀態裡，所以快照、`rewindTo` 都會帶著；倒轉後看到的是那個時間點的值。
+- 呼叫不改變任何狀態，模擬結果不受影響。
+
 ## 5. 除錯功能（C++ 介面，`Simulator`）
 
 | 功能 | 介面 |
@@ -120,6 +202,13 @@ extra_cycles = 100                 ; 裝置端延遲
 fault（規格 15.1）：記下出事的 pc、**pc 不前進**、該 domain 停止（另一個照常執行）。已實作：描述子保留位元非零、
 descriptor 索引超出表、MOV 前置檢查失敗（不會部分寫入）、cascade 巢狀／步數不符／END 無 BEGIN、分支目標超出程式、
 Peri 的 MultiByte CSR 與 `READ8`、MultiByte WRITE、DeviceMap 項目缺失或 bus_type 保留、pc 超出程式範圍。
+
+每個錯誤碼有類別（`faultClass(code)`，見 DISASM.md「A 與 B」）：**A** byte 不是合法編碼、**B** 合法編碼但違反規格（這兩類在 byte 裡，
+解碼時就看得出來）、**C** 執行當下的狀態（例如 `fault_slot_not_valid`、`fault_bad_eret_context`）。保留的 MOV 區域代碼（9～15）報 `fault_desc_reserved`（A）。
+
+`setPc(domain, pc)`（設定下一條指令）讓該 sequencer 從 pc 繼續、清掉它的錯誤；交叉比對測試用它單獨執行每一條指令。
+`step(domain)` 是該 sequencer **真正執行**一條指令：它若在等共用資源（Status Flag 單元等），會等到輪到它、執行完才停，
+那次等待不算一步，也不算命中次數。
 
 ## 5b. 給互動工具用的介面
 
@@ -190,5 +279,5 @@ profile 設 `csr_buf_valid = true` 時，模擬器為 `MAIN_CSR_DATA_BUF` 的每
 
 ## 9. 尚未做
 
-SPI、`MultiByte WRITE`、FIFO 結果槽（皆為規格的未來擴充）；CSR 仲裁競爭（兩個 domain 同時存取）；
+SPI、`MultiByte WRITE`、FIFO 結果槽（皆為規格的未來擴充）；虛擬 I2C 模組從 CSV 檔讀數值（W-9a）；CSR 仲裁競爭（兩個 domain 同時存取）；
 指令層的資料流檢查；與 RTL 的逐週期比對；GUI。

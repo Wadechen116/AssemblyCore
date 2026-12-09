@@ -125,6 +125,25 @@ std::vector<std::string> IsaLayout::wiresFor(int domain, const std::string& text
     return {};
 }
 
+std::vector<std::string> IsaLayout::boxesFor(int domain, const std::string& text) const {
+    std::vector<std::string> out;
+    if (domain < 0 || domain > 1) return out;
+    auto add = [&](const std::string& id) { if (box(id) && std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id); };
+    const std::string t = upper(text);
+    std::string best;
+    const std::vector<std::string>* ids = nullptr;
+    for (const auto& p : touches[(size_t)domain])
+        if (t.compare(0, p.first.size(), p.first) == 0 && p.first.size() > best.size()) { best = p.first; ids = &p.second; }
+    if (ids) for (const std::string& id : *ids) add(id);
+    // the regions the text names (a MOV's source and destination, the buffer a CSR read fills, what a transfer reads into)
+    static const struct { const char* word; const char* boxId; } kRegions[] = {
+        {"MAIN_SCRATCHPAD", "scratch"}, {"MAIN_CSR_DATA_BUF", "csrbuf"}, {"ALU_OPA", "alu"}, {"ALU_OPB", "alu"}, {"ALU_OUT", "alu"}, {"ALU_STATUS", "alu"},
+        {"PERI_RESULT_SLOT", "slot"}, {"PERI_RESULT_META", "slot"}, {"PERI_RX_BUF", "rx"},
+    };
+    for (const auto& r : kRegions) if (t.find(r.word) != std::string::npos) add(r.boxId);
+    return out;
+}
+
 IsaLayout parseIsaLayout(const std::string& text) {
     IsaLayout L;
     std::istringstream in(text);
@@ -156,6 +175,10 @@ IsaLayout parseIsaLayout(const std::string& text) {
                 if (k == "domain") b.domain = v == "main" ? 0 : v == "peri" ? 1 : -1;
                 else if (k == "target") b.target = v;
                 else if (k == "help") b.help = v;
+                else if (k == "params") {                                                    // the simulator parameters this box stands for (right button: Set parameters...)
+                    std::stringstream ps(v);
+                    for (std::string key; ps >> key;) b.params.push_back(key);
+                }
                 else bad("unknown box option '" + k + "'");
             }
             L.boxes.push_back(b);
@@ -185,19 +208,118 @@ IsaLayout parseIsaLayout(const std::string& text) {
             if (wr.points.size() < 2) { bad("a wire needs two points"); continue; }
             if (L.wire(wr.id)) { bad("wire '" + wr.id + "' is defined twice"); continue; }
             L.wires.push_back(wr);
+        } else if (cmd == "devslot") {
+            double x, y, sw, sh;
+            if (w.size() < 5 || !number(w[1], x) || !number(w[2], y) || !number(w[3], sw) || !number(w[4], sh) || sw < 120 || sh < 60) { bad("devslot needs X Y W H (a card at least 120 x 60)"); continue; }
+            if (L.devslot.present) { bad("devslot is given twice"); continue; }
+            IsaDevSlot d;
+            d.present = true; d.x = x; d.y = y; d.w = sw; d.h = sh;
+            bool ok = true;
+            for (size_t i = 5; i < w.size(); i++) {
+                double c = 0;
+                if (w[i].compare(0, 5, "from=") == 0) d.from = w[i].substr(5);
+                else if (w[i].compare(0, 5, "cols=") == 0) {
+                    if (!number(w[i].substr(5), c) || c < 1 || c > IsaDevSlot::kMaxCards) { bad("devslot cols must be 1.." + std::to_string(IsaDevSlot::kMaxCards)); ok = false; break; }
+                    d.cols = (int)c;
+                } else if (d.caption.empty()) d.caption = w[i];
+                else { bad("devslot: unexpected '" + w[i] + "'"); ok = false; break; }
+            }
+            if (ok) L.devslot = d;
         } else if (cmd == "path") {
             if (w.size() < 5 || (w[1] != "main" && w[1] != "peri") || w[3] != "=") { bad("path needs main|peri MNEMONIC = WIRE..."); continue; }
             std::vector<std::string> ids(w.begin() + 4, w.end());
             L.paths[w[1] == "main" ? 0 : 1].push_back({upper(w[2]), ids});
+        } else if (cmd == "touch") {
+            if (w.size() < 5 || (w[1] != "main" && w[1] != "peri") || w[3] != "=") { bad("touch needs main|peri MNEMONIC = BOX..."); continue; }
+            std::vector<std::string> ids(w.begin() + 4, w.end());
+            L.touches[w[1] == "main" ? 0 : 1].push_back({upper(w[2]), ids});
         } else {
             bad("unknown line '" + cmd + "'");
         }
+    }
+    if (L.devslot.present && !L.devslot.from.empty() && !L.box(L.devslot.from)) {          // the cards' line starts at a box that exists
+        L.errors.push_back("devslot: unknown box '" + L.devslot.from + "'");
+        L.devslot.from.clear();
     }
     for (int d = 0; d < 2; d++)                                   // a path may only name wires that exist
         for (const auto& p : L.paths[(size_t)d])
             for (const std::string& id : p.second)
                 if (!L.wire(id)) L.errors.push_back("path " + std::string(d == 0 ? "main " : "peri ") + p.first + ": unknown wire '" + id + "'");
+    for (int d = 0; d < 2; d++)                                   // ... and a touch only boxes that exist
+        for (const auto& p : L.touches[(size_t)d])
+            for (const std::string& id : p.second)
+                if (!L.box(id)) L.errors.push_back("touch " + std::string(d == 0 ? "main " : "peri ") + p.first + ": unknown box '" + id + "'");
     return L;
+}
+
+std::vector<asmcore::sim::DeviceStatus> environmentDevices(const std::string& envText) {
+    std::vector<asmcore::sim::DeviceStatus> out;
+    std::stringstream in(envText);
+    std::string line;
+    asmcore::sim::DeviceStatus* cur = nullptr;
+    bool addrOk = false;
+    std::map<std::string, std::string> gens;
+    auto close = [&] {
+        if (!cur) return;
+        if (!addrOk) out.pop_back();
+        else for (auto& f : cur->fields) { auto g = gens.find(f.name); f.generator = g == gens.end() ? std::string("registers") : g->second; }
+        cur = nullptr;
+        gens.clear();
+    };
+    auto trim = [](std::string s) {
+        const size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
+        return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+    };
+    auto lower = [](std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; };
+    while (std::getline(in, line)) {
+        const size_t cmt = line.find_first_of(";#");
+        if (cmt != std::string::npos) line = line.substr(0, cmt);
+        line = trim(line);
+        if (line.empty()) continue;
+        if (line[0] == '[') {
+            close();
+            const size_t e = line.find(']');
+            const std::string head = trim(line.substr(1, e == std::string::npos ? std::string::npos : e - 1));
+            if (lower(head.substr(0, 7)) == "device " && !trim(head.substr(7)).empty()) {
+                out.push_back(asmcore::sim::DeviceStatus());
+                cur = &out.back();
+                cur->name = trim(head.substr(7));
+                cur->kind = "scripted";
+                addrOk = false;
+            }
+            continue;
+        }
+        if (!cur) continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
+        const std::string lk = lower(key);
+        if (lk == "addr") {
+            char* end = nullptr;
+            const long v = std::strtol(value.c_str(), &end, 0);
+            addrOk = end && *end == 0 && v >= 0 && v <= 0x7F;
+            cur->addr = (int)v;
+        } else if (lk == "kind") cur->kind = lower(value);
+        else if (lk.compare(0, 6, "field ") == 0) {
+            asmcore::sim::DeviceFieldValue f;
+            f.name = trim(key.substr(6));
+            std::stringstream ws(value);
+            for (std::string w; ws >> w;) if (lower(w.substr(0, 5)) == "unit=") f.unit = w.substr(5);
+            cur->fields.push_back(f);
+        } else if (lk.compare(0, 4, "gen ") == 0) {
+            std::string kinds;                                                 // "sine center=.. + noise amp=.." -> "sine + noise"
+            std::stringstream ts(value);
+            bool next = true;
+            for (std::string w; ts >> w;) {
+                if (w == "+") { next = true; continue; }
+                if (next) { kinds += (kinds.empty() ? "" : " + ") + lower(w); next = false; }
+            }
+            gens[trim(key.substr(4))] = kinds;
+        }
+    }
+    close();
+    for (auto& d : out) if (d.kind != "virtual") d.fields.clear();
+    return out;
 }
 
 std::string isaValue(const IsaSource& s, const SimView* v, const std::function<std::string(int, uint32_t)>& instrAt) {
@@ -243,7 +365,7 @@ canvas 1200 740
 box main_code   20  20 180  72 code    "ISA Main Code"                 domain=main target=code help="The Main program: assembly, descriptor tables and the constant pool."
 row main_code "PC" pc main
 row main_code "image" text "tables + pool"
-box main_dec   250  20 240 132 decoder "Main-instruction Decoder"      domain=main target=code help="Executes MOV, ALU, EXEC_CSR and BR. Click: the line it is at."
+box main_dec   250  20 240 132 decoder "Main-instruction Decoder"      domain=main target=code help="Executes MOV, ALU, EXEC_CSR and BR. Click: the line it is at." params="main.fetch_cycles csr.access_main reset.boot_cycles frontend.sram_latency frontend.sram_policy frontend.hold_cycles frontend.dec_cycles frontend.fire_cycles"
 row main_dec "PC" pc main
 row main_dec "next" instr main
 row main_dec "executed" count main
@@ -261,7 +383,7 @@ row scratch "[0..7]" region scratch 0..7
 row scratch "[8..15]" region scratch 8..15
 row scratch "[16..23]" region scratch 16..23
 row scratch "[24..31]" region scratch 24..31
-box flags      540 210 230 152 flags   "Main Status Flag"              target=signals help="The conditions BR can test."
+box flags      540 210 230 152 flags   "Main Status Flag"              target=signals help="The conditions BR can test." params="flag.arbiter_policy flag.access_cycles flag.arbiter_penalty flag.sample_delay_main"
 row flags "PERI_RESULT_VALID" flag slot.valid
 row flags "VBLANK_OPEN" flag vblank_open
 row flags "MAIN_TIMER_DONE" flag main_timer.done
@@ -271,12 +393,12 @@ row flags "ALU_CMP_TRUE" flag alu.cmp_true
 box csrbuf     250 330 240  72 data    "MAIN_CSR_DATA_BUF"             target=memory help="What EXEC_CSR read back."
 row csrbuf "[0..3]" region csrbuf 0..3
 row csrbuf "[4..7]" region csrbuf 4..7
-box frame       20 140 180 112 timer   "Frame Timing WCET"            target=signals help="The frame timing: blanking windows and the WCET registers. With one Timer it releases Main."
+box frame       20 140 180 112 timer   "Frame Timing WCET"            target=signals help="The frame timing: blanking windows and the WCET registers. With one Timer it releases Main." params="timing.frame_cycles timing.vblank_start timing.vblank_len timing.line_cycles timing.hblank_start timing.hblank_len frame.wcet_pgl frame.wcet_ae frame.wcet_line"
 row frame "VBLANK_OPEN" flag vblank_open
 row frame "vblank left" signal remaining_vblank_cycles
 row frame "wcet_pgl" signal wcet_pgl
 row frame "wcet_ae" signal wcet_ae
-box main_timer  20 290 180  92 timer   "Main Timer"                    target=signals help="Started by EXEC_CSR; its done flag is what BR polls."
+box main_timer  20 290 180  92 timer   "Main Timer"                    target=signals help="Started by EXEC_CSR; its done flag is what BR polls." params="clock.timer_hz timer.prescaler timer.count timer.phase timer.main.clock_div timer.main.start_latency timer.main.done_latency"
 row main_timer "period" signal main_timer_period
 row main_timer "done" flag main_timer.done
 row main_timer "restarts" signal main_timer.gen
@@ -285,14 +407,14 @@ row main_timer "restarts" signal main_timer.gen
 box peri_code   20 450 180  72 code    "ISA Peri Code"                 domain=peri target=code help="The Peri program."
 row peri_code "PC" pc peri
 row peri_code "image" text "descriptors"
-box peri_dec   250 450 240 152 decoder "Peri-instruction Decoder"      domain=peri target=code help="Executes EXEC_XFER, EXEC_PUB, EXEC_CSR and BR. Click: the line it is at."
+box peri_dec   250 450 240 152 decoder "Peri-instruction Decoder"      domain=peri target=code help="Executes EXEC_XFER, EXEC_PUB, EXEC_CSR and BR. Click: the line it is at." params="peri.fetch_cycles csr.access_peri reset.boot_cycles frontend.sram_latency frontend.sram_policy frontend.hold_cycles frontend.dec_cycles frontend.fire_cycles"
 row peri_dec "PC" pc peri
 row peri_dec "next" instr peri
 row peri_dec "executed" count peri
 row peri_dec "done" flag peri.done
 row peri_dec "error" flag peri.error
 row peri_dec "fault" fault peri
-box poll       540 440 230 112 flags   "Polling / Status Flag"         target=signals help="Polling of the I2C device status and the Peri Timer."
+box poll       540 440 230 112 flags   "Polling / Status Flag"         target=signals help="Polling of the I2C device status and the Peri Timer." params="flag.arbiter_policy flag.access_cycles flag.arbiter_penalty flag.sample_delay_peri"
 row poll "poll.ready" flag poll.ready
 row poll "poll.arm" flag poll.arm
 row poll "poll.timeout" flag poll.timeout
@@ -300,33 +422,33 @@ row poll "poll_mask" signal poll_mask
 box rx         250 640 240  72 data    "PERI_RX_BUF"                   target=memory help="What EXEC_XFER READ received."
 row rx "[0..7]" region rx 0..7
 row rx "[8..15]" region rx 8..15
-box slot       540 590 230 132 data    "result_slot  (to Main)"        target=memory help="EXEC_PUB copies rx_buf here; Main takes it with MOV."
+box slot       540 590 230 132 data    "result_slot  (to Main)"        target=memory help="EXEC_PUB copies rx_buf here; Main takes it with MOV." params="slot.copy_extra slot.valid_delay"
 row slot "valid" flag slot.valid
 row slot "busy" flag slot.busy
 row slot "overrun" flag slot.overrun
 row slot "service_id" signal slot.service_id
 row slot "data[0..5]" region slot 0..5
-box peri_timer  20 570 180  92 timer   "Peri Timer"                    target=signals help="Started by EXEC_CSR; TIMER_DONE is what Peri's BR polls."
+box peri_timer  20 570 180  92 timer   "Peri Timer"                    target=signals help="Started by EXEC_CSR; TIMER_DONE is what Peri's BR polls." params="clock.timer_hz timer.prescaler timer.count timer.phase timer.peri.clock_div timer.peri.start_latency timer.peri.done_latency"
 row peri_timer "period" signal timer_period
 row peri_timer "done" flag timer.done
 row peri_timer "restarts" signal timer.gen
 
 # ---- shared
-box arb        820 200 190  96 shared  "Main/Peri CSR Arbiter"         help="Both decoders reach the CSRs through it. Contention is modelled when csr.arbiter_policy is not none: the second one waits (parameters csr.arbiter_*)."
+box arb        820 200 190  96 shared  "Main/Peri CSR Arbiter"         help="Both decoders reach the CSRs through it. First come first served; Main goes first when both arrive together, Peri waits. Right button: its parameters." params="csr.arbiter_policy csr.arbiter_penalty"
 row arb "busy" flag arb.busy
 row arb "Main waited" signal arb.stall_main
 row arb "Peri waited" signal arb.stall_peri
-box csr       1040 200 140 152 data    "CSR"                           target=csrs help="The CSRs the program names. Click: the CSRs panel."
+box csr       1040 200 140 152 data    "CSR"                           target=csrs help="The CSRs the program names. Click: the CSRs panel." params="sim.unmapped_csr"
 row csr "" csrn 0
 row csr "" csrn 1
 row csr "" csrn 2
 row csr "" csrn 3
 row csr "" csrn 4
-box xfer       830 440 150  60 shared  "Data Xfer"                     help="The data path of EXEC_XFER, EXEC_PUB and Main's reads of the result slot. Contention is modelled when datapath.contention is on."
+box xfer       830 440 150  60 shared  "Data Xfer"                     help="The data path of EXEC_XFER, EXEC_PUB and Main's reads of the result slot. Contention is modelled when datapath.contention is on." params="datapath.contention datapath.contention_cycles"
 row xfer "busy" flag xfer.busy
-box i2ch      1020 440 160  60 shared  "i2ch"                          help="CSR -> i2ch -> i2cm_top: parameter i2ch.overhead."
-box i2cm       830 540 150  60 shared  "i2cm_top"                      help="The I2C master: parameters i2c.ack_delay, i2c.stretch, i2c.turnaround."
-box dev       1020 540 160  92 device  "I2C device / EEPROM"           help="The device of the environment file ([device ...])."
+box i2ch      1020 440 160  60 shared  "i2ch"                          help="CSR -> i2ch -> i2cm_top: parameter i2ch.overhead." params="i2ch.overhead"
+box i2cm       830 540 150  60 shared  "i2cm_top"                      help="The I2C master: parameters i2c.ack_delay, i2c.stretch, i2c.turnaround." params="clock.i2c_hz i2c.ack_delay i2c.stretch i2c.turnaround"
+box dev       1020 540 160  92 device  "I2C device / EEPROM"           help="The I2C devices of the environment file ([device ...]) and the EEPROM the two decoders fetch the program from (its code, descriptor tables, const pool and DeviceMap)." params="fetch.source fetch.read_mode fetch.transaction_overhead boot.load"
 row dev "bus" text "I2C"
 row dev "cycle" cycle
 
@@ -368,6 +490,19 @@ path peri EXEC_PUB  = w_pcode w_peri_rx w_rx_slot w_slot_main
 path peri EXEC_CSR  = w_pcode w_peri_bus w_bus_arb w_arb_csr
 path peri BR        = w_pcode w_poll_peri
 path peri JMP       = w_pcode
+
+# the units an instruction uses (they flash with it, like its decoder); the regions a MOV names are found from its text
+touch main ALU       = alu flags
+touch main EXEC_CSR  = arb csr
+touch main BR        = flags
+touch main CASCADE   = flags
+touch peri EXEC_XFER = xfer i2ch i2cm dev rx
+touch peri EXEC_PUB  = rx slot
+
+# ---- the device cards (docs/EDGE_SENSORS.md 10.13): one card per kind = virtual device of the environment, under the diagram (the canvas grows)
+devslot 20 800 280 150 cols=4 from=i2cm "I2C devices of the environment (virtual)"
+touch peri EXEC_CSR  = arb csr
+touch peri BR        = poll
 )ISA";
     return text;
 }

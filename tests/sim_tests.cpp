@@ -1,6 +1,7 @@
 // Simulator tests. The ALU expectations are the worked examples printed in the spec (6.4.1, 6.5, 6.7), not values read back
 // from this implementation.
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <functional>
@@ -10,6 +11,10 @@
 #include <vector>
 
 #include "asmcore/sim.h"
+#include "asmcore/eeprom.h"
+#include "asmcore/sram.h"
+#include "sim/impl.h"
+#include "sim/virtual_device.h"
 
 using namespace asmcore;
 using namespace asmcore::sim;
@@ -36,6 +41,15 @@ static std::string dir() {
 #endif
 }
 
+// The tests of the instruction timing and of the sequencers pin the decoders' EEPROM reads to no bus time (fetch.read_mode = instant): what they
+// measure is the instructions themselves. The fetch over the I2C bus has tests of its own (t_fetch_timing), with the hardware default.
+static SimConfig pinned() {
+    SimConfig c;
+    std::string e;
+    c.params.set("fetch.read_mode", "instant", e);
+    return c;
+}
+
 static Result assemble1(const std::string& src, CallModel m = CallModel::Inline) {
     Options o;
     o.callModel = m;
@@ -59,7 +73,7 @@ static void runAlu(const char* name, int a, int b, const std::string& op, const 
         << " MOV MAIN_CONST_POOL[@CB] -> MAIN_SCRATCHPAD[2..3]\n MOV MAIN_SCRATCHPAD[2..3] -> ALU_OPB\n " << op << "\nh: JMP h\n";
     Result r = assemble1(src.str());
     if (!r.ok) { check(false, name, diags(r)); return; }
-    Simulator sim(r, SimConfig());
+    Simulator sim(r, pinned());
     RunLimits l;
     l.maxCycles = 1000;
     RunResult rr = sim.run(l);
@@ -108,7 +122,7 @@ static void t_imu() {
     Result r = imuProgram();
     check(r.ok, "examples/imu_gyro.asm assembles", diags(r));
     if (!r.ok) return;
-    SimConfig cfg;
+    SimConfig cfg = pinned();
     cfg.env = slurp(dir() + "/examples/imu_env.cfg");
     Simulator sim(r, cfg);
     check(sim.ok(), "environment file loads", sim.configErrors().empty() ? "" : sim.configErrors()[0]);
@@ -146,9 +160,9 @@ struct Fx {
     Fx(const std::string& src, const std::string& env = "", CallModel m = CallModel::Inline, const SimParams* params = nullptr) {
         r = assemble1(std::string(kDefs) + src, m);
         if (!r.ok) { std::printf("        assembly failed:\n%s", diags(r).c_str()); return; }
-        SimConfig c;
+        SimConfig c = pinned();
         c.env = env;
-        if (params) c.params = *params;
+        if (params) c.params.merge(*params);
         sim.reset(new Simulator(r, c));
         if (!sim->ok()) std::printf("        env error: %s\n", sim->configErrors()[0].c_str());
     }
@@ -173,7 +187,7 @@ static void t_faults() {
         Result r = assemble1(".main\ns: MOV MAIN_SCRATCHPAD[0..1] -> MAIN_SCRATCHPAD[4..5]\nh: JMP h\n");
         const SectionInfo* mv = sectionOf(r, Domain::Main, "MainMoveDesc_32b");
         patchByte(r, Domain::Main, mv->offset, r.main.bytes[mv->offset] | 0x20);
-        Simulator sim(r, SimConfig());
+        Simulator sim(r, pinned());
         sim.writeRegion("scratch", 0, {0x11, 0x22});
         RunLimits l; l.maxCycles = 100;
         RunResult rr = sim.run(l);
@@ -194,7 +208,7 @@ static void t_faults() {
             uint32_t v = r.main.bytes[o] | (r.main.bytes[o + 1] << 8);
             if ((v >> 14) == 2 && ((v >> 10) & 15) == 1) { v = (v & ~(15u << 10)) | (3u << 10); r.main.bytes[o] = (uint8_t)v; r.main.bytes[o + 1] = (uint8_t)(v >> 8); }
         }
-        Simulator sim(r, SimConfig());
+        Simulator sim(r, pinned());
         RunLimits l; l.maxCycles = 1000;
         sim.run(l);
         const Fault* f = sim.fault(Domain::Main);
@@ -203,7 +217,7 @@ static void t_faults() {
     {   // reserved Peri CSR format
         Result r = assemble1(std::string(kDefs) + ".peri\ns: EXEC_CSR WRITE8 POLL_MASK, 1\nh: JMP h\n");
         patchByte(r, Domain::Peri, 0, r.peri.bytes[0] | 0x20);
-        Simulator sim(r, SimConfig());
+        Simulator sim(r, pinned());
         RunLimits l; l.maxCycles = 100;
         sim.run(l);
         const Fault* f = sim.fault(Domain::Peri);
@@ -212,7 +226,7 @@ static void t_faults() {
     {   // a fault in one domain does not stop the other
         Result r = assemble1(std::string(kDefs) + ".main\ns: EXEC_CSR WRITE8 MARK, 7\nh: JMP h\n.peri\np: EXEC_CSR WRITE8 POLL_MASK, 1\nq: JMP q\n");
         patchByte(r, Domain::Peri, 0, r.peri.bytes[0] | 0x20);
-        Simulator sim(r, SimConfig());
+        Simulator sim(r, pinned());
         RunLimits l; l.maxCycles = 1000;
         RunResult first = sim.run(l);                 // stops at the Peri fault
         sim.run(l);                                   // ...and Main carries on
@@ -298,12 +312,522 @@ static void t_timing() {
     }
 }
 
+// The decoders fetch from the I2C EEPROM (fetch.source = eeprom, the default): what is burned there is what runs.
+static void t_eeprom() {
+    section("the EEPROM the decoders fetch from: its image, its regions, its registers, the EEPROM on the I2C bus");
+    const std::string prog = std::string(kDefs) + ".devmap 1, I2C, 0x50, ROM\n.main\ns: MOV CONST(0x1234, 2) -> MAIN_SCRATCHPAD[0..1]\nh: JMP h\n"
+                             ".peri\np: EXEC_XFER READ dev=1, len=2, ptr=0, ext=[0x00, 0x00]\nq: JMP q\n";
+    Result r = assemble1(prog);
+    check(r.ok, "(the program assembles)", diags(r));
+    if (!r.ok) return;
+    Profile pf;
+    std::vector<uint8_t> eep;
+    EepromMap map;
+    std::string err;
+    check(buildEeprom(r, pf, eep, map, err), "the image of both programs fits the EEPROM", err);
+    check(map.region[ER_MAIN_CODE].addr == 0 && map.region[ER_MAIN_DESC].addr == map.region[ER_MAIN_CODE].size && map.region[ER_PERI_DEVMAP].size > 0,
+          "the six regions follow one another when the profile gives no address");
+    {   // the map file and the image give back the logical images byte for byte
+        EepromMap m2;
+        check(loadEepromMapJson(map.json(), m2, err) && m2.region[ER_PERI_DESC].addr == map.region[ER_PERI_DESC].addr && m2.layout[1] == map.layout[1], "the map file reads back", err);
+        DomainImage mi, pi;
+        check(domainImagesFromEeprom(eep, m2, mi, pi, err) && mi.bytes == r.main.bytes && pi.bytes == r.peri.bytes && mi.layout == r.main.layout, "the EEPROM image holds the two logical images exactly", err);
+        const std::string hex = intelHex(eep);
+        check(hex.compare(0, 9, ":10000000") == 0 && hex.find(":00000001FF") != std::string::npos, "Intel HEX: data records from address 0, then the end record");
+    }
+    {   // given addresses; regions that would overlap or not fit are refused
+        Profile p2;
+        p2.eepromAddr[ER_MAIN_DESC] = 0x1000; p2.eepromAddr[ER_PERI_CODE] = 0x2000;
+        std::vector<uint8_t> e2;
+        EepromMap m2;
+        check(buildEeprom(r, p2, e2, m2, err) && m2.region[ER_MAIN_DESC].addr == 0x1000 && m2.region[ER_MAIN_CONST].addr == 0x1000 + m2.region[ER_MAIN_DESC].size && m2.region[ER_PERI_CODE].addr == 0x2000,
+              "eeprom_main_desc_addr / eeprom_peri_code_addr: those regions start there, the next ones follow them", err);
+        p2.eepromAddr[ER_MAIN_CONST] = 0x1000;
+        check(!buildEeprom(r, p2, e2, m2, err) && err.find("overlap") != std::string::npos, "two regions at the same place: refused", err);
+        Profile p3;
+        p3.eepromCapacity = 16;
+        check(!buildEeprom(r, p3, e2, m2, err) && err.find("does not fit") != std::string::npos, "a program larger than the EEPROM: refused", err);
+    }
+    auto runWith = [&](const std::vector<uint8_t>& image, const SimParams* p, const std::string& env = "") {
+        SimConfig c = pinned();
+        c.eepromImage = image;
+        c.eepromMap = map;
+        c.env = env;
+        if (p) c.params.merge(*p);
+        auto sim = std::make_unique<Simulator>(r, c);
+        RunLimits l; l.maxCycles = 40000; l.stopOnIdle = false;
+        sim->run(l);
+        return sim;
+    };
+    {
+        auto sim = runWith(eep, nullptr);
+        check(ev(*sim, "scratch[0..1]") == 0x1234, "run from the EEPROM image: the MOV fetched its descriptor and its constant there", std::to_string(ev(*sim, "scratch[0..1]")));
+        check(ev(*sim, "main_const_addr") == (int64_t)map.region[ER_MAIN_CONST].addr && ev(*sim, "peri_desc_addr") == (int64_t)map.region[ER_PERI_DESC].addr, "the region registers start at the addresses of the map");
+        check(ev(*sim, "rx[0]") == eep[0] && ev(*sim, "rx[1]") == eep[1], "EXEC_XFER READ from the EEPROM's I2C address reads its bytes (here the first two code bytes)");
+    }
+    {   // a wrong byte in the EEPROM is a wrong program -- unless the decoders do not fetch from it
+        std::vector<uint8_t> bad = eep;
+        for (uint32_t i = 0; i < map.region[ER_MAIN_CONST].size; i++) bad[map.region[ER_MAIN_CONST].addr + i] = 0x99;
+        auto sim = runWith(bad, nullptr);
+        check(ev(*sim, "scratch[0..1]") == 0x9999, "the const pool changed in the EEPROM: the MOV takes the bytes that are burned there", std::to_string(ev(*sim, "scratch[0..1]")));
+        SimParams sram;
+        sram.set("fetch.source", "sram", err);
+        auto old = runWith(bad, &sram);
+        check(ev(*old, "scratch[0..1]") == 0x1234, "fetch.source = sram: the assembled image directly, the EEPROM does not matter");
+    }
+    {   // the registers decide where the regions are: pointed elsewhere, the decoder reads something else
+        const std::string env = "[inject]\nat 0 = signal main_const_addr=" + std::to_string(map.region[ER_MAIN_CODE].addr) + "\n";
+        auto sim = runWith(eep, nullptr, env);
+        const int64_t want = (int64_t)eep[map.region[ER_MAIN_CODE].addr] | ((int64_t)eep[map.region[ER_MAIN_CODE].addr + 1] << 8);
+        check(ev(*sim, "scratch[0..1]") == want, "main_const_addr pointed at the code: the constant is read from there (the code bytes)", std::to_string(ev(*sim, "scratch[0..1]")) + " vs " + std::to_string(want));
+    }
+    {   // an EXEC_XFER WRITE to the EEPROM changes what the decoder fetches afterwards
+        const std::string w = std::string(kDefs) + ".devmap 1, I2C, 0x50, ROM\n.main\nh: JMP h\n.peri\np: EXEC_XFER WRITE dev=1, addr=0x0100, addrlen=2, data=0x5A\nq: JMP q\n";
+        Result rw = assemble1(w);
+        std::vector<uint8_t> ew;
+        EepromMap mw;
+        buildEeprom(rw, pf, ew, mw, err);
+        SimConfig c = pinned();
+        c.eepromImage = ew;
+        c.eepromMap = mw;
+        Simulator sim(rw, c);
+        const Snapshot before = sim.snapshot();
+        check(sim.eepromByte(0x100) == 0xFF && sim.eepromSize() == mw.capacity, "the whole EEPROM is there, erased (0xFF) where nothing is burned");
+        RunLimits l; l.maxCycles = 20000; l.stopOnIdle = false;
+        sim.run(l);
+        check(ev(sim, "peri.error") == 0 && sim.eepromByte(0x100) == 0x5A, "EXEC_XFER WRITE to the EEPROM: acknowledged, and the byte is written");
+        sim.restore(before);
+        check(sim.eepromByte(0x100) == 0xFF, "a snapshot from before the write has the EEPROM as it was (each snapshot keeps its own EEPROM)");
+    }
+    {   // what the decoder makes of the EEPROM: the program as it is burned, line by line, each compared with what the assembler produced
+        SimConfig c = pinned();
+        c.eepromImage = eep;
+        c.eepromMap = map;
+        Simulator sim(r, c);
+        const std::vector<DecodedLine> lines = sim.decodedProgram(Domain::Main);
+        bool allMatch = !lines.empty();
+        for (const DecodedLine& L : lines) allMatch = allMatch && L.matches && L.valid && !L.source.empty();
+        check(allMatch && lines[0].text.compare(0, 3, "MOV") == 0 && lines[0].eepromAddr == map.region[ER_MAIN_CODE].addr, "the burned program decodes to what was written, line for line", lines.empty() ? "" : lines[0].text);
+        check(lines.size() >= 2 && lines[1].text == "JMP h" && lines[1].source.compare(0, 3, "JMP") == 0, "a branch shows its target by the label's name");
+        const std::vector<DecodedLine> peri = sim.decodedProgram(Domain::Peri);
+        check(!peri.empty() && peri[0].text.compare(0, 9, "EXEC_XFER") == 0 && peri[0].eepromAddr == map.region[ER_PERI_CODE].addr, "Peri too, from its own region", peri.empty() ? "" : peri[0].text);
+    }
+    {   // a wrong descriptor, a wrong constant: the decoder's line is not the assembler's, and the run says so where it executes it
+        std::vector<uint8_t> bad = eep;
+        bad[map.region[ER_MAIN_CONST].addr] ^= 0xFF;
+        SimConfig c = pinned();
+        c.eepromImage = bad;
+        c.eepromMap = map;
+        Simulator sim(r, c);
+        const DecodedLine L = sim.decodedAt(Domain::Main, 0);
+        check(!L.matches && L.text != L.expected && L.text.find("; const CB 12") != std::string::npos && L.expected.find("; const 34 12") != std::string::npos,
+              "a changed constant: the decoder's line shows the constant it fetched (CB 12, not 34 12) and does not match", L.text);
+        struct Issues : EventSink { std::vector<std::string> notes; void onEvent(const Event& e) override { if (e.type == EventType::Issue && !e.text.empty()) notes.push_back(e.text); } };
+        auto is = std::make_shared<Issues>();
+        sim.addSink(is);
+        RunLimits l; l.maxCycles = 100; l.stopOnIdle = false;
+        sim.run(l);
+        check(!is->notes.empty() && is->notes[0].find("fetched from the EEPROM: MOV") == 0, "executing it, the instruction event says what was really fetched", is->notes.empty() ? "" : is->notes[0]);
+        std::vector<uint8_t> bad2 = eep;
+        bad2[map.region[ER_MAIN_DESC].addr] ^= 0x01;                       // the first byte of the first MOV descriptor
+        c.eepromImage = bad2;
+        Simulator s2(r, c);
+        const DecodedLine L2 = s2.decodedAt(Domain::Main, 0);
+        check(!L2.matches && L2.text != L2.expected, "a changed descriptor: the decoder reads another instruction (" + L2.text + " instead of " + L2.expected + ")");
+    }
+    {   // the binary alone (no source): the same run
+        DomainImage mi, pi;
+        domainImagesFromEeprom(eep, map, mi, pi, err);
+        Result bin;
+        bin.ok = true;
+        bin.main = mi;
+        bin.peri = pi;
+        SimConfig c = pinned();
+        c.eepromImage = eep;
+        c.eepromMap = map;
+        Simulator sim(bin, c);
+        RunLimits l; l.maxCycles = 40000; l.stopOnIdle = false;
+        sim.run(l);
+        check(sim.ok() && ev(sim, "scratch[0..1]") == 0x1234 && ev(sim, "rx[0]") == eep[0], "the binary alone, without its source, runs the same");
+        struct Texts : EventSink { std::vector<std::string> t; void onEvent(const Event& e) override { if (e.type == EventType::Issue && e.domain == 0) t.push_back(e.what); } };
+        Simulator s2(bin, c);
+        auto tx = std::make_shared<Texts>();
+        s2.addSink(tx);
+        RunLimits l2; l2.maxCycles = 50; l2.stopOnIdle = false;
+        s2.run(l2);
+        check(!tx->t.empty() && tx->t[0].find("; const 34 12") != std::string::npos, "without the source the instruction events carry what the decoder made of the bytes", tx->t.empty() ? "" : tx->t[0]);
+        const DecodedLine L = s2.decodedAt(Domain::Main, 0);
+        check(L.source.empty() && L.matches, "...and there is no source line to compare with");
+    }
+}
+
+// The decoders read every instruction from the I2C EEPROM before they execute it (fetch.read_mode, the hardware default: sequential).
+// Checking a burned EEPROM image against the program (verifyEepromImage, asmsim --verify-eeprom).
+static void t_verify_eeprom() {
+    section("verifying a burned EEPROM image against the program");
+    const std::string prog = std::string(kDefs) + ".main\ns: MOV CONST(0x1234, 2) -> MAIN_SCRATCHPAD[0..1]\n EXEC_CSR WRITE8 MARK, 1\nh: JMP h\n.peri\np: JMP p\n";
+    Result r = assemble1(prog);
+    check(r.ok, "(the program assembles)", diags(r));
+    if (!r.ok) return;
+    SimConfig cfg;
+    std::vector<uint8_t> eep;
+    EepromMap map;
+    std::string err;
+    buildEeprom(r, cfg.profile, eep, map, err);
+    {
+        const EepromVerifyReport rep = verifyEepromImage(r, cfg, eep, &map);
+        check(rep.ok && rep.diffs.empty() && rep.instructions.empty() && rep.bytesCompared == (uint32_t)eep.size(), "the image the program burns: every byte of the six regions compared, nothing differs",
+              std::to_string(rep.bytesCompared));
+    }
+    {   // one bit in a descriptor every instruction of the program uses
+        std::vector<uint8_t> bad = eep;
+        bad[map.region[ER_MAIN_CONST].addr] ^= 0x01;
+        const EepromVerifyReport rep = verifyEepromImage(r, cfg, bad, &map);
+        check(!rep.ok && rep.diffs.size() == 1 && rep.diffs[0].region == ER_MAIN_CONST && rep.diffs[0].expected == eep[map.region[ER_MAIN_CONST].addr],
+              "a changed constant: one byte of main.const differs, with its address and both values");
+        check(rep.instructions.size() == 1 && rep.instructions[0].text.find("MAIN_CONST_POOL") != std::string::npos, "...and the MOV that reads it is listed (decoded vs what it should be)");
+    }
+    {   // a byte no instruction reads: the instruction-level comparison cannot see it, the byte comparison does
+        std::vector<uint8_t> bad = eep;
+        const uint32_t last = map.region[ER_PERI_DEVMAP].addr;          // Peri's DeviceMap: nothing in this program uses it
+        bad[last] ^= 0xFF;
+        const EepromVerifyReport rep = verifyEepromImage(r, cfg, bad, &map);
+        check(!rep.ok && rep.diffs.size() == 1 && rep.diffs[0].region == ER_PERI_DEVMAP && rep.instructions.empty(), "a byte no instruction reads (the DeviceMap here) is found too");
+    }
+    {   // too short, and a map that places a region elsewhere
+        std::vector<uint8_t> shortImg(eep.begin(), eep.end() - 2);
+        const EepromVerifyReport rep = verifyEepromImage(r, cfg, shortImg, &map);
+        check(!rep.ok && rep.diffs.size() == 2 && rep.diffs[0].missing && !rep.problems.empty(), "an image that ends too early: the missing bytes and a problem saying so");
+        EepromMap other = map;
+        other.region[ER_PERI_CODE].addr += 0x100;
+        const EepromVerifyReport r2 = verifyEepromImage(r, cfg, eep, &other);
+        check(!r2.ok && r2.diffs.empty() && r2.problems.size() == 1 && r2.problems[0].find("peri.code") == 0, "its map places a region elsewhere: reported (the bytes themselves are right)", r2.problems.empty() ? "" : r2.problems[0]);
+    }
+}
+
+// fetch.source = frontend: boot loads the ROM into the one program SRAM, and every instruction goes through the seven states of the Frontend.
+static void t_frontend() {
+    section("the Frontend: boot loads the SRAM, seven states for every instruction");
+    const std::string prog = std::string(kDefs) + ".main\ns: ALU ADD unsigned\n MOV CONST(0x1234, 2) -> MAIN_SCRATCHPAD[0..1]\n EXEC_CSR WRITE8 MARK, 1\nh: JMP h\n";
+    Result r = assemble1(prog);
+    check(r.ok, "(the program assembles)", diags(r));
+    if (!r.ok) return;
+    auto cfgWith = [&](std::initializer_list<std::pair<const char*, const char*>> kv) {
+        SimConfig c;
+        std::string e;
+        c.params.set("fetch.source", "frontend", e);
+        for (const auto& p : kv) c.params.set(p.first, p.second, e);
+        return c;
+    };
+    {   // the other sources know nothing of it
+        Simulator plain(r, SimConfig());
+        check(!plain.frontendStatus(Domain::Main).active && !plain.bootStatus().active, "with the other fetch sources there is no Frontend status and no boot");
+    }
+    // ---- boot: both sequencers are held while the ROM is read; then the SRAM is locked and they are released together
+    {
+        Simulator sim(r, cfgWith({}));                                                // boot.load = i2c (the default)
+        const BootStatus b0 = sim.bootStatus();
+        check(b0.active && !b0.done && b0.phase == "loading Main image" && b0.wordsWritten == 0 && b0.mainWords == (uint32_t)r.main.words.size() && b0.periEnd > b0.mainEnd - 1 && b0.mainEnd > b0.start,
+              "at power-on boot is loading the Main image; nothing is written yet", b0.phase + " " + std::to_string(b0.mainEnd));
+        check(sim.frontendStatus(Domain::Main).state == "RESET" && !sim.frontendStatus(Domain::Main).forming, "the Frontend is held in reset while boot loads");
+        RunLimits half; half.maxCycles = (b0.mainEnd - b0.start) / 2; half.stopOnIdle = false;
+        sim.run(half);
+        const BootStatus b1 = sim.bootStatus();
+        check(!b1.done && b1.wordsWritten > 0 && b1.wordsWritten < b1.mainWords && sim.instructions(Domain::Main) == 0, "half way through: some of the words are written, no instruction has run",
+              std::to_string(b1.wordsWritten) + " of " + std::to_string(b1.mainWords));
+        RunLimits rest; rest.maxCycles = b0.periEnd - sim.now(); rest.stopOnIdle = false;
+        sim.run(rest);
+        check(sim.now() == b0.periEnd && sim.bootStatus().done && sim.bootStatus().phase == "locked, running" && sim.bootStatus().wordsWritten == b0.mainWords + b0.periWords,
+              "at the end of the load every word is written and the SRAM is locked");
+        // the bus time of the load: one sequential read per region
+        auto txn = [](int n) { return (uint64_t)((9LL * (4 + n) * 27000000 + 400000 - 1) / 400000) + 2; };
+        uint64_t want = 0;
+        const EepromMap map = sim.eepromMap();
+        for (int k = 0; k < 3; k++) if (map.region[k].size) want += txn((int)map.region[k].size);
+        check(b0.mainEnd - b0.start == (Cycle)want, "the Main image takes the bus time of reading its three regions from the ROM", std::to_string(b0.mainEnd - b0.start) + " vs " + std::to_string(want));
+    }
+    // ---- the states of one instruction (boot.load = instant, so that cycle 0 is the first instruction)
+    {
+        Simulator sim(r, cfgWith({{"boot.load", "instant"}}));
+        check(sim.bootStatus().done && sim.bootStatus().periEnd == 0, "boot.load = instant: the SRAM is loaded at once");
+        auto runTo = [&](Cycle c) { if (c > sim.now()) { RunLimits l; l.maxCycles = c - sim.now(); l.stopOnIdle = false; sim.run(l); } };
+        auto stateAt = [&](Cycle c) { runTo(c); return sim.frontendStatus(Domain::Main).state; };
+        // ALU ADD at pc 0: the opcode word (1 read, 1 SRAM cycle: captured on the next ISA edge), its 1-byte descriptor, CMD_DEC 1, CMD_FIRE 1
+        RunLimits one; one.maxCycles = 1; one.stopOnIdle = false;
+        sim.run(one);                                                             // (cycle 1: the Frontend has started)
+        const FrontendStatus f = sim.frontendStatus(Domain::Main);
+        check(f.active && f.forming && f.pc == 0 && f.hold == 0 && f.opGet == 0 && f.descGet == 1 && f.dec == 2 && f.fire == 3 && f.exec == 4,
+              "ALU ADD: CMD_OP_GET at 0, CMD_DESC_GET at 1, CMD_DEC at 2, CMD_FIRE at 3, executed at 4",
+              std::to_string(f.opGet) + " " + std::to_string(f.descGet) + " " + std::to_string(f.dec) + " " + std::to_string(f.fire) + " " + std::to_string(f.exec));
+        check(f.state == "CMD_DESC_GET" && sim.instructions(Domain::Main) == 0, "at cycle 1 it is in CMD_DESC_GET and nothing has executed", f.state);
+        check(f.words.size() == 2 && f.words[0].forOpcode && !f.words[0].buffered && f.words[0].done == 1 && !f.words[1].forOpcode && f.words[1].done == 2,
+              "two words read: the opcode's in CMD_OP_GET, the descriptor's in CMD_DESC_GET");
+        check(f.words[0].word == physicalByte(r.profile, Domain::Main, 0).word, "the opcode word is the SRAM word of logical byte 0");
+        check(stateAt(2) == "CMD_DEC" && stateAt(3) == "CMD_FIRE" && sim.instructions(Domain::Main) == 0, "then CMD_DEC, CMD_FIRE -- still not executed");
+        const DecodedLine alu = sim.decodedAt(Domain::Main, 0);
+        check(alu.fetchCycles == 4, "the listing's fetch time of the instruction is the four cycles to CMD_EXEC", std::to_string(alu.fetchCycles));
+        runTo(5);
+        check(sim.instructions(Domain::Main) >= 1 && sim.pcHits(Domain::Main)[0] == 1, "it has executed once the Frontend handed it over");
+        // the next instruction (MOV at pc 1): its opcode byte lies in the word the opcode buffer holds -- no read in CMD_OP_GET
+        const FrontendStatus g = sim.frontendStatus(Domain::Main);
+        check(g.forming && g.pc == 1 && !g.words.empty() && g.words[0].forOpcode && g.words[0].buffered, "the next opcode is in the buffered word: CMD_OP_GET reads nothing", g.state + " pc " + std::to_string(g.pc));
+        size_t descWords = 0;
+        for (const FrontendWord& w : g.words) if (!w.forOpcode && !w.buffered) descWords++;
+        check(descWords >= 2 && g.dec > g.descGet, "its descriptor (4 bytes) and the constants are read in CMD_DESC_GET", std::to_string(descWords) + " words");
+        // run to the end: the program does what it does with the other sources
+        RunLimits l; l.maxCycles = 5000;
+        sim.run(l);
+        Simulator ref(r, SimConfig());
+        std::string e;
+        SimConfig sr; sr.params.set("fetch.source", "sram", e);
+        Simulator plain(r, sr);
+        plain.run(l);
+        check(sim.halted(Domain::Main) && sim.readRegion("scratch", 0, 2) == plain.readRegion("scratch", 0, 2) && sim.instructions(Domain::Main) == plain.instructions(Domain::Main),
+              "the program ends in the same state as with fetch.source = sram (only the time differs)");
+        check(sim.now() > plain.now(), "...and takes longer: every instruction passes through the Frontend", std::to_string(sim.now()) + " vs " + std::to_string(plain.now()));
+        check(sim.frontendStatus(Domain::Main).sramReads >= 6, "the reads of the SRAM are counted", std::to_string(sim.frontendStatus(Domain::Main).sramReads));
+    }
+    // ---- the parameters: a slower SRAM, longer states
+    {
+        Simulator sim(r, cfgWith({{"boot.load", "instant"}, {"frontend.sram_latency", "4"}, {"frontend.dec_cycles", "3"}, {"frontend.hold_cycles", "2"}}));
+        RunLimits one; one.maxCycles = 1; one.stopOnIdle = false;
+        sim.run(one);
+        const FrontendStatus f = sim.frontendStatus(Domain::Main);
+        // hold 2 -> OP_GET at 2: issued in SRAM cycle 4, response 8, captured at ISA 4; DESC_GET at 4: issued 8, response 12, captured 6; DEC 3 -> 9; FIRE 1 -> 10
+        check(f.state == "CMD_HOLD" && f.opGet == 2 && f.descGet == 4 && f.dec == 6 && f.fire == 9 && f.exec == 10, "a 4-cycle SRAM, 2 cycles of hold and 3 of decode move every state accordingly",
+              std::to_string(f.opGet) + " " + std::to_string(f.descGet) + " " + std::to_string(f.dec) + " " + std::to_string(f.fire) + " " + std::to_string(f.exec));
+    }
+    // ---- two Frontends on the one port: "shared" makes one wait for the other, "slots" never
+    {
+        const std::string both = std::string(kDefs) + ".main\ns: ALU ADD unsigned\nh: JMP h\n.peri\np: BR.ALWAYS p2\np2: BR.ALWAYS p2\n";
+        Result rb = assemble1(both);
+        check(rb.ok, "(a program with both domains assembles)", diags(rb));
+        if (rb.ok) {
+            auto first = [&](const char* policy, Domain d) {
+                Simulator sim(rb, cfgWith({{"boot.load", "instant"}, {"frontend.sram_policy", policy}}));
+                RunLimits one; one.maxCycles = 1; one.stopOnIdle = false;
+                sim.run(one);
+                return sim.frontendStatus(d);
+            };
+            const FrontendStatus ms = first("shared", Domain::Main), ps = first("shared", Domain::Peri);
+            check(ms.forming && ps.forming && ms.words[0].waitedSramCycles == 0 && ps.words[0].waitedSramCycles == 1 && ps.sramWaitCycles >= 1,
+                  "shared: both ask in the same cycle -- Main is served first, Peri waits one SRAM cycle", std::to_string(ps.words[0].waitedSramCycles));
+            const FrontendStatus mt = first("slots", Domain::Main), pt = first("slots", Domain::Peri);
+            check(mt.forming && pt.forming && mt.sramWaitCycles == 0 && pt.words[0].done >= 1, "slots: each has its own SRAM cycle of the ISA cycle", std::to_string(pt.sramWaitCycles));
+        }
+    }
+    // ---- what is in the SRAM is what boot read: a ROM changed afterwards does not change the program; a ROM that was wrong at boot does
+    {
+        std::vector<uint8_t> eep;
+        EepromMap map;
+        std::string err;
+        const bool built = buildEeprom(r, r.profile, eep, map, err);
+        check(built, "(the EEPROM image is built)", err);
+        if (built) {
+            std::vector<uint8_t> bad = eep;
+            bad[map.region[ER_MAIN_CONST].addr] ^= 0xFF;
+            SimConfig c = cfgWith({{"boot.load", "instant"}});
+            c.eepromImage = bad;
+            c.eepromMap = map;
+            Simulator sim(r, c);
+            const std::vector<DecodedLine> lines = sim.decodedProgram(Domain::Main);
+            bool anyDiffers = false;
+            for (const DecodedLine& L : lines) anyDiffers = anyDiffers || !L.matches;
+            check(anyDiffers, "a ROM with a wrong constant: boot loads it, and the decoder's line says it is not what the assembler produced");
+        }
+    }
+}
+
+// An ALU operation says what it wrote, like every other instruction: ALU_OUT and the status (a compare: the status only).
+static void t_alu_writes() {
+    section("the ALU reports what it writes");
+    Result r = assemble1(".main\ns: MOV CONST(5, 2) -> MAIN_SCRATCHPAD[0..1]\n MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA\n MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPB\n ALU ADD unsigned\n ALU CMP.EQ unsigned\nh: JMP h\n");
+    check(r.ok, "(the program assembles)", diags(r));
+    if (!r.ok) return;
+    std::string e;
+    SimConfig c;
+    c.params.set("fetch.source", "sram", e);
+    struct Sink : EventSink {
+        std::vector<Event> all;
+        void onEvent(const Event& ev) override { all.push_back(ev); }
+    };
+    auto sinkPtr = std::make_shared<Sink>();
+    Sink& sink = *sinkPtr;
+    Simulator sim(r, c);
+    sim.addSink(sinkPtr);
+    RunLimits l; l.maxCycles = 2000;
+    sim.run(l);
+    // the writes that follow each ALU instruction, up to the next instruction
+    std::vector<std::string> afterAdd, afterCmp;
+    std::vector<std::string>* into = nullptr;
+    for (const Event& ev : sink.all) {
+        if (ev.type == EventType::Issue) into = ev.what.find("ALU ADD") == 0 ? &afterAdd : ev.what.find("ALU CMP") == 0 ? &afterCmp : nullptr;
+        else if (ev.type == EventType::RegionWrite && into) into->push_back(ev.what);
+    }
+    check(afterAdd == std::vector<std::string>({"out", "status"}), "ALU ADD: it wrote ALU_OUT and the status", afterAdd.empty() ? "nothing" : afterAdd[0]);
+    check(afterCmp == std::vector<std::string>({"status"}), "ALU CMP: the status only (ALU_OUT stays)", afterCmp.empty() ? "nothing" : afterCmp[0]);
+    check(sim.readRegion("out", 0, 2) == std::vector<uint8_t>({10, 0}) && sim.signal("alu.cmp_true") == 1, "(and the values are right: 5 + 5 = 10, 5 == 5)");
+}
+
+static void t_fetch_timing() {
+    section("fetching from the I2C EEPROM: what an instruction reads, how long it takes, the shared bus");
+    // 27 MHz / 400 kHz: 607.5 ISA cycles a byte phase; a random read of N bytes is 2 + 2 (address bytes) + N phases, plus 2 cycles a transaction
+    auto txn = [](int n) { return (uint64_t)((9LL * (4 + n) * 27000000 + 400000 - 1) / 400000) + 2; };
+    const std::string prog = std::string(kDefs) + ".main\ns: ALU ADD unsigned\n JMP s\nc: MOV CONST(0x1234, 2) -> MAIN_SCRATCHPAD[0..1]\n EXEC_CSR WRITE8 MARK, 1\n JMP c\n";
+    Result r = assemble1(prog);
+    check(r.ok, "(the program assembles)", diags(r));
+    if (!r.ok) return;
+    {
+        Simulator sim(r, SimConfig());                                          // the hardware default
+        const DecodedLine alu = sim.decodedAt(Domain::Main, 0), jmp = sim.decodedAt(Domain::Main, 1), mov = sim.decodedAt(Domain::Main, 2), csr = sim.decodedAt(Domain::Main, 3);
+        // ---- the two stages: the instruction byte alone, the descriptor it points at, and what both make together
+        {
+            // (the fetch time counts the opcode and its inline bytes as one contiguous read; here they are two entries, in the two Frontend states that read them)
+            auto bytesOf = [](const DecodedLine& L) { uint32_t n = 0; for (const DecodeRead& x : L.reads) n += (uint32_t)x.bytes.size(); return n; };
+            auto total = [](const std::vector<uint32_t>& v) { uint32_t n = 0; for (uint32_t x : v) n += x; return n; };
+            auto field = [](const DecodeRead& x, const std::string& name) { for (const auto& f : x.fields) if (f.first.compare(0, name.size(), name) == 0) return f.second; return std::string("<none>"); };
+            check(bytesOf(alu) == total(alu.fetchBytes) && bytesOf(jmp) == total(jmp.fetchBytes) && bytesOf(mov) == total(mov.fetchBytes) && bytesOf(csr) == total(csr.fetchBytes),
+                  "every byte the fetch time counts is listed (the opcode, the inline bytes, each descriptor, the constants)");
+            // stage 1: one byte, [7:6] the opcode and [5:0] the index -- it does not say what the instruction does
+            check(mov.opcodeName == "MOV" && mov.opcode == 2 && mov.reads.size() == 3 && mov.reads[0].kind == "opcode" && mov.reads[0].state == "CMD_OP_GET" && mov.reads[0].bytes.size() == 1 &&
+                  mov.reads[0].bytes[0] == (uint8_t)((mov.opcode << 6) | mov.arg), "stage 1 of a MOV: the instruction byte, read in CMD_OP_GET", mov.opcodeName);
+            // the descriptor: where it is, its bytes, its fields
+            const DecodeRead& md = mov.reads[1];
+            const DomainImage& im = r.main;
+            uint32_t moveOff = 0, constOff = 0;
+            for (const SectionInfo& sct : im.sections) { if (sct.name == "MainMoveDesc_32b") moveOff = sct.offset; if (sct.name == "MAIN_CONST_POOL") constOff = sct.offset; }
+            check(md.kind == "descriptor" && md.state == "CMD_DESC_GET" && md.table == "MainMoveDesc_32b" && md.index == mov.arg && md.bytes.size() == 4 &&
+                  md.logicalAddr == moveOff + (uint32_t)mov.arg * 4 && md.addressRule == "main_move_desc_offset + index * 4",
+                  "its descriptor: entry `arg` of MainMoveDesc_32b, at main_move_desc_offset + arg * 4, read in CMD_DESC_GET", md.table + " " + std::to_string(md.logicalAddr));
+            bool same = md.present;
+            for (size_t i = 0; same && i < 4; i++) same = md.bytes[i] == im.bytes[md.logicalAddr + i];
+            check(same && field(md, "src_region").find("MAIN_CONST_POOL") != std::string::npos && field(md, "dst_region").find("MAIN_SCRATCHPAD") != std::string::npos &&
+                  field(md, "len_m1").find("2 byte(s)") != std::string::npos && field(md, "dst_off") == "0",
+                  "the descriptor's bytes are the image's, and its fields say what the instruction byte does not: from the const pool to the scratchpad, 2 bytes",
+                  field(md, "src_region") + " -> " + field(md, "dst_region") + ", " + field(md, "len_m1"));
+            // the constants it reads from the pool
+            const DecodeRead& mc = mov.reads[2];
+            check(mc.kind == "const" && mc.table == "MAIN_CONST_POOL" && mc.bytes.size() == 2 && mc.logicalAddr == constOff + (uint32_t)mc.index && ((mc.bytes[0] == 0x34 && mc.bytes[1] == 0x12) || (mc.bytes[0] == 0x12 && mc.bytes[1] == 0x34)),
+                  "and the constant itself, from MAIN_CONST_POOL (0x1234)");
+            // where all of it lies in the one shared SRAM: word = base + (byte >> 2), lane = byte & 3
+            bool placed = true;
+            for (const DecodedLine* L : {&alu, &jmp, &mov, &csr})
+                for (const DecodeRead& x : L->reads) {
+                    if (x.bytes.empty()) continue;
+                    const PhysicalByte a = physicalByte(r.profile, Domain::Main, x.logicalAddr), b = physicalByte(r.profile, Domain::Main, x.logicalAddr + (uint32_t)x.bytes.size() - 1);
+                    placed = placed && x.sramWordFirst == a.word && x.sramWordLast == b.word && x.sramLane == a.lane;
+                }
+            check(placed, "each read knows the SRAM words and the lane it comes from");
+            // the other kinds: a branch names its target, a CSR write has an inline byte and a 12-bit address, an ALU operation a class
+            check(jmp.opcodeName == "BR" && jmp.reads.size() == 2 && jmp.reads[1].table == "MainBranchDesc_16b" && field(jmp.reads[1], "br_type").find("COND") != std::string::npos &&
+                  field(jmp.reads[1], "cond_sel").find("ALWAYS") != std::string::npos && field(jmp.reads[1], "target_pc").find("(s)") != std::string::npos,
+                  "JMP s is a BR whose descriptor says COND, ALWAYS, target s", field(jmp.reads[1], "target_pc"));
+            check(csr.opcodeName == "EXEC_CSR" && csr.reads.size() == 3 && csr.reads[1].kind == "inline" && csr.reads[1].bytes == std::vector<uint8_t>({1}) && csr.reads[2].table == "MainCsrOneByteDesc_16b" &&
+                  field(csr.reads[2], "op").find("WRITE8_IMM") != std::string::npos && field(csr.reads[2], "csr_addr").compare(0, 2, "0x") == 0,
+                  "EXEC_CSR WRITE8: the value is the inline byte, the operation and the address are in the descriptor", field(csr.reads[2], "op") + " " + field(csr.reads[2], "csr_addr"));
+            check(alu.opcodeName == "ALU" && alu.reads.size() == 2 && alu.reads[1].table == "MainAluDesc_8b" && field(alu.reads[1], "class").find("ARITH") != std::string::npos && field(alu.reads[1], "arith_op") == "ADD" &&
+                  field(alu.reads[1], "signed").find("unsigned") != std::string::npos, "ALU ADD unsigned: class, operation and sign come from the 1-byte descriptor");
+        }
+        check(alu.fetchBytes == std::vector<uint32_t>({1, 1}) && alu.fetchCycles == 2 * txn(1), "ALU: the opcode, then its 1-byte descriptor: two reads, about 6,080 cycles", std::to_string(alu.fetchCycles));
+        check(jmp.fetchBytes == std::vector<uint32_t>({1, 2}) && jmp.fetchCycles == txn(1) + txn(2), "JMP: the opcode and a 2-byte branch descriptor: about 6,687 cycles", std::to_string(jmp.fetchCycles));
+        check(mov.fetchBytes == std::vector<uint32_t>({1, 4, 2}) && mov.fetchCycles == txn(1) + txn(4) + txn(2), "MOV CONST(.., 2): the opcode, the 4-byte descriptor, the 2 constants: about 11,549 cycles", std::to_string(mov.fetchCycles));
+        check(csr.fetchBytes == std::vector<uint32_t>({2, 2}), "EXEC_CSR WRITE8: the opcode with its inline byte (one read), then the descriptor");
+        check(alu.fetchCycles == 6080 && jmp.fetchCycles == 6687 && mov.fetchCycles == 11549, "the numbers of the table: 6,080 / 6,687 / 11,549");
+    }
+    {
+        SimParams p;
+        std::string e;
+        p.set("fetch.read_mode", "per_byte", e);
+        SimConfig c;
+        c.params = p;
+        Simulator sim(r, c);
+        check(sim.decodedAt(Domain::Main, 2).fetchCycles == 7 * txn(1), "per_byte (read B): every byte its own read -- MOV CONST(.., 2) is 7 reads, about 21,280 cycles", std::to_string(sim.decodedAt(Domain::Main, 2).fetchCycles));
+        p.set("fetch.read_mode", "instant", e);
+        c.params = p;
+        Simulator s2(r, c);
+        check(s2.decodedAt(Domain::Main, 2).fetchCycles == 0, "instant: no bus time (the model before the EEPROM)");
+        p.set("fetch.read_mode", "sequential", e);
+        p.set("i2c.stretch", "10", e);
+        c.params = p;
+        Simulator s3(r, c);
+        check(s3.decodedAt(Domain::Main, 0).fetchCycles == 2 * (txn(1) + 50), "i2c.stretch is on the EEPROM reads too (10 cycles a byte phase, 5 phases a read)");
+    }
+    {   // the instruction executes when its read is over
+        Fx f(".main\ns: EXEC_CSR WRITE8 MARK, 1\nh: JMP h\n", "", CallModel::Inline, nullptr);
+        SimParams hw;
+        std::string e;
+        hw.set("fetch.read_mode", "sequential", e);
+        f.sim->setParams(hw);
+        const Cycle at = f.runUntil("csr[0x50] == 1", 100000).now;
+        check(at == (Cycle)(txn(2) + txn(2)), "EXEC_CSR writes its CSR once it has been read (opcode + inline byte, then the descriptor): cycle " + std::to_string(txn(2) + txn(2)), std::to_string(at));
+    }
+    {   // one bus: Main and Peri start together, Main reads first and Peri waits for it
+        const std::string two = std::string(kDefs) + ".csr B = 0x51\n.main\ns: EXEC_CSR WRITE8 MARK, 1\nh: JMP h\n.peri\np: EXEC_CSR WRITE8 B, 2\nq: JMP q\n";
+        Result r2 = assemble1(two);
+        Simulator sim(r2, SimConfig());
+        struct Waits : EventSink { int main = 0, peri = 0, fetches = 0; void onEvent(const Event& e) override { if (e.type == EventType::Stall && e.what == "i2c") (e.domain == 0 ? main : peri)++; if (e.type == EventType::Bus && e.what == "eeprom.fetch") fetches++; } };
+        auto w = std::make_shared<Waits>();
+        sim.addSink(w);
+        RunLimits l; l.maxCycles = 100000; l.stopOnIdle = false; l.untilExpr = "csr[0x51] == 2";
+        const RunResult rr = sim.run(l);
+        const Cycle one = (Cycle)(txn(2) + txn(2));
+        check(rr.now == 2 * one && w->peri >= 1, "both want the bus at cycle 0: Main reads first; Peri waits, and executes after its own read (" + std::to_string(2 * one) + ")", std::to_string(rr.now) + " waits " + std::to_string(w->peri));
+        check(ev(sim, "csr[0x50]") == 1 && w->fetches >= 2, "Main's CSR was written long before");
+    }
+    {   // the bus has a rule of its own: Main first when both want it in the same cycle, whatever sim.tie_order says
+        const std::string two = std::string(kDefs) + ".csr B = 0x51\n.main\ns: EXEC_CSR WRITE8 MARK, 1\nh: JMP h\n.peri\np: EXEC_CSR WRITE8 B, 2\nq: JMP q\n";
+        Result r2 = assemble1(two);
+        const Cycle one = (Cycle)(txn(2) + txn(2));
+        SimConfig c;
+        std::string e;
+        c.params.set("sim.tie_order", "peri_first", e);
+        Simulator sim(r2, c);
+        RunLimits l; l.maxCycles = 100000; l.stopOnIdle = false; l.untilExpr = "csr[0x50] == 1";
+        const Cycle mainAt = sim.run(l).now;
+        l.untilExpr = "csr[0x51] == 2";
+        const Cycle periAt = sim.run(l).now;
+        check(mainAt == one && periAt == 2 * one, "sim.tie_order = peri_first: still Main reads first on the I2C bus (Main " + std::to_string(one) + ", Peri " + std::to_string(2 * one) + ")",
+              std::to_string(mainAt) + " / " + std::to_string(periAt));
+        // ...while what does not use the bus still follows sim.tie_order: both write the same CSR in the same cycle, the later write stays
+        const std::string same = std::string(kDefs) + ".main\ns: EXEC_CSR WRITE8 MARK, 1\nh: JMP h\n.peri\np: EXEC_CSR WRITE8 MARK, 2\nq: JMP q\n";
+        Result r3 = assemble1(same);
+        auto lastWriter = [&](const char* tie) {
+            SimConfig k;
+            std::string er;
+            k.params.set("fetch.read_mode", "instant", er);
+            k.params.set("csr.arbiter_policy", "none", er);
+            k.params.set("sim.tie_order", tie, er);
+            Simulator s3(r3, k);
+            RunLimits l3; l3.maxCycles = 1; l3.stopOnIdle = false;
+            s3.run(l3);
+            return ev(s3, "csr[0x50]");
+        };
+        check(lastWriter("peri_first") == 1 && lastWriter("main_first") == 2, "without the bus (instant fetch, no CSR arbiter) the tie follows sim.tie_order: peri_first lets Peri write first, Main's write stays");
+    }
+    {   // EXEC_XFER holds the bus while it transfers: a decoder that wants to read then waits
+        const std::string x = std::string(kDefs) + ".main\ns: ALU ADD unsigned\n JMP s\n.peri\np: EXEC_XFER READ dev=0, len=6, ptr=0, ext=[0x10]\nq: JMP q\n";
+        Result r3 = assemble1(x);
+        SimConfig c;
+        c.env = "[device d]\naddr = 0x68\nblock 0x10 = 1 2 3 4 5 6\n";
+        Simulator sim(r3, c);
+        struct Waits : EventSink { int main = 0; void onEvent(const Event& e) override { if (e.type == EventType::Stall && e.what == "i2c" && e.domain == 0) main++; } };
+        auto w = std::make_shared<Waits>();
+        sim.addSink(w);
+        RunLimits l; l.maxCycles = 200000; l.stopOnIdle = false;
+        sim.run(l);
+        check(w->main >= 1 && ev(sim, "rx[5]") == 6, "Peri's EXEC_XFER has the bus: Main's next read waits for the transfer to end", std::to_string(w->main));
+        const DecodedLine xl = sim.decodedAt(Domain::Peri, 0);
+        check(xl.fetchBytes == std::vector<uint32_t>({2, 2, 1}) && xl.fetchCycles == txn(2) + txn(2) + txn(1),
+              "EXEC_XFER reads its opcode with the address byte, its descriptor AND its DeviceMap entry (about 10,334 cycles)", std::to_string(xl.fetchCycles));
+    }
+}
+
 static void t_peri_units() {
     section("Peri units: timer, poll, error latch, NACK");
     {
         Fx f(".peri\ns: EXEC_CSR WRITE8 TPER, 100\n EXEC_CSR SET8 PERI_CTRL, 1\nw: BR.IF_TIMER_DONE d\n JMP w\nd: EXEC_CSR SET8 PERI_CTRL, 2\nh: JMP h\n", kEnvCsr);
         RunResult rr = f.runUntil("peri.done", 5000);
-        check(rr.reason == StopReason::Condition && rr.now >= 100 && rr.now < 140, "a 100-cycle timer expires after ~100 cycles", "cycle " + std::to_string(rr.now));
+        check(rr.reason == StopReason::Condition && rr.now >= 200 && rr.now < 240, "a 100-tick timer expires after ~200 cycles (13.5 MHz ticks: 2 ISA cycles each)", "cycle " + std::to_string(rr.now));
     }
     {   // clearing a timer cancels its pending expiry; restarting it re-arms from the restart
         Fx f(".peri\ns: EXEC_CSR WRITE8 TPER, 100\n EXEC_CSR SET8 PERI_CTRL, 1\n EXEC_CSR SET8 PERI_CTRL, 8\nh: JMP h\n",
@@ -437,7 +961,7 @@ static void t_debug() {
     }
     {
         Result r = imuProgram();
-        SimConfig cfg;
+        SimConfig cfg = pinned();
         cfg.env = slurp(dir() + "/examples/imu_env.cfg");
         Simulator a(r, cfg), b(r, cfg);
         RunLimits l;
@@ -468,7 +992,7 @@ static void t_debug() {
     }
     {
         Result r = imuProgram();
-        SimConfig cfg;
+        SimConfig cfg = pinned();
         cfg.env = slurp(dir() + "/examples/imu_env.cfg");
         Simulator sim(r, cfg);
         std::string text, csv, vcd;
@@ -589,7 +1113,7 @@ static void t_v31_rules() {
         Result r = assemble1(p.src);
         if (!r.ok) { check(false, p.name, diags(r)); continue; }
         patchMoveDesc(r, 0, p.edit);
-        Simulator sim(r, SimConfig());
+        Simulator sim(r, pinned());
         RunLimits l;
         l.maxCycles = 100;
         sim.run(l);
@@ -620,7 +1144,7 @@ static void t_v31_rules() {
         Result r = assemble(v, nullptr, o);
         check(r.ok, "assembles with remapped ALU numbers and 2-byte DeviceMap entries", diags(r));
         if (r.ok) {
-            SimConfig cfg;
+            SimConfig cfg = pinned();
             cfg.profile = p;
             cfg.env = std::string(kEnvCsr) + "[device d]\naddr = 0x68\nreg 0x00 = 0x5A\n";
             Simulator sim(r, cfg);
@@ -631,7 +1155,7 @@ static void t_v31_rules() {
                   std::to_string(ev(sim, "scratch[8..9]")) + " " + std::to_string(ev(sim, "scratch[10..11]")));
             check(ev(sim, "rx[0]") == 0x5A && ev(sim, "peri.done") == 1, "the device address is found through the 2-byte DeviceMap entry (the read returned 0x5A)", std::to_string(ev(sim, "rx[0]")));
             // the same bytes under the DEFAULT numbers are a different program: the profile is not optional
-            SimConfig wrong;
+            SimConfig wrong = pinned();
             Simulator sim2(r, wrong);
             sim2.run(l);
             check(ev(sim2, "scratch[8..9]") != 12 || sim2.fault(Domain::Main) != nullptr, "read with the default ALU numbering the same image does not compute the same result");
@@ -639,7 +1163,7 @@ static void t_v31_rules() {
     }
     {   // the branch descriptor of a BR.ERET outside any handler
         Result r = assemble1(".main\ns: BR.ERET\n");
-        Simulator sim(r, SimConfig());
+        Simulator sim(r, pinned());
         RunLimits l;
         l.maxCycles = 100;
         sim.run(l);
@@ -653,7 +1177,7 @@ static void t_v31_rules() {
             uint32_t v = r.main.bytes[o] | (r.main.bytes[o + 1] << 8);
             if ((v >> 14) == 1) { v |= 1u << 9; r.main.bytes[o] = (uint8_t)v; r.main.bytes[o + 1] = (uint8_t)(v >> 8); }
         }
-        Simulator sim(r, SimConfig());
+        Simulator sim(r, pinned());
         RunLimits l;
         l.maxCycles = 100;
         sim.run(l);
@@ -674,6 +1198,36 @@ static void t_events() {
         "nxt: MOV CONST(2, 1) -> MAIN_SCRATCHPAD[1..1]\n BR.COND PERI_RESULT_VALID, loop, safe\n jl: JMP loop\n"
         "h: MOV CONST(7, 1) -> MAIN_SCRATCHPAD[5..5]\n BR.ERET\n"
         "h1: MOV CONST(9, 1) -> MAIN_SCRATCHPAD[6..6]\n BR.ERET\n";
+    {   // many events (more than one chunk of the log: State::kEvChunk) with history on: winding back and restoring a snapshot give the same log as one straight run
+        std::string env = "[inject]\n";
+        for (int i = 0; i < 700; i++) env += "at " + std::to_string(100 + i * 60) + " = event main id=" + std::to_string(i % 2) + "\n";
+        auto same = [](const std::vector<EventRecord>& a, const std::vector<EventRecord>& b) {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); i++)
+                if (a[i].id != b[i].id || a[i].raisedAt != b[i].raisedAt || a[i].dispatchedAt != b[i].dispatchedAt || a[i].returned != b[i].returned || a[i].returnedAt != b[i].returnedAt || a[i].resumePc != b[i].resumePc) return false;
+            return true;
+        };
+        RunLimits l; l.stopOnIdle = false;
+        Fx straight(prog, env);
+        l.maxCycles = 30000; straight.sim->run(l);
+        const auto all = straight.sim->eventLog();
+        check(all.size() > 300 && all.back().returned, "(700 events are injected: more than one chunk is dispatched and returned)", std::to_string(all.size()));
+        Fx f(prog, env);
+        f.sim->enableHistory(1000, 100);
+        l.maxCycles = 30000; f.sim->run(l);
+        const Snapshot end = f.sim->snapshot();
+        check(same(f.sim->eventLog(), all), "with history on, the log is the same as without");
+        check(f.sim->rewindTo(12345), "wind back into the middle");
+        const auto mid = f.sim->eventLog();
+        size_t expect = 0;
+        for (const EventRecord& r : all) if (r.dispatchedAt <= 12345) expect++;
+        check(mid.size() == expect && (mid.empty() || !mid.back().returned || mid.back().returnedAt <= 12345), "...the log holds what had happened by then (a handler that returns later is open again)", std::to_string(mid.size()) + " vs " + std::to_string(expect));
+        l.maxCycles = 30000 - f.sim->now(); f.sim->run(l);
+        check(same(f.sim->eventLog(), all), "running on from there gives the same log again");
+        f.sim->rewindTo(5000);
+        f.sim->restore(end);
+        check(same(f.sim->eventLog(), all), "a snapshot taken later restores the later log (snapshots share the log, they do not lose it)");
+    }
     {   // a taken checkpoint: the resume PC is the resolved TARGET
         Fx f(prog);
         if (!f.good()) { check(false, "setup"); return; }
@@ -764,7 +1318,7 @@ static void t_events() {
             uint32_t eretPc = 0;
             for (auto& ii : r.instrs) if (ii.text.find("BR.ERET") != std::string::npos) eretPc = ii.pc;
             patchByte(r, Domain::Main, br->offset, (uint8_t)eretPc);
-            Simulator sim(r, SimConfig());
+            Simulator sim(r, pinned());
             RunLimits l; l.maxCycles = 200;
             sim.run(l);
             const Fault* fl = sim.fault(Domain::Main);
@@ -778,14 +1332,14 @@ static void t_csr_buf_valid() {
     const char* prog = ".main\ns: MOV MAIN_CSR_DATA_BUF[0..1] -> MAIN_SCRATCHPAD[4..5]\nh: JMP h\n";
     {
         Result r = assemble1(prog);
-        Simulator sim(r, SimConfig());
+        Simulator sim(r, pinned());
         RunLimits l; l.maxCycles = 100;
         sim.run(l);
         check(!sim.faulted(Domain::Main), "without the feature a MOV from never-read csrbuf bytes just copies them");
     }
     {
         Result r = assemble1(prog);
-        SimConfig c;
+        SimConfig c = pinned();
         c.profile.csrBufValid = true;
         Simulator sim(r, c);
         RunLimits l; l.maxCycles = 100;
@@ -796,7 +1350,7 @@ static void t_csr_buf_valid() {
     {   // a completed READ_BUF makes exactly its bytes valid
         Result r = assemble1(".main\n.csr C = 0x120\ns: EXEC_CSR READ_BUF C, len=2, ptr=0\n MOV MAIN_CSR_DATA_BUF[0..1] -> MAIN_SCRATCHPAD[4..5]\n MOV MAIN_CSR_DATA_BUF[1..2] -> MAIN_SCRATCHPAD[6..7]\nh: JMP h\n");
         check(r.ok, "setup", diags(r));
-        SimConfig c;
+        SimConfig c = pinned();
         c.profile.csrBufValid = true;
         Simulator sim(r, c);
         RunLimits l; l.maxCycles = 200;
@@ -807,7 +1361,7 @@ static void t_csr_buf_valid() {
     }
     {   // a failed read leaves its range invalid
         Result r = assemble1(".main\n.csr C = 0x120\ns: EXEC_CSR READ_BUF C, len=2, ptr=0\n MOV MAIN_CSR_DATA_BUF[0..1] -> MAIN_SCRATCHPAD[4..5]\nh: JMP h\n");
-        SimConfig c;
+        SimConfig c = pinned();
         c.profile.csrBufValid = true;
         c.env = "[sim]\nunmapped_csr = fault\n";
         Simulator sim(r, c);
@@ -844,7 +1398,7 @@ static void t_extensions() {
         };
         ext.registerDevice("counter", [](const DeviceSpec&, std::string&) { return std::unique_ptr<I2cDevice>(new Dev()); });
         Result r = assemble1(std::string(kDefs) + ".main\ns: EXEC_CSR WRITE8 MARK, 1\nh: JMP h\n.peri\np: EXEC_XFER READ dev=0, addr=0x10, addrlen=1, ptr=0\nq: JMP q\n");
-        SimConfig cfg;
+        SimConfig cfg = pinned();
         cfg.env = "[signal beeped]\n[csr MARK]\nkind = action\nbit0 = beep:x\n[device c]\nkind = counter\naddr = 0x68\n";
         Simulator sim(r, cfg, &ext);
         check(sim.ok(), "custom action and device kind are accepted", sim.configErrors().empty() ? "" : sim.configErrors()[0]);
@@ -855,7 +1409,7 @@ static void t_extensions() {
     }
     {
         Result r = assemble1(".main\nh: JMP h\n");
-        SimConfig cfg;
+        SimConfig cfg = pinned();
         cfg.env = "[csr X]\nkind = banana\naddr = 1\n[device d]\naddr = 0x70\nbogus = 1\n[timing]\nnope = 1\n[csr Y]\nkind = action\naddr = 2\nbit0 = nothing\n[condition main 0x3]\nexpr = nosuch.signal\n";
         Simulator sim(r, cfg);
         check(!sim.ok() && sim.configErrors().size() >= 5, "five environment mistakes are all reported", std::to_string(sim.configErrors().size()));
@@ -866,7 +1420,7 @@ static void t_extensions() {
 static void t_scenario() {
     section("scenario scripts");
     Result r = imuProgram();
-    SimConfig cfg;
+    SimConfig cfg = pinned();
     cfg.env = slurp(dir() + "/examples/imu_env.cfg");
     Simulator sim(r, cfg);
     ScenarioResult sr = runScenario(sim,
@@ -1000,9 +1554,28 @@ static void t_params() {
         auto doneOf = [&](const SimParams& p) { Fx f(prog, kEnvCsr, CallModel::Inline, &p); return f.good() ? f.runUntil("peri.done", 100000).now : 0; };
         const Cycle t0 = doneOf(SimParams());
         auto near = [&](Cycle got, Cycle want) { return got + 4 >= want && got <= want + 4; };      // the poll loop looks every two cycles
-        check(near(doneOf(P({{"timer.peri.clock_div", "4"}})), t0 + 300), "timer.peri.clock_div = 4: a 100-tick timer takes 400 cycles (+300)", std::to_string(t0));
+        check(near(doneOf(P({{"clock.timer_hz", "27000000"}})), t0 - 100), "the default 13.5 MHz timer clock is 2 ISA cycles per tick: at 27 MHz the 100-tick wait is 100 cycles shorter", std::to_string(t0));
+        check(near(doneOf(P({{"clock.timer_hz", "6750000"}})), t0 + 200), "clock.timer_hz = 6.75 MHz: 4 cycles per tick (+200)");
+        check(near(doneOf(P({{"timer.peri.clock_div", "4"}})), t0 + 200), "timer.peri.clock_div = 4 (an override of this timer alone): 4 cycles per tick (+200)");
         check(near(doneOf(P({{"timer.peri.start_latency", "50"}, {"timer.peri.done_latency", "20"}})), t0 + 70), "timer.peri.start_latency 50 and done_latency 20: +70");
+        check(near(doneOf(P({{"timer.count", "n_plus_1"}})), t0 + 2), "timer.count = n_plus_1: one tick more (+2)");
         check(near(doneOf(P({{"timer.main.clock_div", "9"}, {"timer.main.start_latency", "99"}})), t0), "...the Main timer's values do not touch the Peri timer");
+        Fx f(prog, "[bus i2c]\ncpu_hz = 54000000\n" + std::string(kEnvCsr), CallModel::Inline, nullptr);
+        check(f.good() && near(f.runUntil("peri.done", 100000).now, t0 + 200), "the environment's cpu_hz = 54 MHz: 4 ISA cycles per 13.5 MHz tick (+200)");
+    }
+    {   // the tick model itself (timerDoneAt): 27 MHz / 13.5 MHz, a start at cycle `now`, no latencies
+        using sim::timerDoneAt;
+        auto fr = [](Cycle now, int64_t n, int64_t phase = 0, bool plus = false) { return timerDoneAt(now, n, 27000000, 13500000, 0, true, plus, phase, 0, 0); };
+        auto rs = [](Cycle now, int64_t n) { return timerDoneAt(now, n, 27000000, 13500000, 0, false, false, 0, 0, 0); };
+        check(fr(3, 2) == 6 && fr(4, 2) == 8, "free_running: ticks on the even cycles; a start at 3 is done at 6 (3 cycles), at 4 at 8 (4 cycles)");
+        check(fr(3, 2, 1) == 7 && fr(4, 2, 1) == 7, "timer.phase = 1: the ticks move to the odd cycles (3 -> 7, 4 -> 7)");
+        check(rs(3, 2) == 7 && rs(4, 2) == 8, "restart: always period x 2 (3 -> 7, 4 -> 8)");
+        check(fr(4, 3, 0, true) == 12, "n_plus_1: period 3 is 4 ticks (4 -> 12)");
+        check(timerDoneAt(10, 5, 27000000, 13500000, 0, true, false, 0, 3, 4) == 26, "start_latency 3 and done_latency 4: the first tick after 13 is 14, the fifth 22, done 26");
+        check(timerDoneAt(0, 3, 27000000, 10000000, 0, true, false, 0, 0, 0) == 9, "a ratio that is not whole (2.7 cycles per tick): ticks at 3, 6, 9 (ceil of 2.7, 5.4, 8.1)");
+        const Cycle big = (Cycle)1 << 40;
+        check(fr(big + 1, 1) == big + 2 && rs(big + 1, 1) == big + 3, "no overflow far into a run (2^40 cycles)");
+        check(timerDoneAt(0, 1, 27000000, 13500000, 0, true, false, 5, 0, 0) == 1 && fr(0, 1, 1) == 1, "the grid repeats every tick: phase 5 is the same as phase 1 (a start at 0 is done at 1)");
     }
     {   // the path to the I2C device: a read of one byte after one register address byte is 4 byte phases
         const std::string env = std::string(kEnvCsr) + "[device d]\naddr = 0x68\nreg 0x10 = 0x55\n";
@@ -1075,8 +1648,8 @@ static void t_params() {
             if (stallPeri) *stallPeri = (uint64_t)ev(*f.sim, "arb.stall_peri");
             return std::make_pair((long long)f.sim->instructions(Domain::Main), (long long)f.sim->instructions(Domain::Peri));
         };
-        const auto none = counts(SimParams());
-        check(std::llabs(none.first - none.second) <= 1 && none.first > 400, "no arbitration (the default): both decoders run at their own pace", std::to_string(none.first) + "/" + std::to_string(none.second));
+        const auto none = counts(P({{"csr.arbiter_policy", "none"}}));
+        check(std::llabs(none.first - none.second) <= 1 && none.first > 400, "no arbitration (none): both decoders run at their own pace", std::to_string(none.first) + "/" + std::to_string(none.second));
         // who gets the arbiter when both want it in the same cycle (the first cycle of this program): the one that goes first has written its CSR, the other has not yet
         auto first = [&](const char* policy) {
             std::string e;
@@ -1088,7 +1661,19 @@ static void t_params() {
             f.sim->run(l);
             return std::make_pair(ev(*f.sim, "csr[0x50]"), ev(*f.sim, "csr[0x51]"));
         };
-        check(first(nullptr) == std::make_pair<int64_t, int64_t>(1, 1), "no arbitration: both decoders write their CSR in the first cycle");
+        check(first("none") == std::make_pair<int64_t, int64_t>(1, 1), "no arbitration: both decoders write their CSR in the first cycle");
+        check(first(nullptr) == std::make_pair<int64_t, int64_t>(1, 0), "the default is main_first (the hardware): arriving together, Main goes and Peri waits");
+        {   // first come, first served: Peri arrives one cycle before Main and keeps the arbiter; Main, though it wins ties, waits for it
+            const std::string fcfs = ".csr A = 0x50\n.csr B = 0x51\n.main\n MOV CONST(1, 1) -> MAIN_SCRATCHPAD[0..0]\nm: EXEC_CSR WRITE8 A, 1\nh: JMP h\n.peri\np: EXEC_CSR WRITE8 B, 1\nq: JMP q\n";
+            SimParams p = P({{"latency.csr_access", "6"}});
+            Fx f(fcfs, "", CallModel::Inline, &p);
+            RunLimits l; l.maxCycles = 3; l.stopOnIdle = false;
+            f.sim->run(l);
+            check(ev(*f.sim, "csr[0x51]") == 1 && ev(*f.sim, "csr[0x50]") == 0, "first come first served: Peri, which came first, has written; Main has not");
+            l.maxCycles = 100;
+            f.sim->run(l);
+            check(ev(*f.sim, "csr[0x50]") == 1 && ev(*f.sim, "arb.stall_main") == 1 && ev(*f.sim, "arb.stall_peri") == 0, "...Main waited once for it, then wrote; Peri never waited");
+        }
         check(first("main_first") == std::make_pair<int64_t, int64_t>(1, 0), "main_first: Main gets the arbiter, Peri has not written yet");
         check(first("peri_first") == std::make_pair<int64_t, int64_t>(0, 1), "peri_first: Peri does");
         check(first("round_robin") == std::make_pair<int64_t, int64_t>(1, 0), "round_robin: Main (nobody had it before), and then they take turns");
@@ -1101,7 +1686,7 @@ static void t_params() {
         check(pen.first > 200 && pen.second > 200 && std::llabs(pen.first - pen.second) <= 3, "...and both go on at the same slower pace: nobody starves (the one that waits is granted the arbiter, so the other cannot take it again and again)", std::to_string(pen.first) + "/" + std::to_string(pen.second));
         const auto pen3 = counts(P({{"csr.arbiter_policy", "main_first"}, {"csr.arbiter_penalty", "3"}}));
         check(pen3.first > 300 && pen3.second > 300 && pen3.first + pen3.second > pen.first + pen.second, "a smaller penalty costs less", std::to_string(pen3.first) + "/" + std::to_string(pen3.second));
-        check(counts(P({{"csr.arbiter_penalty", "10"}})) == none, "a penalty without a policy does nothing (none = not modelled)");
+        check(counts(P({{"csr.arbiter_policy", "none"}, {"csr.arbiter_penalty", "10"}})) == none, "a penalty without a policy does nothing (none = not modelled)");
     }
     {   // S7: Data Xfer, shared by Peri's EXEC_PUB and Main's MOV from the result slot
         const std::string prog = ".main\nm: BR.COND PERI_RESULT_VALID, take\n JMP m\ntake: MOV PERI_RESULT_SLOT[0..3] -> MAIN_SCRATCHPAD[0..3]\n JMP m\n.peri\np: EXEC_PUB service=1, src=0, len=4\n JMP p\n";
@@ -1137,6 +1722,38 @@ static void t_params() {
         auto periCount = [&](const SimParams& p) { Fx g(".main\nh: JMP h\n.peri\np: EXEC_PUB service=1, src=0, len=2\n JMP p\n", "", CallModel::Inline, &p); RunLimits ll; ll.maxCycles = 1000; ll.stopOnIdle = false; g.sim->run(ll); return (long long)g.sim->instructions(Domain::Peri); };
         check(periCount(P({{"slot.copy_extra", "20"}})) < periCount(SimParams()), "slot.copy_extra makes the EXEC_PUB itself longer too");
     }
+    {   // S7: the Status Flag unit, shared by the Main and the Peri BRs. Both poll a flag in a BR + JMP loop, started together
+        struct Stalls : EventSink { int main = 0, peri = 0; int64_t cycles = 0; void onEvent(const Event& e) override { if (e.type == EventType::Stall && e.what == "flag") { (e.domain == 0 ? main : peri)++; cycles += e.a; } } };
+        auto run = [&](const std::string& mainCond, const SimParams& p) {
+            const std::string prog = ".main\nm: BR.COND " + mainCond + ", x\n JMP m\nx: JMP x\n.peri\np: BR.IF_TIMER_DONE y\n JMP p\ny: JMP y\n";
+            Fx f(prog, "", CallModel::Inline, &p);
+            auto st = std::make_shared<Stalls>();
+            f.sim->addSink(st);
+            RunLimits l; l.maxCycles = 400; l.stopOnIdle = false;
+            f.sim->run(l);
+            return *st;
+        };
+        Stalls a = run("MAIN_TIMER_DONE", P({{"flag.arbiter_policy", "none"}}));
+        check(a.main == 0 && a.peri == 0, "flag.arbiter_policy none: the two BRs never wait for each other");
+        a = run("MAIN_TIMER_DONE", SimParams());
+        check(a.main == 0 && a.peri == 1 && a.cycles == 1, "main_first (the default, as the hardware does it): both BRs want the unit in cycle 0, Peri waits 1 cycle; after that the loops interleave (JMP does not read a flag)", std::to_string(a.main) + "/" + std::to_string(a.peri));
+        a = run("MAIN_TIMER_DONE", P({{"flag.arbiter_policy", "peri_first"}}));
+        check(a.main == 1 && a.peri == 0, "peri_first: Main waits");
+        a = run("MAIN_TIMER_DONE", P({{"flag.arbiter_policy", "main_first"}, {"flag.access_cycles", "3"}}));
+        check(a.peri > 50 && a.main > 50, "flag.access_cycles = 3: a BR holds the unit longer than the loop, so they keep meeting there and take turns", std::to_string(a.main) + "/" + std::to_string(a.peri));
+        Stalls pen = run("MAIN_TIMER_DONE", P({{"flag.arbiter_policy", "main_first"}, {"flag.arbiter_penalty", "4"}}));
+        check(pen.peri >= 1 && pen.cycles >= 5, "flag.arbiter_penalty = 4: the first wait is 1 + 4 cycles", std::to_string(pen.cycles));
+        a = run("ALU_CMP_TRUE", P({{"flag.arbiter_policy", "main_first"}}));
+        check(a.main == 0 && a.peri == 0, "a BR on an ALU flag (ALU_CMP_TRUE) does not use the Status Flag unit");
+        {   // Step on a sequencer that waits for the Status Flag unit: it is one instruction of that sequencer, not the attempt that waited (found by the decoder cross-check)
+            Fx f(".main\nm: BR.COND MAIN_TIMER_DONE, x\n JMP m\nx: JMP x\n.peri\np: BR.IF_TIMER_DONE y\n JMP p\ny: JMP y\n", "", CallModel::Inline, nullptr);
+            const RunResult rr = f.sim->step(Domain::Peri);
+            check(rr.reason == StopReason::InstrLimit && f.sim->instructions(Domain::Peri) == 1 && f.sim->pc(Domain::Peri) == 1,
+                  "Step Peri while Main has the Status Flag unit: Peri's BR runs (after waiting), one instruction", std::to_string(f.sim->instructions(Domain::Peri)) + " / pc " + std::to_string(f.sim->pc(Domain::Peri)));
+            const std::vector<uint32_t> hits = f.sim->pcHits(Domain::Peri);
+            check(!hits.empty() && hits[0] == 1, "...and its hit count is 1, not 2 (the attempt that waited is no hit)", hits.empty() ? "" : std::to_string(hits[0]));
+        }
+    }
     {   // S7: what a BR sees: the flags as they were some cycles ago
         const std::string mainProg = ".csr A = 0x50\n.main\ns: BR.COND MAIN_TIMER_DONE, go\n JMP s\ngo: EXEC_CSR WRITE8 A, 1\nh: JMP h\n";
         const std::string env = "[inject]\nat 100 = signal main_timer.done=1\n";
@@ -1158,12 +1775,19 @@ static void t_params() {
         auto seenW = [&](const SimParams& p) { Fx f(win, wenv, CallModel::Inline, &p); return f.good() ? f.runUntil("csr[0x50] == 1", 5000).now : (Cycle)0; };
         check(seenW(P({{"flag.sample_delay_main", "25"}})) >= seenW(SimParams()) + 23, "the blanking window opens for a delayed BR later too");
     }
-    {   // S7: with everything at its initial value the run is the one it always was (and the arbiter signals say nothing is going on)
+    {   // S7: with the arbiters off the run is the one it always was (and the arbiter signals say nothing is going on); by default (main_first) Peri waits for Main
         const std::string prog = ".csr A = 0x50\n.main\nm: EXEC_CSR WRITE8 A, 1\n JMP m\n.peri\np: EXEC_CSR WRITE8 A, 2\n JMP p\n";
-        Fx f(prog, "", CallModel::Inline, nullptr);
+        {
+            Fx d(prog, "", CallModel::Inline, nullptr);
+            RunLimits dl; dl.maxCycles = 500; dl.stopOnIdle = false;
+            d.sim->run(dl);
+            check(ev(*d.sim, "arb.stall_peri") > 0, "the default CSR arbiter (main_first): the two EXEC_CSR loops meet there and Peri waits", std::to_string(ev(*d.sim, "arb.stall_peri")));
+        }
+        const SimParams off = P({{"csr.arbiter_policy", "none"}, {"flag.arbiter_policy", "none"}});
+        Fx f(prog, "", CallModel::Inline, &off);
         RunLimits l; l.maxCycles = 500; l.stopOnIdle = false;
         f.sim->run(l);
-        check(ev(*f.sim, "arb.busy") == 0 && ev(*f.sim, "xfer.busy") == 0 && ev(*f.sim, "arb.stall_main") == 0 && ev(*f.sim, "arb.stall_peri") == 0, "nothing is modelled: the arbiter is never busy and nobody waited");
+        check(ev(*f.sim, "arb.busy") == 0 && ev(*f.sim, "xfer.busy") == 0 && ev(*f.sim, "arb.stall_main") == 0 && ev(*f.sim, "arb.stall_peri") == 0, "arbiters off (none): the arbiter is never busy and nobody waited");
     }
     {   // the frame timing: the video windows and the WCET registers are parameters too
         const char* prog = ".main\nstart: BR.COND VBLANK_OPEN, in\n JMP start\nin: EXEC_CSR WRITE8 MARK, 1\nh: JMP h\n";
@@ -1183,9 +1807,11 @@ static void t_params() {
             RunResult rr = f.sim->run(l);
             return std::to_string(rr.now) + "/" + std::to_string(ev(*f.sim, "peri.instrs")) + "/" + std::to_string(ev(*f.sim, "slot.valid")) + "/" + std::to_string(ev(*f.sim, "slot[0..1]"));
         };
-        const std::string ref = final(SimParams());
-        SimParams defaults;
         std::string e;
+        SimParams none;                                                       // nothing set but the read mode the other tests pin: back to the hardware default here
+        none.set("fetch.read_mode", SimParams().text("fetch.read_mode"), e);
+        const std::string ref = final(none);
+        SimParams defaults;
         for (const ParamDef& d : paramCatalog()) defaults.set(d.key, SimParams().text(d.key), e);
         check(final(defaults) == ref, "every parameter set explicitly to its initial value: the run is the same as with none set", ref);
     }
@@ -1201,6 +1827,246 @@ static void t_params() {
     }
 }
 
+// ---- the virtual I2C module (kind = virtual, docs/SIM.md 4b) --------------------------------------------------------------------------
+static std::unique_ptr<I2cDevice> vdev(const std::string& env, std::string* error = nullptr) {
+    DeviceSpec ds;
+    ds.name = "v";
+    ds.addr = 0x68;
+    std::string e;
+    std::vector<std::string> iniErrors;
+    for (const IniSection& s : parseIni("[device v]\n" + env, iniErrors))
+        for (auto& kv : s.kv) ds.keys[kv.first].push_back(kv.second);
+    std::unique_ptr<I2cDevice> d = Extensions::defaults().devices().at("virtual")(ds, e);
+    if (error) *error = e;
+    else if (!d) std::printf("        virtual device error: %s\n", e.c_str());
+    return d;
+}
+static int rd(I2cDevice& d, std::vector<int64_t>& st, uint32_t reg, Cycle now, int addrLen = 1) {
+    I2cReply r = d.read(reg, addrLen, 1, st, now);
+    return r.ack && r.data.size() == 1 ? r.data[0] : -1;
+}
+static std::vector<int> rdn(I2cDevice& d, std::vector<int64_t>& st, uint32_t reg, int len, Cycle now) {
+    I2cReply r = d.read(reg, 1, len, st, now);
+    std::vector<int> v;
+    for (uint8_t b : r.data) v.push_back(b);
+    return v;
+}
+static bool wr(I2cDevice& d, std::vector<int64_t>& st, uint32_t reg, uint8_t v, Cycle now, int addrLen = 1) { return d.write(reg, addrLen, {v}, st, now).ack; }
+static int s16(const std::vector<int>& b) { return (int16_t)(uint16_t)((b[0] << 8) | b[1]); }
+
+// Simulator::deviceStatus (docs/SIM.md 4c): what the ISA Top device cards show -- counts, the last transaction, what a virtual device produces now.
+static void t_device_status() {
+    section("device status (ISA Top device cards)");
+    const char* src =
+        ".devmap 0, I2C, 0x68, DEV_IMU\n.devmap 1, I2C, 0x40, DEV_HUM\n.devmap 2, I2C, 0x50, DEV_PLAIN\n"
+        ".main\nh: JMP h\n"
+        ".peri\n EXEC_XFER WRITE dev=DEV_HUM, addr=0, addrlen=0, data=0x00\n"
+        "l: EXEC_XFER READ dev=DEV_IMU, len=2, ptr=0, ext=[0x43]\n EXEC_XFER READ dev=DEV_PLAIN, addr=0x01, addrlen=1, ptr=4\n JMP l\n";
+    Result r = assemble1(src);
+    if (!r.ok) { check(false, "device status program assembles", diags(r)); return; }
+    SimConfig cfg = pinned();
+    cfg.env = "[device imu]\naddr = 0x68\nkind = virtual\nfield gx = 0x43 s16be scale=0.5 unit=dps\ngen gx = fixed value=10\nfault nack_every = 4\n\n"
+              "[device hum]\naddr = 0x40\nkind = virtual\nfield h = 0x00 u16be scale=0.01 unit=%RH\ngen h = sine center=50 amp=0 period=1000 + fixed value=0\n"
+              "field cfg = 0x10 u8\ninit 0x10 = 0x2A\nmeasure = on_write 0x00 delay=100000\n\n"
+              "[device plain]\naddr = 0x50\nreg 0x01 = 0x77\n";
+    Simulator a(r, cfg);
+    check(a.ok(), "the environment loads", a.configErrors().empty() ? "" : a.configErrors()[0]);
+    std::vector<DeviceStatus> d = a.deviceStatus();
+    check(d.size() == 3 && d[0].name == "imu" && d[0].kind == "virtual" && d[0].addr == 0x68 && d[1].kind == "virtual" && d[2].name == "plain" && d[2].kind == "scripted",
+          "every device of the environment, with its name, address and kind");
+    if (d.size() != 3) return;
+    check(d[0].xfers == 0 && !d[0].last.valid && d[0].source == "sim", "nothing has happened yet: no transaction");
+    check(d[0].fields.size() == 1 && d[0].fields[0].name == "gx" && d[0].fields[0].valid && d[0].fields[0].value == 10 && d[0].fields[0].unit == "dps" && d[0].fields[0].generator == "fixed",
+          "a continuous virtual field: what a read now would give, its unit and its generator");
+    const DeviceFieldValue* h = nullptr;
+    const DeviceFieldValue* cfgf = nullptr;
+    for (auto& f : d[1].fields) { if (f.name == "h") h = &f; if (f.name == "cfg") cfgf = &f; }
+    check(h && !h->valid && h->generator == "sine + fixed", "measure = on_write: no value before the first measurement");
+    check(cfgf && cfgf->valid && cfgf->value == 42 && cfgf->generator == "registers", "a field without a generator shows its registers decoded");
+    check(d[2].fields.empty(), "a scripted device has no fields");
+
+    a.enableHistory(5000, 200);
+    RunLimits l;
+    l.stopOnIdle = false;
+    l.maxCycles = 60000;
+    a.run(l);
+    d = a.deviceStatus();
+    int64_t rx0 = 0, rx4 = 0;
+    std::string err;
+    a.eval("rx[4]", rx4, err);
+    a.eval("rx[0]", rx0, err);
+    check(d[0].xfers > 4 && d[0].nacks == d[0].xfers / 4, "transactions and NACKs are counted (fault nack_every = 4)", std::to_string(d[0].xfers) + " / " + std::to_string(d[0].nacks));
+    check(d[0].last.valid && d[0].last.read && d[0].last.reg == 0x43 && d[0].last.addrLen == 1 && d[0].last.len == 2 && (!d[0].last.ack || (d[0].last.data == std::vector<uint8_t>{0x00, 0x14})),
+          "the last transaction: read, register 0x43, 2 bytes, the bytes returned (10 / 0.5 = 20 = 0x0014)");
+    check(d[1].xfers == 1 && !d[1].last.read && d[1].last.addrLen == 0 && d[1].last.data == std::vector<uint8_t>{0x00}, "a write without a register address: the byte written");
+    check(d[2].last.data == std::vector<uint8_t>{0x77} && rx4 == 0x77 && d[2].last.at <= a.now(), "a scripted device: the byte it returned, the time it finished");
+    check(d[0].last.ack ? (d[0].last.start == 0x43 && d[0].last.touched == std::vector<std::string>{"gx"}) : d[0].last.touched.empty(),
+          "the fields a read touched (none on a NACK)");
+    check(d[1].last.touched.empty() && d[1].last.start == 0x00, "a write without an address only sets the pointer: no field");
+    check(d[2].last.touched.empty() && d[2].last.start == 0x01, "a scripted device: no fields, start = the register sent");
+    for (auto& f : d[1].fields) if (f.name == "h") h = &f;
+    const uint64_t imuAt60k = d[0].xfers;
+    const Cycle lastAt60k = d[0].last.at;
+    check(h && !h->valid, "...still no humidity 60000 cycles after the command (it takes 100000)");
+    l.maxCycles = 80000;
+    a.run(l);
+    d = a.deviceStatus();
+    for (auto& f : d[1].fields) if (f.name == "h") h = &f;
+    check(h && h->valid && std::fabs(h->value - 50) < 1e-9, "...and 50 %RH once the measurement is done");
+    check(a.rewindTo(60000), "wind back to cycle 60000");
+    d = a.deviceStatus();
+    for (auto& f : d[1].fields) if (f.name == "h") h = &f;
+    check(d[0].xfers == imuAt60k && d[0].last.at == lastAt60k && h && !h->valid, "after a rewind the counts, the last transaction and the values are those of that moment");
+}
+
+// virtualDeviceTouched: which fields a transaction touches (the rows an ISA Top card flashes), worked out from the state before it.
+static void t_device_touched() {
+    section("device status: the fields a transaction touches");
+    DeviceSpec sp;
+    sp.name = "t";
+    sp.addr = 0x40;
+    std::string e;
+    auto key = [&](const char* k, const char* v) { sp.keys[k].push_back(v); };
+    key("field a", "0x00 u16be");
+    key("field b", "0x02 u16be");
+    key("field c", "0x04 u8");
+    key("gen a", "fixed value=1");
+    key("gen b", "fixed value=2");
+    std::unique_ptr<I2cDevice> dev = makeVirtualDevice(sp, e);
+    if (!dev) { check(false, "the device builds", e); return; }
+    std::vector<int64_t> st;
+    dev->init(st);
+    uint32_t start = 99;
+    check(virtualDeviceTouched(*dev, st, true, 0x01, 1, 2, &start) == std::vector<std::string>{"a", "b"} && start == 0x01, "a read from 0x01, 2 bytes: a (its low byte) and b");
+    check(virtualDeviceTouched(*dev, st, true, 0x04, 1, 1, &start) == std::vector<std::string>{"c"}, "a field without a generator is touched by a read too");
+    dev->write(0, 0, std::vector<uint8_t>{0x02}, st, 0);                                  // the pointer -> 0x02
+    check(virtualDeviceTouched(*dev, st, true, 0, 0, 4, &start) == std::vector<std::string>{"b", "c"} && start == 0x02, "addrlen = 0: from the register pointer");
+    check(virtualDeviceTouched(*dev, st, false, 0x00, 0, 1, &start).empty(), "a write without an address sets the pointer: no field");
+    check(virtualDeviceTouched(*dev, st, false, 0x04, 1, 1, &start) == std::vector<std::string>{"c"} && virtualDeviceTouched(*dev, st, false, 0x00, 1, 1, &start).empty(),
+          "a write touches a field without a generator only (a generated one still reads as generated)");
+    sp.keys["autoinc"].push_back("false");
+    std::unique_ptr<I2cDevice> fixedPtr = makeVirtualDevice(sp, e);
+    std::vector<int64_t> s2;
+    fixedPtr->init(s2);
+    check(virtualDeviceTouched(*fixedPtr, s2, true, 0x01, 1, 4, &start) == std::vector<std::string>{"a"}, "autoinc = false: only the first register");
+}
+
+static void t_virtual_device() {
+    section("virtual I2C module (kind = virtual): registers, pointer, generators, measurement, faults");
+    {
+        auto d = vdev("init 0x10 = 0x11 0x12 0x13\ndefault = 0x5A\n");
+        std::vector<int64_t> st; d->init(st);
+        check(rd(*d, st, 0x10, 0) == 0x11 && rd(*d, st, 0x12, 0) == 0x13 && rd(*d, st, 0x99, 0) == 0x5A, "init gives consecutive registers, default the rest");
+        check(wr(*d, st, 0x20, 0x55, 0) && rd(*d, st, 0x20, 0) == 0x55 && wr(*d, st, 0x10, 0x01, 0) && rd(*d, st, 0x10, 0) == 0x01, "a write is read back (scripted ignores writes; virtual does not)");
+        check(rdn(*d, st, 0x10, 3, 0) == std::vector<int>({0x01, 0x12, 0x13}), "a multi-byte read walks consecutive registers (autoinc)");
+        check(wr(*d, st, 0, 0x11, 0, 0) && rd(*d, st, 0, 0, 0) == 0x12 && rd(*d, st, 0, 0, 0) == 0x13, "a write without register address sets the pointer; reads without one continue from it");
+        auto n = vdev("init 0x10 = 1 2 3\nautoinc = false\n");
+        std::vector<int64_t> s2; n->init(s2);
+        check(rdn(*n, s2, 0x10, 3, 0) == std::vector<int>({1, 1, 1}), "autoinc = false: every byte of a read comes from the same register");
+    }
+    {
+        auto d = vdev("init 0x40 = 0xF0 0x03\nreadonly 0x40 = 0xF0\nw1c 0x41 = 0x01\nreadonly 0x41 = 0xFE\n");   // a status register: bit 0 w1c, the rest read-only
+        std::vector<int64_t> st; d->init(st);
+        wr(*d, st, 0x40, 0x0F, 0);
+        wr(*d, st, 0x41, 0x01, 0);
+        check(rd(*d, st, 0x40, 0) == 0xFF && rd(*d, st, 0x41, 0) == 0x02, "readonly bits keep their value; a 1 written to a w1c bit clears it",
+              std::to_string(rd(*d, st, 0x40, 0)) + " " + std::to_string(rd(*d, st, 0x41, 0)));
+    }
+    {
+        auto d = vdev("field t = 0x50 s16be scale=0.5 unit=C\ngen t = fixed value=10\nfield r = 0x60 u8\ngen r = ramp from=0 to=200 time=1000\n"
+                      "field s = 0x61 u8\ngen s = sine center=100 amp=50 period=400\nfield tb = 0x62 u8\ngen tb = table 0:10, 100:20\n"
+                      "field ts = 0x63 u8\ngen ts = table 0:10, 100:20 step\nfield rr = 0x64 u8\ngen rr = ramp from=0 to=100 time=100 repeat\n");
+        std::vector<int64_t> st; d->init(st);
+        check(rdn(*d, st, 0x50, 2, 0) == std::vector<int>({0x00, 0x14}), "fixed 10 with scale 0.5 is raw 20, high byte first (s16be)");
+        check(rd(*d, st, 0x60, 500) == 100 && rd(*d, st, 0x60, 5000) == 200, "ramp: half way at half the time, then holds the end value");
+        check(rd(*d, st, 0x61, 100) == 150 && rd(*d, st, 0x61, 300) == 50, "sine: a quarter period is the top, three quarters the bottom");
+        check(rd(*d, st, 0x62, 50) == 15 && rd(*d, st, 0x62, 500) == 20 && rd(*d, st, 0x63, 50) == 10, "table: linear between points, last value after the end, step holds");
+        check(rd(*d, st, 0x64, 150) == 50, "ramp repeat starts over");
+    }
+    {
+        const std::string env = "field n = 0x10 u8\ngen n = fixed value=100 + noise amp=5\nfield q = 0x11 u8\ngen q = random min=40 max=60 every=read\n";
+        auto a = vdev(env + "seed = 7\n"), b = vdev(env + "seed = 7\n"), c = vdev(env + "seed = 8\n");
+        std::vector<int64_t> sa, sb, sc; a->init(sa); b->init(sb); c->init(sc);
+        bool inRange = true, same = true, differs = false, varies = false;
+        int first = -1, prevQ = -1, qChanges = 0;
+        for (Cycle t = 0; t < 200; t++) {
+            const int x = rd(*a, sa, 0x10, t), y = rd(*b, sb, 0x10, t), z = rd(*c, sc, 0x10, t);
+            const int q = rd(*a, sa, 0x11, 5), q2 = rd(*b, sb, 0x11, 5);
+            inRange = inRange && x >= 95 && x <= 105 && q >= 40 && q <= 60;
+            same = same && x == y && q == q2;
+            differs = differs || x != z;
+            if (first < 0) first = x; else varies = varies || x != first;
+            if (prevQ >= 0 && q != prevQ) qChanges++;
+            prevQ = q;
+        }
+        check(inRange, "noise stays within +-amp; random stays within min..max");
+        check(same, "the same seed gives the same values (a run is repeatable)");
+        check(differs && varies, "another seed gives other values; noise changes from sample to sample");
+        check(qChanges > 50, "random every=read gives a new value at each read even at the same time", std::to_string(qChanges));
+    }
+    {
+        auto d = vdev("field v = 0x10 u8\ngen v = fixed value=42\nmeasure = on_write 0x2C delay=1000 ready=0x00:7\n");
+        std::vector<int64_t> st; d->init(st);
+        check(rd(*d, st, 0x10, 0) == 0 && rd(*d, st, 0x00, 0) == 0, "on_write: before the first command there is no sample and ready is 0");
+        wr(*d, st, 0x2C, 0x06, 100);
+        check(rd(*d, st, 0x00, 500) == 0 && rd(*d, st, 0x10, 500) == 0, "while measuring: ready 0, no value yet");
+        check(rd(*d, st, 0x00, 1200) == 0x80 && rd(*d, st, 0x10, 1200) == 42, "after the delay: ready bit 7 set and the value is there");
+        wr(*d, st, 0x2C, 0x06, 2000);
+        check(rd(*d, st, 0x00, 2100) == 0 && rd(*d, st, 0x10, 2100) == 42, "a new command clears ready; the previous value stays readable");
+        auto c = vdev("field v = 0x10 u8\ngen v = fixed value=1\nmeasure = continuous period=100 ready=0x3A:0\n");
+        std::vector<int64_t> s2; c->init(s2);
+        check(rd(*c, s2, 0x3A, 50) == 1 && rd(*c, s2, 0x3A, 60) == 0 && rd(*c, s2, 0x3A, 150) == 1, "continuous: ready is set by each new sample and cleared by reading it");
+    }
+    {
+        auto d = vdev("init 0 = 7\nfault nack_every = 3\n");
+        std::vector<int64_t> st; d->init(st);
+        const int a = rd(*d, st, 0, 0), b = rd(*d, st, 0, 0), c = rd(*d, st, 0, 0), e = rd(*d, st, 0, 0);
+        check(a == 7 && b == 7 && c == -1 && e == 7, "fault nack_every = 3: every third transaction is not acknowledged");
+        auto s = vdev("field v = 0x10 u16be\ngen v = ramp from=0 to=1000 time=1000\nfault stuck = v after=100\nfault jump = v at=200 value=85 for=50\n");
+        std::vector<int64_t> s2; s->init(s2);
+        check(s16(rdn(*s, s2, 0x10, 2, 50)) == 50 && s16(rdn(*s, s2, 0x10, 2, 500)) == 100, "fault stuck: the value freezes at its value of the given cycle");
+        check(s16(rdn(*s, s2, 0x10, 2, 220)) == 85 && s16(rdn(*s, s2, 0x10, 2, 260)) == 100, "fault jump: the given value for the given cycles");
+    }
+    {
+        auto d = vdev("field v = 0x10 u8\ngen v = fixed value=300\n");
+        std::vector<int64_t> st; d->init(st);
+        check(rd(*d, st, 0x10, 0) == 255, "a value outside the format is clamped");
+        DeviceSpec ds;
+        ds.keys["field v"] = {"0x10 u8"};
+        ds.keys["gen v"] = {"fixed value=300"};
+        check(virtualDeviceWarnings(ds).size() == 1, "...and the description gets a warning for it");
+    }
+    {
+        const char* bad[][2] = {{"bogus = 1\n", "unknown key"}, {"gen x = fixed value=1\n", "no field 'x'"}, {"field a = 0x10 f32\n", "unknown format"},
+                                {"field a = 0x10 u16be\nfield b = 0x11 u8\n", "overlaps"}, {"measure = sometimes\n", "continuous or on_write"},
+                                {"field a = 0 u8\ngen a = sine amp=1 period=0\n", "period must be > 0"}, {"field a = 0 u8\ngen a = random min=5 max=1\n", "min must not be above max"},
+                                {"field a = 0 u8\ngen a = wobble\n", "unknown generator"}, {"fault stuck = nosuch after=1\n", "field name"}};
+        bool all = true;
+        for (auto& b : bad) {
+            std::string e;
+            auto d = vdev(b[0], &e);
+            if (d || e.find(b[1]) == std::string::npos) { all = false; std::printf("        '%s' -> '%s'\n", b[0], e.c_str()); }
+        }
+        check(all, "mistakes in the description are refused with a message that names them");
+    }
+    {   // end to end: Peri reads a generated field; a rewind replays the same values
+        const std::string env = std::string(kEnvCsr) + "[device g]\nkind = virtual\naddr = 0x68\nfield gx = 0x43 s16be\ngen gx = sine center=0 amp=1000 period=50000 + noise amp=20\n"
+                                "field h = 0x45 u8\ngen h = random min=40 max=60 every=read\nseed = 3\n";
+        Fx f(".peri\nl: EXEC_XFER READ dev=0, len=3, ptr=0, ext=[0x43]\n JMP l\n", env);
+        if (!f.good()) { check(false, "virtual device in an environment file"); return; }
+        RunLimits l; l.maxCycles = 30000; l.stopOnIdle = false;
+        f.sim->run(l);
+        const Snapshot snap = f.sim->snapshot();
+        l.maxCycles = 40000;
+        f.sim->run(l);
+        const int64_t a = ev(*f.sim, "rx[0..2]");
+        f.sim->restore(snap);
+        f.sim->run(l);
+        const int64_t b = ev(*f.sim, "rx[0..2]");
+        check(a == b && a != 0, "Peri reads the generated values; after a restore the same run gives the same bytes (the state is in the snapshot)", std::to_string(a) + " / " + std::to_string(b));
+    }
+}
+
 int main() {
     std::printf("AssemblyCore simulator tests\n");
     t_alu();
@@ -1209,6 +2075,11 @@ int main() {
     t_slot();
     t_same_cycle();
     t_timing();
+    t_eeprom();
+    t_fetch_timing();
+    t_frontend();
+    t_alu_writes();
+    t_verify_eeprom();
     t_peri_units();
     t_main_units();
     t_debug();
@@ -1219,6 +2090,9 @@ int main() {
     t_region_size();
     t_inject_now();
     t_extensions();
+    t_virtual_device();
+    t_device_status();
+    t_device_touched();
     t_scenario();
     t_params();
     std::printf("\n%s  %d passed, %d failed\n", g_fail ? "FAILED" : "OK    ", g_pass, g_fail);

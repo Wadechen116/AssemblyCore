@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "asmcore/asmcore.h"
+#include "asmcore/sim_params.h"
 #include "fs.h"
 #include "project.h"
 #include "signal.h"
@@ -29,6 +30,10 @@ struct BuildInput {
     std::shared_ptr<IFileSystem> fs;
     asmcore::Options options;
     std::string profilePath;
+    // The simulator's hardware parameters. The ones that are fields of the cycle model (latency.*, clock.cpu_hz, clock.i2c_hz) are written over
+    // the profile's before assembling, and the ones that decide how an instruction is fetched (fetch.*, frontend.*, ...) give the fetch time that
+    // the WCET adds: the build counts with the numbers the simulator runs with.
+    asmcore::SimParams params;
     std::string prefix;                                     // output path prefix (absolute)
     uint64_t revision = 0;                                  // the workspace revision this was taken at
 };
@@ -62,6 +67,11 @@ public:
 
     // ---- builds
     BuildInput snapshot() const;
+    // The hardware parameters the next builds are made with (BuildInput::params). Whoever owns the parameters (the Debugger) keeps this up to date.
+    // buildParamsChanged fires only when a value a build depends on changed (the cycle model, the fetching): the others do not change what it gives. The revision
+    // does not move: no text was edited.
+    void setBuildParams(const asmcore::SimParams& p);
+    const asmcore::SimParams& buildParams() const { return buildParams_; }
     uint64_t revision() const { return revision_; }
 
     std::shared_ptr<IFileSystem> fileSystem() const { return fs_; }
@@ -70,12 +80,14 @@ public:
     Signal<const std::string&> documentOpened;
     Signal<const std::string&> documentClosed;
     Signal<> projectChanged;
+    Signal<> buildParamsChanged;                             // the cycle model of the builds changed (setBuildParams)
 
 private:
     std::shared_ptr<IFileSystem> fs_;
     Project project_;
     std::map<std::string, Document> docs_;
     uint64_t revision_ = 0;
+    asmcore::SimParams buildParams_;
 };
 
 }  // namespace acide
