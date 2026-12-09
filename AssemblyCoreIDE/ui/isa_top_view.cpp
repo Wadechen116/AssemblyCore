@@ -763,7 +763,7 @@ void IsaTopView::refreshCards(const SimView* view) {
         auto s = sensorOf_.find(d.name);
         c.sensor = s != sensorOf_.end() ? s->second : QCoreApplication::translate("IsaTopView", "no sensor definition").toStdString();
         if (!live) c.last = "-";
-        else if (!d.last.valid) c.last = QCoreApplication::translate("IsaTopView", "no transaction yet").toStdString();
+        else if (!d.last.valid) c.last = QCoreApplication::translate("IsaTopView", "no XFER yet").toStdString();
         else {
             c.last = d.last.read ? "R " : "W ";
             c.last += d.last.addrLen > 0 ? hexOf(d.last.reg, d.last.addrLen > 1 ? 4 : 2) : (d.last.read ? "ptr " + hexOf(d.last.start, 2) : std::string("ptr"));
@@ -785,7 +785,7 @@ void IsaTopView::refreshCards(const SimView* view) {
             c.fields.push_back({f.name, v});
             c.tip += "\n  " + f.name + " = " + v + "   (" + f.generator + ")";
         }
-        c.stats = live ? QCoreApplication::translate("IsaTopView", "transactions %1   NACK %2").arg((qulonglong)d.xfers).arg((qulonglong)d.nacks).toStdString()
+        c.stats = live ? QCoreApplication::translate("IsaTopView", "XFER %1   NACK %2").arg((qulonglong)d.xfers).arg((qulonglong)d.nacks).toStdString()
                        : QCoreApplication::translate("IsaTopView", "start debugging (F5) for values").toStdString();
         if (d.last.valid) c.stats += "   @" + std::to_string((unsigned long long)d.last.at);
         c.tip += "\n" + QCoreApplication::translate("IsaTopView", "Click: show it in the Hardware Designer").toStdString();

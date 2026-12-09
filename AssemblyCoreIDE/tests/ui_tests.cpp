@@ -2562,12 +2562,12 @@ private slots:
         r.f.ws.setText(envPath, env0);
         QVERIFY(r.until([&] { return !view->cardsStale(); }));
         // a rewind: the cards of that moment
-        // (sample 20 first talks to the MPU6050 near cycle 2400: at 1000 its card has no transaction yet)
+        // (sample 20 first talks to the MPU6050 near cycle 2400: at 1000 its card has no XFER yet)
         r.f.dbg.runToCycle(1000);
         QVERIFY(r.until([&] { return r.f.dbg.session().view() && r.f.dbg.session().view()->cycle == 1000 && !r.f.dbg.running(); }, 15000));
         QVERIFY(r.until([&] { return view->deviceCards().size() == 3; }));
         const std::string before = view->cardText("mpu6050");
-        QVERIFY2(QString::fromStdString(before).contains("no transaction yet"), before.c_str());
+        QVERIFY2(QString::fromStdString(before).contains("no XFER yet"), before.c_str());
         r.f.dbg.runToCycle(300000);
         QVERIFY(r.until([&] { return r.f.dbg.session().view() && r.f.dbg.session().view()->cycle >= 300000 && !r.f.dbg.running(); }, 15000));
         QVERIFY2(r.until([&] { return view->cardText("mpu6050") != before; }), (before + " / " + std::to_string(r.f.dbg.session().view()->cycle)).c_str());

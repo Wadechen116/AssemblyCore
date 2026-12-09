@@ -1933,20 +1933,12 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <translation>沒有 sensor 定義</translation>
     </message>
     <message>
-        <source>no transaction yet</source>
-        <translation>尚無交易</translation>
-    </message>
-    <message>
         <source>What a read in this cycle would give (before it becomes register bytes):</source>
         <translation>如果在這個週期讀取，會得到的值（換成暫存器 byte 之前）：</translation>
     </message>
     <message>
         <source>- (not measured yet)</source>
         <translation>-（尚未量測）</translation>
-    </message>
-    <message>
-        <source>transactions %1   NACK %2</source>
-        <translation>交易 %1   NACK %2</translation>
     </message>
     <message>
         <source>Click: show it in the Hardware Designer</source>
@@ -1959,6 +1951,14 @@ Double click on the time line: wind the simulator back to that cycle (what is la
     <message>
         <source>start debugging (F5) for values</source>
         <translation>開始 Debug（F5）後顯示數值</translation>
+    </message>
+    <message>
+        <source>no XFER yet</source>
+        <translation>尚無 XFER</translation>
+    </message>
+    <message>
+        <source>XFER %1   NACK %2</source>
+        <translation>XFER %1 次   NACK %2</translation>
     </message>
 </context>
 <context>
