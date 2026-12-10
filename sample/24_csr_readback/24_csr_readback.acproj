@@ -1,0 +1,9 @@
+# AssemblyCoreIDE project
+name = 24_csr_readback
+source = csr_readback.asm
+include_dir = ../common
+scenario = csr_readback.scn
+call_model = inline
+dataflow = warn
+output_dir = out_sample24
+sample_expect = ok
