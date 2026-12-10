@@ -309,6 +309,13 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 情境檔不比對精確值，檢查兩輪的 service 順序、結果槽與 CSR 的原始值在產生器範圍內、`slot.overrun == 0`、`peri.error == 0`。
 * 程式碼與工具沒有改；`check_samples.py` 自動掃到（8 項全過）。
 
+### 2.29 範例 23：ISA Top 每個時序方塊都會動（2026-12-10）
+
+* `sample/23_timing_watch`：範例 21 的三顆 sensor，加上畫面時序（`[timing]` 一幀 20,000 週期、消隱 4,000）、Main Timer（`MAIN_TPER`、`MAIN_CTRL`）與 PGL 提交流程：Main 收到結果 → 設 `PGL_PENDING`（`set:pgl_pending`）→ Main Timer → 等 `PGL_COMMIT_ELIGIBLE` → 一次提交四個值（`.wcet commit_write`，22 週期）→ 清 `PGL_PENDING` 與 `FRAME_END_EVT`（`clr:pgl_pending`、`frame_end_clear`）→ 等下一幀。Frame Timing、Main Timer、Main Status Flag 的列都會動；只有 `wcet_pgl`、`wcet_ae`（固定參數）與 Main Timer 的 `period` 不動。
+* `timing_watch.simparams`：`fetch.source = frontend`（經 EEPROM 抓指令一條約 7,000 週期，提交會落到 4,000 週期的視窗外）、`frame.wcet_pgl = 22`。
+* `check_samples.py` 跑情境時改為套用專案的 `.simparams`（`--params`，和 IDE 一致）；範例 14、17、21 結果不變。
+* 範例 22（CH341，2.28）在分支 `feature/ch341-live-relay`，這個分支從 master 開，所以目前範圍寫成 01–21、23。
+
 ## 3. 後續計畫與未完成項目
 
 ### 3.1 等硬體答覆（阻塞模擬結果的可信度）

@@ -1,0 +1,12 @@
+# AssemblyCoreIDE project
+name = 23_timing_watch
+source = board.gen.inc
+source = timing_watch.asm
+hardware = board.achw
+environment = board.gen.env.cfg
+scenario = timing_watch.scn
+simparams = timing_watch.simparams
+call_model = inline
+dataflow = warn
+output_dir = out_sample23
+sample_expect = ok

@@ -14,7 +14,7 @@ cli/             asmc（組譯）、asmsim（組譯並模擬）、asmdis（反�
                  gen_sim_params_doc（產生 docs/SIM_PARAMS.md）；只有這裡碰檔案系統
 tests/           核心測試：組譯器、模擬器、反組譯器、解碼交叉比對、硬體描述、積木
 examples/        早期的範例原始碼（IMU 陀螺儀流程、CALL/RET 兩種模型）
-sample/          範例專案 01–21（各附說明；build_samples.py 建置、check_samples.py 檢查），索引見 sample/README.md
+sample/          範例專案 01–21、23（各附說明；build_samples.py 建置、check_samples.py 檢查），索引見 sample/README.md
 lib/sensors/     sensor 範例定義（MPU6050、TMP102、HDC1080：<名稱>.achw + <名稱>.inc），硬體設計器可匯入；說明見 lib/sensors/README.md
 conformance/     一致性測試套件：第 1 層（編碼）十支、第 2 層（行為）五支、第 3 層（時間量測）八支程式、第 4 層（錯誤偵測）四十八份故意寫壞的映像，附預期結果，拿去 RTL 模擬確認硬體與工具一致（給硬體團隊的說明：`HW_TEAM_GUIDE.md`／`.pdf`；設計說明見其 README）
 profiles/        目標 profile 範本（資料表深度、延遲、版面、softret 保留位置）
