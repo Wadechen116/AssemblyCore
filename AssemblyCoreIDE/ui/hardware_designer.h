@@ -13,6 +13,7 @@
 #include "app_context.h"
 #include "document_tab.h"
 #include "hardware_link.h"
+#include "live_relay.h"
 #include "asmcore/hardware.h"
 
 class QComboBox;
@@ -67,6 +68,11 @@ public:
     QString addConnection();
     QString testConnection(int row);
     QString lastTestResult() const;
+    // [Scan] (W-9e): every address of a connection's bus (live_relay.h scanConnection); the result table lists what answered and the sensor
+    // whose identity matches. assignScanned makes a simulated device answer from that address of the scanned connection (source live).
+    QString scanConnection(int row);
+    const std::vector<ScanHit>& lastScan() const { return scanHits_; }
+    bool assignScanned(int addr, const std::string& device);
     void flush();                                   // apply a pending edit now (tests, save)
 
 private slots:
@@ -164,6 +170,10 @@ private:
     // device data sources
     QTableWidget *srcConns_ = nullptr, *srcDevs_ = nullptr;
     QLabel* srcTest_ = nullptr;
+    QTableWidget* srcScan_ = nullptr;
+    std::vector<ScanHit> scanHits_;
+    std::string scanConn_;                         // the connection last scanned
+    void showScan();
     // raw
     QPlainTextEdit* rText_ = nullptr;
     // target profile

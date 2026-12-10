@@ -5061,6 +5061,64 @@ fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</trans
         <source>ask the real sensor again</source>
         <translation>重新讀寫真實 sensor</translation>
     </message>
+    <message>
+        <source> -- a CH341 cannot see a NACK: an address counts when registers 0x00/0x01 do not both read 0xFF, or when a sensor&apos;s identity matches; a device whose registers read 0xFF there is missed</source>
+        <translation>。CH341 收不到 NACK：暫存器 0x00／0x01 不是都讀到 0xFF，或 sensor 的識別碼相符，才算有裝置；那兩個暫存器剛好讀到 0xFF 的裝置會漏掉</translation>
+    </message>
+    <message>
+        <source>%1 (identity matches)</source>
+        <translation>%1（識別碼相符）</translation>
+    </message>
+    <message>
+        <source>ACK</source>
+        <translation>ACK</translation>
+    </message>
+    <message>
+        <source>ACK, %1</source>
+        <translation>ACK，%1</translation>
+    </message>
+    <message>
+        <source>Device %1 now answers from %2 on connection %3</source>
+        <translation>裝置 %1 改由連線 %3 上的 %2 回答</translation>
+    </message>
+    <message>
+        <source>Looks like</source>
+        <translation>可能是</translation>
+    </message>
+    <message>
+        <source>Read</source>
+        <translation>讀到的值</translation>
+    </message>
+    <message>
+        <source>Scan of connection %1 (%2 #%3) failed: %4</source>
+        <translation>掃描連線 %1（%2 #%3）失敗：%4</translation>
+    </message>
+    <message>
+        <source>Scan the bus</source>
+        <translation>掃描匯流排</translation>
+    </message>
+    <message>
+        <source>Tries every address 0x08..0x77 of the selected connection and reads the identity register of each sensor definition; only register pointers are written</source>
+        <translation>逐一試選定連線上的位址 0x08～0x77，並讀每個 sensor 定義的識別暫存器；只寫暫存器指標，不寫資料</translation>
+    </message>
+    <message>
+        <source>Use for device</source>
+        <translation>指定給裝置</translation>
+    </message>
+    <message>
+        <source>the address of device %1</source>
+        <translation>裝置 %1 的位址</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>不明</translation>
+    </message>
+    <message numerus="yes">
+        <source>Connection %1 (%2 #%3): %n address(es) answered</source>
+        <translation>
+            <numerusform>連線 %1（%2 #%3）：%n 個位址有回應</numerusform>
+        </translation>
+    </message>
 </context>
 <context>
     <name>acide::MainWindow</name>

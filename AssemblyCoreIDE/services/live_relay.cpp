@@ -2,6 +2,7 @@
 #include "live_relay.h"
 
 #include <algorithm>
+#include <set>
 #include <cstdio>
 
 #ifdef _WIN32
@@ -547,6 +548,64 @@ void LiveRelay::install(asmcore::sim::Extensions& ext, std::map<std::string, std
         return std::unique_ptr<I2cDevice>(dev.release());
     });
     for (const Device& d : devs_) kinds[d.device] = "live";
+}
+
+std::vector<ScanProbe> scanProbesOf(const asmcore::Hardware& hw) {
+    std::vector<ScanProbe> v;
+    for (const asmcore::HwSensor& s : hw.sensors) {
+        if (s.idReg < 0 || s.idReg > 0xFF || s.idValue < 0) continue;
+        ScanProbe p;
+        p.sensor = s.name;
+        p.addr = s.addr;
+        p.reg = s.idReg;
+        p.value = s.idValue;
+        v.push_back(p);
+    }
+    return v;
+}
+
+std::string scanConnection(const asmcore::HwConnection& c, int index, const std::vector<ScanProbe>& probes, std::vector<ScanHit>& out,
+                           std::function<bool(int)> progress) {
+    out.clear();
+    std::shared_ptr<I2cLink> l = acquireLink(c, index);
+    if (!l) return "connection type '" + c.type + "' is not supported";
+    std::string err;
+    const bool wasOpen = l->isOpen();
+    if (!wasOpen && !l->open(err)) return err;
+    l->setSpeed(c.speed);
+    struct Close { std::shared_ptr<I2cLink> l; bool was; ~Close() { if (!was) l->close(); } } closer{l, wasOpen};
+    const bool nack = l->reportsNack();
+    std::map<int, ScanHit> found;
+    for (int a = 0x08; a <= 0x77; a++) {
+        if (progress && !progress(a)) break;
+        std::vector<uint8_t> rd;
+        bool ack = true;
+        if (!l->xfer(a, {0x00}, nack ? 1 : 2, rd, ack, err)) return "address 0x" + hex2(a) + ": " + err;
+        const bool there = nack ? ack : std::any_of(rd.begin(), rd.end(), [](uint8_t b) { return b != 0xFF; });
+        if (!there) continue;
+        ScanHit h;
+        h.addr = a;
+        h.byAck = nack;
+        h.bytes = rd;
+        found[a] = h;
+    }
+    for (const ScanProbe& p : probes) {                        // identities: at every address found, and at the sensor's own address
+        std::set<int> at;
+        for (const auto& f : found) at.insert(f.first);
+        if (p.addr >= 0x08 && p.addr <= 0x77) at.insert(p.addr);
+        for (int a : at) {
+            std::vector<uint8_t> rd;
+            bool ack = true;
+            if (!l->xfer(a, {(uint8_t)p.reg}, 1, rd, ack, err)) return "address 0x" + hex2(a) + ": " + err;
+            if (!ack || rd.empty() || rd[0] != (uint8_t)p.value) continue;
+            ScanHit& h = found[a];
+            h.addr = a;
+            h.byAck = nack;
+            h.matches.push_back(p.sensor);
+        }
+    }
+    for (auto& f : found) out.push_back(f.second);
+    return std::string();
 }
 
 std::string testLinkRead(const asmcore::HwConnection& c, int index, int addr7, int reg, int len, std::vector<uint8_t>& out) {

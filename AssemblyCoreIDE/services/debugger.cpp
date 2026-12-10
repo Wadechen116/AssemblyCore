@@ -89,7 +89,13 @@ bool Debugger::start(std::string& why) {
             if (recordLive()) {
                 char stamp[32];
                 const std::time_t t = std::time(nullptr);
-                std::strftime(stamp, sizeof stamp, "%Y%m%d_%H%M%S", std::localtime(&t));
+                std::tm tm{};
+#ifdef _WIN32
+                localtime_s(&tm, &t);
+#else
+                localtime_r(&t, &tm);
+#endif
+                std::strftime(stamp, sizeof stamp, "%Y%m%d_%H%M%S", &tm);
                 const std::string name = pr.name.empty() ? std::string("session") : pr.name;
                 recordPath_ = joinPath(pr.absolute(pr.outputDir.empty() ? std::string("out") : pr.outputDir), name + "_" + stamp + ".rec");
             }

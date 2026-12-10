@@ -2572,6 +2572,24 @@ private slots:
         QVERIFY2(d->lastTestResult().contains("register 0x75 reads 0x68") && d->lastTestResult().contains("OK"), qPrintable(d->lastTestResult()));
         // debugging at full speed: Peri's transactions go to the link; the card is the real sensor's
         QVERIFY(fake && fake->log.size() == 1 && fake->log[0] == "R 68 75 /1" && !fake->isOpen());     // (the test read opened and closed the adapter)
+        // [Scan the bus] (W-9e): 0x68 answers and its identity is an MPU6050's; a second MPU6050 at 0x69 is used for the device
+        fake->regs[0x69] = fake->regs[0x68];
+        QTest::mouseClick(d->findChild<QPushButton*>("hwScanBus"), Qt::LeftButton);
+        auto* scan = d->findChild<QTableWidget*>("hwScanResults");
+        QVERIFY2(scan && scan->isVisible() && scan->rowCount() == 2 && d->lastTestResult().contains("2 address(es) answered") && d->lastTestResult().contains("cannot see a NACK"),
+                 qPrintable(d->lastTestResult()));
+        QCOMPARE(scan->item(0, 0)->text(), QString("0x68"));
+        QVERIFY2(scan->item(0, 2)->text().contains("MPU6050 (identity matches)") && scan->item(0, 2)->text().contains("the address of device mpu6050"), qPrintable(scan->item(0, 2)->text()));
+        auto* use68 = d->findChild<QComboBox*>("hwScanUse_68");
+        auto* use69 = d->findChild<QComboBox*>("hwScanUse_69");
+        QVERIFY(use68 && use69 && use68->currentData().toString() == "mpu6050" && use69->currentText() == "-");    // (already relayed at 0x68)
+        use69->setCurrentIndex(use69->findData("mpu6050"));
+        d->flush();
+        QVERIFY(d->model().dataSources.size() == 1 && d->model().dataSources[0].addr == 0x69 && d->model().dataSources[0].connection == "bench");
+        QVERIFY(d->assignScanned(0x68, "mpu6050"));
+        d->flush();
+        QCOMPARE(d->model().dataSources[0].addr, -1);                   // its own address again
+        fake->regs.erase(0x69);
         fake->log.clear();
         std::string err;
         r.f.dbg.simParams().set("sim.speed", "0", err);

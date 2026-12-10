@@ -1286,6 +1286,45 @@ static void t_live_relay() {
                   relay->recordedOf("imu", 2)[1].reg == 0x43, "on_mismatch = live: the sensor answers from there on, the rest of the recording is replaced by what it says now",
                   fake->log.size() > sent ? fake->log[sent] : "");
     }
+    {   // scanning a connection (W-9e)
+        Hardware sh;
+        std::vector<std::string> se;
+        parseHardware("[hardware]\nname = t\n[sensor MPU6050]\naddr = 0x68\nid = 0x75:0x68\n[sensor BMX]\naddr = 0x77\nid = 0x0F:0xBC\n[sensor NOID]\naddr = 0x40\n"
+                      "[connection bench]\ntype = ch341\n", sh, se);
+        const std::vector<ScanProbe> probes = scanProbesOf(sh);
+        check(probes.size() == 2 && probes[0].sensor == "MPU6050" && probes[0].reg == 0x75 && probes[0].value == 0x68 && probes[1].addr == 0x77,
+              "the probes: the sensor definitions that have an identity");
+        for (bool nack : {false, true}) {
+            setLinkMakerForTests([&](const HwConnection&, int) {
+                fake = std::make_shared<FakeLink>("CH341 #0", nack);
+                fake->regs[0x48][0x00] = 0x12;                                  // a sensor without an identity
+                fake->regs[0x48][0x01] = 0x34;
+                fake->regs[0x68][0x75] = 0x68;                                  // an MPU6050 (0x00 reads 0)
+                fake->regs[0x77][0x00] = 0xFF;                                  // reads 0xFF at 0x00 / 0x01: only its identity finds it (without NACK)
+                fake->regs[0x77][0x01] = 0xFF;
+                fake->regs[0x77][0x0F] = 0xBC;
+                return fake;
+            });
+            std::vector<ScanHit> hits;
+            const std::string err = scanConnection(sh.connections[0], 0, probes, hits);
+            std::string seen;
+            for (const ScanHit& h : hits) seen += std::to_string(h.addr) + (h.matches.empty() ? "" : "=" + h.matches[0]) + " ";
+            bool writes = false;
+            for (const std::string& l : fake->log) writes |= l.compare(0, 2, "W ") == 0;
+            check(err.empty() && hits.size() == 3 && hits[0].addr == 0x48 && hits[0].matches.empty() && hits[1].addr == 0x68 && hits[1].matches == std::vector<std::string>{"MPU6050"} &&
+                  hits[2].addr == 0x77 && hits[2].matches == std::vector<std::string>{"BMX"} && hits[0].byAck == nack && !writes && !fake->isOpen(),
+                  nack ? "a link that reports NACK: what acknowledges; identities name the sensors; nothing is written; closed again"
+                       : "a CH341 (no NACK): what does not read 0xFF, and the one found only by its identity", err + " | " + seen);
+            check(nack ? hits[0].bytes == std::vector<uint8_t>{0x12} : hits[0].bytes == std::vector<uint8_t>{0x12, 0x34}, "the bytes read at register 0x00 are kept");
+        }
+        std::vector<ScanHit> part;
+        int calls = 0;
+        scanConnection(sh.connections[0], 0, {}, part, [&](int a) { calls++; return a < 0x50; });
+        check(calls == 0x50 - 0x08 + 1 && part.size() == 1 && part[0].addr == 0x48, "progress can stop the scan; what was found so far is kept");
+        fake->failAfter = 0;
+        setLinkMakerForTests([&](const HwConnection&, int) { fake = std::make_shared<FakeLink>("CH341 #0", false); fake->failOpen = true; return fake; });
+        check(scanConnection(sh.connections[0], 0, probes, part).find("no CH341 #0") == 0, "an adapter that does not open: the scan says why");
+    }
     {   // a connection that does not open: Debugger::start asks; without an answer it does not start
         setLinkMakerForTests([&](const HwConnection&, int) {
             fake = std::make_shared<FakeLink>("CH341 #0", false);

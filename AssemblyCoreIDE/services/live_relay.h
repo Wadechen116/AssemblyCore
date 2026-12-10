@@ -135,6 +135,30 @@ private:
     uint64_t recRevision_ = 0;
 };
 
+// Scanning a connection for devices (docs/EDGE_SENSORS.md 10.3 step 3, W-9e). Every 7-bit address 0x08..0x77 is tried once:
+//   a link that reports NACK (reportsNack): a device is there when it acknowledges a 1-byte read of register 0x00;
+//   a CH341 (it cannot see a NACK, R-13): every read "succeeds" and nothing there reads 0xFF, so a device is there when the 2 bytes read from
+//   register 0x00 are not both 0xFF. This can miss a device whose registers 0x00..0x01 read 0xFF.
+// Then each identity of `probes` (a sensor definition's WHO_AM_I register and value) is read at every address found and at the sensor's own
+// address; a match names the sensor, and an address found only by its identity counts too. Only register pointers are written (no data).
+struct ScanProbe {
+    std::string sensor;                                // the [sensor] name
+    int addr = -1;                                     // its default address (-1 = none): tried even when nothing was found there
+    int reg = 0, value = 0;                            // identity register and the value it reads
+};
+struct ScanHit {
+    int addr = 0;
+    bool byAck = false;                                // found because it acknowledged (a link that reports NACK)
+    std::vector<uint8_t> bytes;                        // what registers 0x00, 0x01 read (empty on a NACK)
+    std::vector<std::string> matches;                  // sensors whose identity register reads their value here
+};
+// "" when the scan ran (hits in `out`, by address), otherwise why not (the adapter could not be opened, a USB error). `progress(addr)` is called
+// before each address; returning false stops the scan (what was found so far is kept).
+std::string scanConnection(const asmcore::HwConnection& c, int index, const std::vector<ScanProbe>& probes, std::vector<ScanHit>& out,
+                           std::function<bool(int addr)> progress = nullptr);
+// The identities of the description's sensor definitions (those that have one).
+std::vector<ScanProbe> scanProbesOf(const asmcore::Hardware& hw);
+
 // A test read through a connection for the Hardware Designer's [Test connection]: open, read `len` bytes from register `reg` of `addr7`, close.
 // "" when it worked (bytes in `out`), otherwise why not.
 std::string testLinkRead(const asmcore::HwConnection& c, int index, int addr7, int reg, int len, std::vector<uint8_t>& out);
