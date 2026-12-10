@@ -342,4 +342,4 @@ error 時代碼變成 E5xx 並使建置失敗）、`--no-warn W502`（可重複�
 - **W515 計時器流程**（`E_TIMER_START_FLOW`）：有宣告 `timer_start` 時，`BR.IF_TIMER_DONE`／`IF_TIMER_NOT_DONE` 之前每條路徑都必須寫過啟動位元（寫 1；`WRITE8` 或 `SET8`），且之後沒有 `timer_clear`。`timer_done = 0` 不代表計時器在跑。計時器應在等待迴圈**外**啟動一次。
 - **W516 Poll**（`E_POLL_ARM_PRODUCER`）：有宣告 `poll_arm` 時，`BR.IF_READY`／`IF_NOT_READY` 之前每條路徑都必須「arm → 一次成功的 `EXEC_XFER READ` 且寫入 `PERI_RX_BUF[0]`」，中間不可 `poll_clear`。
 - **W517 服務契約**：`EXEC_PUB` 的長度、Main handler 消耗的長度都必須等於 `len=N`。
-- **CSR 讀回**（`E_CSR_READBACK_SOURCE`）：`MAIN_CSR_DATA_BUF` 只能由 `READ8`／`READ_BUF` 寫（E202），讀未寫的位元組是 W502。若 profile 有選用的 `csr_buf_valid`（`csr_buf_valid = true`），模擬器會逐位元組記錄讀回是否完成，從沒完成的位元組 `MOV` 出來會 fault（`fault_csrbuf_invalid`）。
+- **CSR 讀回**（`E_CSR_READBACK_SOURCE`）：`MAIN_CSR_DATA_BUF` 只能由 `READ8`／`READ_BUF` 寫（E202），讀未寫的位元組是 W502。若 profile 有選用的 `csr_buf_valid`（`csr_buf_valid = true`），模擬器會逐位元組記錄讀回是否完成，從沒完成的位元組 `MOV` 出來會 fault（`fault_csrbuf_invalid`）。完整的讀回、比對、讀出加 1 寫回的寫法見範例 `sample/24_csr_readback`。

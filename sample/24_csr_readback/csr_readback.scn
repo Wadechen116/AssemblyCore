@@ -1,0 +1,9 @@
+; scenario for 24_csr_readback: run to the end and check what went through MAIN_CSR_DATA_BUF
+run until main.halted max 20000000
+expect scratch[8..9] == 1 :: the first read-back matched what WRITE_SP wrote
+expect scratch[10] == 0x5A :: READ8 brought AE_CTRL into the buffer
+expect scratch[4..5] == 5 :: five read-modify-write passes
+expect csr[0x120] == 0x39 :: CSR low byte after five +1 passes (0x1234 + 5)
+expect csr[0x121] == 0x12 :: CSR high byte unchanged
+expect scratch[14..15] == 0x1239 :: the final READ_BUF copy, moved out of the buffer
+expect main.faulted == 0

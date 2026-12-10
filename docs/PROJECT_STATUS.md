@@ -321,6 +321,14 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * `timing_watch.simparams`：`fetch.source = frontend`（經 EEPROM 抓指令一條約 7,000 週期，提交會落到 4,000 週期的視窗外）、`frame.wcet_pgl = 22`。
 * `check_samples.py` 跑情境時改為套用專案的 `.simparams`（`--params`，和 IDE 一致）；範例 14、17、21 結果不變。
 
+### 2.30 範例 24：CSR 讀回 MAIN_CSR_DATA_BUF（2026-12-10）
+
+* `sample/24_csr_readback`：示範 `MAIN_CSR_DATA_BUF` 怎麼讀、怎麼寫。
+  * 第一個會走到 ISA Top READ／MOV 線的範例。之前只有範例 08 的錯誤示範用到 `READ8`。
+  * 流程：`WRITE_SP`／`WRITE8` 寫兩個 CSR → `READ_BUF`／`READ8` 讀回 buffer → `MOV` 搬進 ALU 比對 → 讀出、加 1、寫回 5 次。
+  * 情境 7 項檢查，零警告。
+* `docs/ASM_SYNTAX.md` 的 CSR 讀回說明指向這個範例。
+
 ## 3. 後續計畫與未完成項目
 
 ### 3.1 等硬體答覆（阻塞模擬結果的可信度）
