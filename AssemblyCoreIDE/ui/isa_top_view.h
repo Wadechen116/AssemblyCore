@@ -72,6 +72,13 @@ public:
     bool dragAllowed() const { return dragOk_; }              // where it is being dragged to may take it, for tests
     std::vector<std::string> unroutedWires() const { return unrouted_; }   // no course was found after the last change (drawn straight)
     std::function<void()> onEdited;                           // after the layout changed by editing, and when editing turns on or off
+    // The edits are kept in the local settings (isatop.edits.builtin, or isatop.edits.<layout file>) and put back when the IDE starts.
+    void resetLayout();                                       // back to the layout as loaded (the built-in one or the layout file); can be undone
+    bool exportLayout(const std::string& path, std::string& error) const;   // the layout as it is now, as a layout file (isa_layout.h)
+    bool importLayout(const std::string& path, std::string& error);         // use that layout file from now on (setting isatop.layout)
+    void useBuiltinLayout();                                  // the built-in layout again (with its own kept edits)
+    std::string layoutFile() const { return key_ == "builtin" ? std::string() : key_; }   // "" = the built-in layout
+    bool edited() const;                                      // differs from the layout as loaded
 
 protected:
     void resizeEvent(QResizeEvent* e) override;
@@ -102,6 +109,10 @@ private:
     IsaLayout layout_;
     // editing the layout
     void changed(IsaLayout before);                           // keep `before` for undo, redraw, tell the page
+    void saveEdits();                                         // into the local settings
+    void loadBase(const IsaLayout& base, const std::string& key);   // a layout as loaded, and the edits kept for it
+    IsaLayout base_;                                          // the layout as loaded (built-in or file), before any edit
+    std::string key_;                                         // "builtin", a layout file's path, or "" (setLayout: nothing kept)
     bool editing_ = false;
     IsaEnds ends_;                                            // what each wire connects, read when the layout was set
     std::vector<IsaLayout> undo_;

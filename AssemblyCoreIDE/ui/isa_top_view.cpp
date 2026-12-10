@@ -20,6 +20,8 @@
 #include <QHBoxLayout>
 #include <QHelpEvent>
 #include <QKeyEvent>
+#include <QFileDialog>
+#include <QMessageBox>
 #include <QToolButton>
 #include <QMouseEvent>
 #include <QPainter>
@@ -230,7 +232,7 @@ protected:
             } else if (const IsaBox* b = L.box(v_.drag_)) r = QRectF(v_.dragAt_.x(), v_.dragAt_.y(), b->w, b->h);
             const QColor c = v_.dragOk_ ? QColor("#3fd27a") : QColor("#ff4d4d");
             QColor f = c;
-            f.setAlphaF(0.18);
+            f.setAlphaF(0.18f);
             p.setPen(QPen(c, 2, Qt::DashLine));
             p.setBrush(f);
             p.drawRoundedRect(r, 6, 6);
@@ -554,19 +556,20 @@ private:
 IsaTopView::IsaTopView(AppContext& ctx, QWidget* parent) : QScrollArea(parent), ctx_(ctx) {
     setObjectName("isaTopView");
     clock_.start();
-    layout_ = parseIsaLayout(defaultIsaLayoutText());
+    IsaLayout base = parseIsaLayout(defaultIsaLayoutText());
+    std::string key = "builtin";
     const std::string file = ctx.settings.get("isatop.layout");                          // another drawing, same format
     if (!file.empty()) {
         std::ifstream in(file, std::ios::binary);
         std::stringstream ss;
         ss << in.rdbuf();
         IsaLayout l = parseIsaLayout(ss.str());
-        if (in && l.errors.empty() && !l.boxes.empty()) layout_ = l;
+        if (in && l.errors.empty() && !l.boxes.empty()) { base = l; key = file; }
         else ctx.log.fire(QString("isatop.layout %1: %2").arg(fromStd(file), l.errors.empty() ? QString("cannot be read") : fromStd(l.errors[0])));
     }
-    ends_ = isaWireEnds(layout_);
     canvas_ = new IsaCanvas(*this);
     canvas_->setObjectName("isaTopCanvas");
+    loadBase(base, key);
     setWidget(canvas_);
     setWidgetResizable(false);
     setFrameShape(QFrame::NoFrame);
@@ -587,7 +590,72 @@ IsaTopView::~IsaTopView() = default;
 
 QWidget* IsaTopView::canvas() const { return canvas_; }
 
+void IsaTopView::loadBase(const IsaLayout& base, const std::string& key) {
+    base_ = base;
+    key_ = key;
+    layout_ = base;
+    ends_ = isaWireEnds(base_);
+    undo_.clear();
+    unrouted_.clear();
+    drag_.clear();
+    const std::string kept = key_.empty() ? std::string() : ctx_.settings.get("isatop.edits." + key_);
+    if (!kept.empty() && !restoreIsaEdits(layout_, ends_, kept))
+        ctx_.log.fire(QCoreApplication::translate("IsaTopView", "ISA Top: the kept layout edits cannot be read; the layout as loaded is shown"));
+}
+
+void IsaTopView::saveEdits() {
+    if (!key_.empty()) ctx_.settings.set("isatop.edits." + key_, formatIsaEdits(base_, layout_));
+}
+
+bool IsaTopView::edited() const { return !formatIsaEdits(base_, layout_).empty(); }
+
+void IsaTopView::resetLayout() {
+    if (!edited()) return;
+    IsaLayout before = layout_;
+    layout_ = base_;
+    unrouted_.clear();
+    changed(std::move(before));
+}
+
+bool IsaTopView::exportLayout(const std::string& path, std::string& error) const {
+    std::ofstream out(path, std::ios::binary);
+    out << formatIsaLayout(layout_);
+    out.close();
+    if (!out) { error = "cannot write " + path; return false; }
+    return true;
+}
+
+bool IsaTopView::importLayout(const std::string& path, std::string& error) {
+    std::ifstream in(path, std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    if (!in && ss.str().empty()) { error = "cannot read " + path; return false; }
+    IsaLayout l = parseIsaLayout(ss.str());
+    if (!l.errors.empty()) { error = l.errors[0]; return false; }
+    if (l.boxes.empty()) { error = "it has no box"; return false; }
+    ctx_.settings.set("isatop.layout", path);
+    loadBase(l, path);
+    values_.clear();
+    changedAt_.clear();
+    refreshValues();
+    rescale();
+    if (onEdited) onEdited();
+    return true;
+}
+
+void IsaTopView::useBuiltinLayout() {
+    ctx_.settings.set("isatop.layout", "");
+    loadBase(parseIsaLayout(defaultIsaLayoutText()), "builtin");
+    values_.clear();
+    changedAt_.clear();
+    refreshValues();
+    rescale();
+    if (onEdited) onEdited();
+}
+
 void IsaTopView::setLayout(const IsaLayout& l) {
+    base_ = l;
+    key_.clear();                                                                        // (another diagram for a test: nothing is kept)
     layout_ = l;
     ends_ = isaWireEnds(layout_);
     undo_.clear();
@@ -618,6 +686,7 @@ void IsaTopView::setEditing(bool on) {
 void IsaTopView::changed(IsaLayout before) {
     undo_.push_back(std::move(before));
     if (undo_.size() > 50) undo_.erase(undo_.begin());
+    saveEdits();
     rescale();                                                                            // (the canvas may have grown)
     if (onEdited) onEdited();
 }
@@ -638,6 +707,7 @@ bool IsaTopView::undoMove() {
     layout_ = undo_.back();
     undo_.pop_back();
     unrouted_.clear();
+    saveEdits();
     rescale();
     if (onEdited) onEdited();
     return true;
@@ -1125,6 +1195,16 @@ QWidget* createIsaTopPanel(AppContext& ctx) {
     QAction* rerouteAct = menu->addAction(QCoreApplication::translate("IsaTopView", "Route every wire again"));
     rerouteAct->setObjectName("isaTopReroute");
     rerouteAct->setToolTip(QCoreApplication::translate("IsaTopView", "Every wire takes the course the router finds, not only those that touch a moved box"));
+    menu->addSeparator();
+    QAction* resetAct = menu->addAction(QCoreApplication::translate("IsaTopView", "Reset the layout"));
+    resetAct->setObjectName("isaTopReset");
+    resetAct->setToolTip(QCoreApplication::translate("IsaTopView", "Back to the layout as loaded (the built-in one or the layout file): every box where it was drawn"));
+    QAction* exportAct = menu->addAction(QCoreApplication::translate("IsaTopView", "Export the layout..."));
+    exportAct->setObjectName("isaTopExport");
+    QAction* importAct = menu->addAction(QCoreApplication::translate("IsaTopView", "Import a layout..."));
+    importAct->setObjectName("isaTopImport");
+    QAction* builtinAct = menu->addAction(QCoreApplication::translate("IsaTopView", "Use the built-in layout"));
+    builtinAct->setObjectName("isaTopBuiltin");
     layoutMenu->setMenu(menu);
     auto* editHint = new QLabel(QCoreApplication::translate("IsaTopView", "Editing the layout: drag a box; Ctrl+Z undoes; Edit layout again to finish"));
     editHint->setObjectName("isaTopEditHint");
@@ -1152,8 +1232,26 @@ QWidget* createIsaTopPanel(AppContext& ctx) {
     QObject::connect(edit, &QPushButton::toggled, view, [view](bool on) { view->setEditing(on); });
     QObject::connect(undoAct, &QAction::triggered, view, [view] { view->undoMove(); });
     QObject::connect(rerouteAct, &QAction::triggered, view, [view] { view->rerouteAll(); });
-    auto sync = [view, undoAct, editHint, edit] {
+    QObject::connect(resetAct, &QAction::triggered, view, [view] { view->resetLayout(); });
+    QObject::connect(exportAct, &QAction::triggered, view, [view] {
+        const QString f = QFileDialog::getSaveFileName(view, QCoreApplication::translate("IsaTopView", "Export the layout"), QString("isa_top.layout"),
+                                                       QCoreApplication::translate("IsaTopView", "ISA Top layouts (*.layout);;All files (*)"));
+        std::string err;
+        if (!f.isEmpty() && !view->exportLayout(toStd(f), err))
+            QMessageBox::warning(view, QCoreApplication::translate("IsaTopView", "Export the layout"), fromStd(err));
+    });
+    QObject::connect(importAct, &QAction::triggered, view, [view] {
+        const QString f = QFileDialog::getOpenFileName(view, QCoreApplication::translate("IsaTopView", "Import a layout"), QString(),
+                                                       QCoreApplication::translate("IsaTopView", "ISA Top layouts (*.layout);;All files (*)"));
+        std::string err;
+        if (!f.isEmpty() && !view->importLayout(toStd(f), err))
+            QMessageBox::warning(view, QCoreApplication::translate("IsaTopView", "Import a layout"), QCoreApplication::translate("IsaTopView", "It cannot be used: %1").arg(fromStd(err)));
+    });
+    QObject::connect(builtinAct, &QAction::triggered, view, [view] { view->useBuiltinLayout(); });
+    auto sync = [view, undoAct, editHint, edit, resetAct, builtinAct] {
         undoAct->setEnabled(view->canUndo());
+        resetAct->setEnabled(view->edited());
+        builtinAct->setEnabled(!view->layoutFile().empty());
         editHint->setVisible(view->editing());
         if (edit->isChecked() != view->editing()) edit->setChecked(view->editing());
     };

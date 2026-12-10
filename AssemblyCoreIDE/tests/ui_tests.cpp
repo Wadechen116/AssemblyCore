@@ -2636,6 +2636,45 @@ private slots:
         edit->click();
         QVERIFY(!view->editing() && !hint->isVisibleTo(page));
     }
+    // the edits are kept (local settings) and come back; reset, export, import, the built-in layout again
+    void theIsaTopKeepsItsLayoutEditsAndExportsThem() {
+        Rig r(".main\ns: JMP s\n.peri\np: JMP p\n");
+        QWidget* page = r.w->openSimulator();
+        auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+        QVERIFY(view && page->findChild<QAction*>("isaTopReset") && page->findChild<QAction*>("isaTopExport") && page->findChild<QAction*>("isaTopImport"));
+        QVERIFY(!view->edited() && view->layoutFile().empty());
+        QVERIFY(view->moveBox("csrbuf", 1220, 330));
+        QVERIFY(view->edited() && !page->findChild<QAction*>("isaTopBuiltin")->isEnabled() && page->findChild<QAction*>("isaTopReset")->isEnabled());
+        QVERIFY(r.f.ctx.settings.get("isatop.edits.builtin").find("b:csrbuf=1220,330") != std::string::npos);
+        {   // the next time the IDE starts: the same layout
+            IsaTopView again(r.f.ctx);
+            QCOMPARE(again.layout().box("csrbuf")->x, 1220.0);
+            QCOMPARE(formatIsaLayout(again.layout()), formatIsaLayout(view->layout()));
+        }
+        // reset: as drawn; it can be undone
+        view->resetLayout();
+        QVERIFY(!view->edited() && r.f.ctx.settings.get("isatop.edits.builtin").empty());
+        QVERIFY(view->undoMove() && view->layout().box("csrbuf")->x == 1220.0);
+        // export, then import that file: it is the layout from now on (with no edits of its own)
+        const std::string path = outDirFree().toStdString() + "/acide_isa_top_test.layout";
+        std::string err;
+        QVERIFY2(view->exportLayout(path, err), err.c_str());
+        QVERIFY2(view->importLayout(path, err), err.c_str());
+        QCOMPARE(QString::fromStdString(view->layoutFile()), QString::fromStdString(path));
+        QCOMPARE(QString::fromStdString(r.f.ctx.settings.get("isatop.layout")), QString::fromStdString(path));
+        QVERIFY(!view->edited() && view->layout().box("csrbuf")->x == 1220.0 && page->findChild<QAction*>("isaTopBuiltin")->isEnabled());
+        // a file that is not a layout is refused; the layout stays
+        const std::string bad = outDirFree().toStdString() + "/acide_isa_top_bad.layout";
+        { std::ofstream o(bad); o << "box x\n"; }
+        QVERIFY(!view->importLayout(bad, err) && !err.empty());
+        QCOMPARE(QString::fromStdString(view->layoutFile()), QString::fromStdString(path));
+        // the built-in layout again, with the edits kept for it
+        view->useBuiltinLayout();
+        QVERIFY(view->layoutFile().empty() && r.f.ctx.settings.get("isatop.layout").empty());
+        QCOMPARE(view->layout().box("csrbuf")->x, 1220.0);
+        std::remove(path.c_str());
+        std::remove(bad.c_str());
+    }
     void theIsaTopShowsACardForEachVirtualDevice() {
         {   // no virtual device: the diagram is as it was
             Rig r(".main\nh: JMP h\n.peri\np: JMP p\n");

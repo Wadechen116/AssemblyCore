@@ -811,6 +811,95 @@ std::vector<std::string> isaWireProblems(const IsaLayout& L, const IsaEnds& ends
 }
 
 namespace {
+std::string courseText(const std::vector<Pt>& pts) {
+    std::string t;
+    for (const Pt& p : pts) t += (t.empty() ? "" : "/") + num(p.first) + "," + num(p.second);
+    return t;
+}
+bool parseCourse(const std::string& t, std::vector<Pt>& out) {
+    out.clear();
+    std::stringstream in(t);
+    for (std::string pt; std::getline(in, pt, '/');) {
+        const size_t c = pt.find(',');
+        if (c == std::string::npos) return false;
+        char* e1 = nullptr;
+        char* e2 = nullptr;
+        const std::string a = pt.substr(0, c), b = pt.substr(c + 1);
+        const double x = std::strtod(a.c_str(), &e1), y = std::strtod(b.c_str(), &e2);
+        if (a.empty() || b.empty() || *e1 || *e2) return false;
+        out.push_back({x, y});
+    }
+    return true;
+}
+}  // namespace
+
+std::string formatIsaEdits(const IsaLayout& base, const IsaLayout& now) {
+    std::string s;
+    auto add = [&](const std::string& item) { s += (s.empty() ? "" : ";") + item; };
+    for (const IsaBox& b : now.boxes) {
+        const IsaBox* o = base.box(b.id);
+        if (o && (o->x != b.x || o->y != b.y)) add("b:" + b.id + "=" + num(b.x) + "," + num(b.y));
+    }
+    for (const IsaWire& w : now.wires) {
+        const IsaWire* o = base.wire(w.id);
+        if (o && o->points != w.points) add("w:" + w.id + "=" + courseText(w.points));
+    }
+    if (now.devslot.present && base.devslot.present) {
+        if (now.devslot.x != base.devslot.x || now.devslot.y != base.devslot.y) add("d=" + num(now.devslot.x) + "," + num(now.devslot.y));
+        if (now.devslot.trunk != base.devslot.trunk) add("t=" + (now.devslot.trunk.empty() ? std::string("-") : courseText(now.devslot.trunk)));
+    }
+    return s;
+}
+
+bool restoreIsaEdits(IsaLayout& L, const IsaEnds& ends, const std::string& text) {
+    IsaLayout R = L;
+    std::set<std::string> moved;
+    std::stringstream in(text);
+    for (std::string item; std::getline(in, item, ';');) {
+        if (item.empty()) continue;
+        const size_t eq = item.find('=');
+        if (eq == std::string::npos) return false;
+        const std::string k = item.substr(0, eq), v = item.substr(eq + 1);
+        std::vector<Pt> pts;
+        if (k.compare(0, 2, "b:") == 0 || k == "d") {
+            if (!parseCourse(v, pts) || pts.size() != 1) return false;
+            if (k == "d") {
+                if (!R.devslot.present) continue;
+                R.devslot.x = pts[0].first;
+                R.devslot.y = pts[0].second;
+                moved.insert("devslot");
+            } else {
+                for (IsaBox& b : R.boxes)
+                    if (b.id == k.substr(2)) { b.x = pts[0].first; b.y = pts[0].second; moved.insert(b.id); }
+            }
+        } else if (k.compare(0, 2, "w:") == 0) {
+            if (!parseCourse(v, pts) || pts.size() < 2) return false;
+            for (IsaWire& w : R.wires) if (w.id == k.substr(2)) w.points = pts;      // (a wire the base no longer has: dropped)
+        } else if (k == "t") {
+            if (v == "-") R.devslot.trunk.clear();
+            else if (!parseCourse(v, pts) || pts.size() < 2) return false;
+            else R.devslot.trunk = pts;
+        } else return false;
+    }
+    // what does not fit any more is routed again
+    std::set<std::string> redo;
+    for (const std::string& p : isaWireProblems(R, ends)) {
+        if (p.compare(0, 13, "devslot trunk") == 0) redo.insert("#trunk");
+        else redo.insert(p.substr(0, p.find(':')));
+    }
+    if (!moved.empty())
+        for (const std::string& id : isaWiresTouching(R, ends, moved)) {
+            const IsaWire* w = R.wire(id);
+            const IsaWire* b = L.wire(id);
+            if (id == "#trunk" ? R.devslot.trunk == L.devslot.trunk : (w && b && w->points == b->points)) redo.insert(id);   // (moved, but no course saved)
+        }
+    if (!redo.empty()) routeIsaWires(R, ends, std::vector<std::string>(redo.begin(), redo.end()));
+    growCanvas(R);
+    L = R;
+    return true;
+}
+
+namespace {
 std::string quote(const std::string& s) { return "\"" + s + "\""; }
 std::string sourceText(const IsaSource& s) {
     const char* d = s.domain == 1 ? "peri" : "main";

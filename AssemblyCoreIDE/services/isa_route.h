@@ -67,6 +67,13 @@ std::map<std::string, IsaRect> isaLabelPlaces(const IsaLayout& L);
 // What is wrong with the wires (for tests): a segment that is not horizontal or vertical, one through a box, an end that is not where `ends` says.
 std::vector<std::string> isaWireProblems(const IsaLayout& L, const IsaEnds& ends);
 
+// The local edits of a layout (the IDE keeps them in a setting): what differs from `base` -- box positions, the courses of wires, the cards' line --
+// as one line: "b:csrbuf=1220,330;w:w_csr_buf=1010,250/1220,250;d=40,840;t=905,600/905,784". "" = no edits.
+std::string formatIsaEdits(const IsaLayout& base, const IsaLayout& now);
+// Put saved edits on `L` (the base they were made on). A saved course that no longer fits (the base changed since: a wire gone, its box elsewhere,
+// through a box now) is routed again, so is a wire of the base that a moved box now covers. false: not that format (L unchanged).
+bool restoreIsaEdits(IsaLayout& L, const IsaEnds& ends, const std::string& text);
+
 // The layout as text in the format of isa_layout.h (export); parseIsaLayout reads it back to the same layout. Comments are not kept.
 std::string formatIsaLayout(const IsaLayout& L);
 

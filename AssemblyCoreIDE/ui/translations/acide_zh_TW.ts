@@ -2016,6 +2016,46 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <source>Editing the layout: drag a box; Ctrl+Z undoes; Edit layout again to finish</source>
         <translation>編輯版面中：拖曳方塊即可移動；Ctrl+Z 復原；再按一次「編輯版面」結束</translation>
     </message>
+    <message>
+        <source>ISA Top: the kept layout edits cannot be read; the layout as loaded is shown</source>
+        <translation>ISA Top：保存的版面修改無法讀取，改顯示原本載入的版面</translation>
+    </message>
+    <message>
+        <source>Reset the layout</source>
+        <translation>重設版面</translation>
+    </message>
+    <message>
+        <source>Back to the layout as loaded (the built-in one or the layout file): every box where it was drawn</source>
+        <translation>回到原本載入的版面（內建或版面檔），每個方塊回到原來的位置</translation>
+    </message>
+    <message>
+        <source>Export the layout...</source>
+        <translation>匯出版面檔…</translation>
+    </message>
+    <message>
+        <source>Import a layout...</source>
+        <translation>匯入版面檔…</translation>
+    </message>
+    <message>
+        <source>Use the built-in layout</source>
+        <translation>改用內建版面</translation>
+    </message>
+    <message>
+        <source>Export the layout</source>
+        <translation>匯出版面檔</translation>
+    </message>
+    <message>
+        <source>ISA Top layouts (*.layout);;All files (*)</source>
+        <translation>ISA Top 版面檔 (*.layout);;所有檔案 (*)</translation>
+    </message>
+    <message>
+        <source>Import a layout</source>
+        <translation>匯入版面檔</translation>
+    </message>
+    <message>
+        <source>It cannot be used: %1</source>
+        <translation>無法使用：%1</translation>
+    </message>
 </context>
 <context>
     <name>ListingPanel</name>

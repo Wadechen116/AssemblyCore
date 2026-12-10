@@ -2005,6 +2005,27 @@ static void t_isa_route() {
         const IsaLayout b0 = parseIsaLayout(formatIsaLayout(base));
         check(b0.wiresFor(0, "EXEC_CSR READ8 X -> MAIN_CSR_DATA_BUF[0]") == base.wiresFor(0, "EXEC_CSR READ8 X -> MAIN_CSR_DATA_BUF[0]"), "... and lights the same wires");
     }
+    {   // the local edits: kept as one line, put back exactly; what no longer fits is routed again
+        IsaLayout L = base;
+        IsaPositions p;
+        p["csrbuf"] = {1220, 330};
+        p["devslot"] = {40, 840};
+        applyIsaPositions(L, ends, p);
+        const std::string kept = formatIsaEdits(base, L);
+        check(formatIsaEdits(base, base).empty() && kept.find("b:csrbuf=1220,330") != std::string::npos && kept.find("w:w_csr_buf=") != std::string::npos &&
+              kept.find("d=40,840") != std::string::npos && kept.find("t=") != std::string::npos && kept.find('\n') == std::string::npos,
+              "the edits are one line: moved boxes, their wires' courses, the cards", kept);
+        IsaLayout R = base;
+        check(restoreIsaEdits(R, ends, kept) && formatIsaLayout(R) == formatIsaLayout(L), "put back on the layout they were made on, the edits give the same layout");
+        IsaLayout B = base;
+        check(!restoreIsaEdits(B, ends, "b:csrbuf=12") && formatIsaLayout(B) == formatIsaLayout(base), "a broken line is refused and changes nothing");
+        IsaLayout G = base;                                         // a course that goes through a box now (the base changed since): routed again
+        check(restoreIsaEdits(G, ends, "w:w_main_alu=490,86/600,86/600,250/700,250;w:w_gone=1,1/2,2") && isaWireProblems(G, ends).empty(),
+              "a kept course that no longer fits is routed again; a wire that is gone is dropped", joinIds(isaWireProblems(G, ends)));
+        IsaLayout M = base;                                         // a box kept moved, but none of its wires' courses kept: they follow it
+        check(restoreIsaEdits(M, ends, "b:csrbuf=1220,330") && isaWireProblems(M, ends).empty() && M.wire("w_csr_buf")->points != base.wire("w_csr_buf")->points,
+              "a box kept moved without its wires: they are routed to it");
+    }
     {   // names on the wires
         const auto lab = isaLabelPlaces(base);
         for (const char* id : {"w_csr_buf", "w_buf_scr", "w_main_csr", "w_frame_flags", "w_slot_main", "w_bus_arb"})
