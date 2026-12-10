@@ -596,6 +596,24 @@ std::vector<std::string> Simulator::signalNames() const {
     for (auto& s : p_->sigs) v.push_back(s.name);
     return v;
 }
+// I2cDevice's card hooks: the built-in virtual device answers them, any other device has no fields.
+std::vector<DeviceFieldValue> I2cDevice::fieldsNow(const std::vector<int64_t>& state, Cycle now) const {
+    std::vector<DeviceFieldValue> out;
+    for (const VirtualFieldNow& v : virtualDeviceNow(*this, state, now)) {
+        DeviceFieldValue f;
+        f.name = v.name;
+        f.unit = v.unit;
+        f.generator = v.generator;
+        f.valid = v.valid;
+        f.value = v.value;
+        out.push_back(f);
+    }
+    return out;
+}
+std::vector<std::string> I2cDevice::touchedBy(const std::vector<int64_t>& stateBefore, bool read, uint32_t reg, int addrLen, int len, uint32_t* start) const {
+    return virtualDeviceTouched(*this, stateBefore, read, reg, addrLen, len, start);
+}
+
 std::vector<DeviceStatus> Simulator::deviceStatus() const {
     std::vector<DeviceStatus> out;
     const Impl& m = *p_;
@@ -606,16 +624,9 @@ std::vector<DeviceStatus> Simulator::deviceStatus() const {
         auto k = m.devs[i].spec.keys.find("kind");
         d.kind = k == m.devs[i].spec.keys.end() || k->second.empty() ? std::string("scripted") : lower(trim(k->second.back()));
         if (i < m.st.devStat.size()) { d.xfers = m.st.devStat[i].xfers; d.nacks = m.st.devStat[i].nacks; d.last = m.st.devStat[i].last; }
-        if (i < m.st.dev.size())
-            for (const VirtualFieldNow& v : virtualDeviceNow(*m.devs[i].dev, m.st.dev[i], m.st.now)) {
-                DeviceFieldValue f;
-                f.name = v.name;
-                f.unit = v.unit;
-                f.generator = v.generator;
-                f.valid = v.valid;
-                f.value = v.value;
-                d.fields.push_back(f);
-            }
+        d.source = m.devs[i].dev->source();
+        d.reportsNack = m.devs[i].dev->reportsNack();
+        if (i < m.st.dev.size()) d.fields = m.devs[i].dev->fieldsNow(m.st.dev[i], m.st.now);
         out.push_back(d);
     }
     return out;

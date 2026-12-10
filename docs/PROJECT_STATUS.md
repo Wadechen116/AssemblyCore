@@ -309,6 +309,13 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 情境檔不比對精確值，檢查兩輪的 service 順序、結果槽與 CSR 的原始值在產生器範圍內、`slot.overrun == 0`、`peri.error == 0`。
 * 程式碼與工具沒有改；`check_samples.py` 自動掃到（8 項全過）。
 
+### 2.28 CH341 即時轉送：模擬時讀真實 sensor（2026-12-09，`docs/EDGE_SENSORS.md` W-9g＋最小 W-9b，10.15）
+
+* `.achw` 新增 `[connection 名稱]`（`type = ch341`、`speed`）與 `[datasource]`（`裝置 = live 連線 [addr=]`）；檢查連線、類型、速度、同一條連線位址不重複（M-4）；不進產生的檔案（`docs/HARDWARE.md`）。
+* 核心：`SimConfig::deviceKinds`（裝置改用別的種類，環境檔不變）、`I2cReply::linkError` → NACK＋`StopReason::DeviceLink`、`I2cDevice` 的卡片介面（`source`、`reportsNack`、`fieldsNow`、`touchedBy`）、`decodeDeviceFields`（`docs/SIM.md` 4c、4d）。
+* IDE：`services/live_relay.*`（`I2cLink`、CH341 驅動〔動態載入 `CH341DLLA64.DLL`，Windows〕、`FakeLink`、`LiveRelay`）；`Debugger::start` 開啟連線，失敗時彈出「改用虛擬 I2C 模組／停止模擬」；模擬中途失敗時停下並詢問，改用虛擬後自動繼續；有裝置由真實 sensor 回答時，重新開始與倒轉先確認。硬體設計器新增「裝置資料來源」頁（連線表、本機 index、[測試連線]、裝置來源表）。ISA Top 卡片：真實 sensor 綠色 `CH341 #0`、改用虛擬後琥珀色、`NACK -`、欄位值是讀到的 byte 換算。
+* 範例 `sample/22_ch341_mpu6050`（接線與實機檢查清單在 README）。**尚未接實機**：CH341 驅動只在沒有硬體的情況下建置與測試（假連線）。
+
 ## 3. 後續計畫與未完成項目
 
 ### 3.1 等硬體答覆（阻塞模擬結果的可信度）

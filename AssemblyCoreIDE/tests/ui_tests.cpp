@@ -42,6 +42,8 @@
 #include "app_shell.h"
 #include "block_editor.h"
 #include "isa_top_view.h"
+#include "live_relay.h"
+#include "hardware_designer.h"
 #include "sim_panels.h"
 #include "eeprom_tool.h"
 #include "asmcore/eeprom.h"
@@ -2470,6 +2472,100 @@ private slots:
 
     // ISA Top device cards (docs/EDGE_SENSORS.md 10.13): none without a virtual device; one per virtual device of sample 20 with what it does now;
     // only the card of the device an EXEC_XFER talks to flashes; a rewind shows the cards of that moment; a click shows the device in the Hardware Designer.
+    // Live relay (docs/EDGE_SENSORS.md W-9g): sample 22 relays mpu6050 to a CH341. A FakeLink stands in for the adapter.
+    void theLiveRelayTalksToARealSensor() {
+        Rig r(".main\nh: JMP h\n");
+        auto slurp = [](const QString& path) { QFile f(path); f.open(QIODevice::ReadOnly); return f.readAll().toStdString(); };
+        const QString dir = QString::fromUtf8(ACIDE_SAMPLE_DIR) + "/22_ch341_mpu6050/";
+        if (!QFileInfo::exists(dir + "ch341_mpu6050.asm")) QSKIP("the example is not next to the tests");
+        for (const char* n : {"22_ch341_mpu6050.acproj", "board.achw", "board.gen.inc", "board.gen.env.cfg", "ch341_mpu6050.asm", "ch341_mpu6050.scn", "ch341_mpu6050.simparams"})
+            r.f.fs->write(std::string("/w/s22/") + n, slurp(dir + n));
+        std::shared_ptr<FakeLink> fake;
+        bool failOpen = false;
+        setLinkMakerForTests([&](const asmcore::HwConnection&, int index) {
+            if (fake && !failOpen) return std::shared_ptr<I2cLink>(fake);
+            fake = std::make_shared<FakeLink>("CH341 #" + std::to_string(index), false);
+            fake->failOpen = failOpen;
+            auto& m = fake->regs[0x68];
+            m[0x75] = 0x68;                                     // WHO_AM_I
+            m[0x3A] = 0x01;                                     // data ready
+            m[0x43] = 0x02; m[0x44] = 0x0D;                     // gyro X = 525 counts = 4.0 dps
+            m[0x45] = 0xFF; m[0x46] = 0x7E;                     // gyro Y = -130 counts
+            m[0x47] = 0x00; m[0x48] = 0x00;
+            return std::shared_ptr<I2cLink>(fake);
+        });
+        struct Reset { ~Reset() { setLinkMakerForTests(nullptr); } } reset;
+        QStringList log;
+        ConnectionBag bag;
+        bag.add(r.f.ctx.log, [&](const QString& m) { log << m; });
+        QVERIFY(r.w->openProject("/w/s22/22_ch341_mpu6050.acproj"));
+        QVERIFY(r.waitBuild());
+        QVERIFY(r.f.ctx.snapshot && r.f.ctx.snapshot->result.ok);
+        QWidget* page = r.w->openSimulator();
+        auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+        r.w->resize(1400, 900);
+        QApplication::processEvents();
+        // not debugging: the card says the device is relayed (the description's [datasource])
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 1; }));
+        QVERIFY2(QString::fromStdString(view->cardText("mpu6050")).contains("[CH341 bench]"), view->cardText("mpu6050").c_str());
+        // the designer's page: the connection, the device's source, [Test connection] reads WHO_AM_I
+        HardwareDesigner* d = r.w->openHardware("/w/s22/board.achw");
+        QVERIFY(d && d->loaded() && d->select("sources", ""));
+        auto* conns = d->findChild<QTableWidget*>("hwConnections");
+        auto* srcs = d->findChild<QTableWidget*>("hwSources");
+        QVERIFY(conns && srcs && conns->rowCount() == 1 && srcs->rowCount() == 1);
+        QCOMPARE(conns->item(0, 0)->text(), QString("bench"));
+        QTest::mouseClick(d->findChild<QPushButton*>("hwTestConnection"), Qt::LeftButton);
+        QVERIFY2(d->lastTestResult().contains("register 0x75 reads 0x68") && d->lastTestResult().contains("OK"), qPrintable(d->lastTestResult()));
+        // debugging at full speed: Peri's transactions go to the link; the card is the real sensor's
+        QVERIFY(fake && fake->log.size() == 1 && fake->log[0] == "R 68 75 /1" && !fake->isOpen());     // (the test read opened and closed the adapter)
+        fake->log.clear();
+        std::string err;
+        r.f.dbg.simParams().set("sim.speed", "0", err);
+        r.w->debugAction("start")->trigger();
+        QVERIFY(r.until([&] { return r.f.dbg.active() && r.f.dbg.liveRelay() != nullptr; }));
+        QVERIFY(r.until([&] { return fake && std::find(fake->log.begin(), fake->log.end(), std::string("R 68 43 /6")) != fake->log.end(); }, 20000));
+        QVERIFY(fake->log.size() >= 3 && fake->log[0] == "W 68 6B 00" && fake->log[1] == "W 68 38 01" && fake->log[2] == "R 68 75 /1");
+        r.f.dbg.pause();
+        QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+        QVERIFY(r.until([&] { return QString::fromStdString(view->cardText("mpu6050")).contains("gyro_x 4.0"); }));
+        const QString card = QString::fromStdString(view->cardText("mpu6050"));
+        QVERIFY2(card.contains("[CH341 #0]") && card.contains("NACK -") && card.contains("gyro_y -0.99"), qPrintable(card));
+        // going back would talk to the sensor again: asked first (quiet: yes)
+        log.clear();
+        QVERIFY(r.f.ctx.confirmRedo && r.f.ctx.confirmRedo());
+        QVERIFY(log.join("\n").contains("real sensors"));
+        // the adapter fails in the middle of a run: the run stops, the person goes on with the virtual module
+        r.w->setQuietLiveAnswer(true);
+        log.clear();
+        fake->failAfter = fake->transfers;
+        r.w->debugAction("start")->trigger();                   // (continue)
+        QVERIFY(r.until([&] { return log.join("\n").contains("[live] mpu6050 (0x68) now answer from the virtual I2C module"); }, 10000));
+        QVERIFY(r.until([&] { return QString::fromStdString(view->cardText("mpu6050")).contains("[virtual (CH341 #0 failed)]"); }));
+        QVERIFY(r.f.dbg.liveRelay() && !r.f.dbg.liveRelay()->anyLive());
+        QVERIFY(r.until([&] { return r.f.dbg.running(); }));     // it goes on by itself
+        r.f.dbg.pause();
+        QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+        QVERIFY(r.f.ctx.confirmRedo());                         // nothing live any more: no question
+        // the adapter is not there at the start: stop (the answer "stop the simulation") or go on with the virtual module
+        r.f.dbg.stop();
+        QVERIFY(r.until([&] { return !r.f.dbg.active(); }));
+        fake.reset();
+        failOpen = true;
+        r.w->setQuietLiveAnswer(false);
+        const int warned = r.w->warnings().size();
+        r.w->debugAction("start")->trigger();
+        QVERIFY(r.until([&] { return r.w->warnings().size() > warned; }, 10000));
+        QVERIFY2(r.w->warnings().last().contains("connection bench"), qPrintable(r.w->warnings().last()));
+        QVERIFY(!r.f.dbg.active());
+        r.w->setQuietLiveAnswer(true);
+        r.w->debugAction("start")->trigger();
+        QVERIFY(r.until([&] { return r.f.dbg.active() && r.f.dbg.liveRelay() && !r.f.dbg.liveRelay()->anyLive(); }, 10000));
+        r.f.dbg.pause();
+        QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+        r.f.dbg.stop();
+    }
+
     void theIsaTopShowsACardForEachVirtualDevice() {
         {   // no virtual device: the diagram is as it was
             Rig r(".main\nh: JMP h\n.peri\np: JMP p\n");

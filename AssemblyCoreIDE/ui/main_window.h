@@ -72,6 +72,7 @@ public:
     void startDebugging(bool thenRun) { startDebug(thenRun); }
     void flushBuildTimer();
     void setQuiet(bool q) { quiet_ = q; }                  // no modal dialogs (tests): warnings are logged and remembered
+    void setQuietLiveAnswer(bool useVirtual) { quietLive_ = useVirtual; }     // what the live connection dialog answers when quiet (default: stop)
     const QStringList& warnings() const { return warnings_; }
 
 protected:
@@ -85,6 +86,8 @@ private:
     void createLanguageMenu(QMenu* view);
     void warn(const QString& title, const QString& text);
     QMessageBox::StandardButton ask(const QString& title, const QString& text, QMessageBox::StandardButtons buttons, QMessageBox::StandardButton quietAnswer);
+    // A live connection failed (docs/EDGE_SENSORS.md 10.6.1): use the virtual I2C module for its devices (true) or stop the simulation.
+    bool askLiveFallback(LiveRelay& relay, const std::string& connection, const std::string& why, bool midRun);
     void scheduleBuild();
     void onSnapshot(SnapshotPtr s);
     bool closeEditor(int index);
@@ -138,6 +141,8 @@ private:
     uint64_t explicitBuild_ = 0;
     bool askedExternal_ = false;
     bool quiet_ = false;
+    bool quietLive_ = false;
+    std::shared_ptr<bool> hooksAlive_ = std::make_shared<bool>(true);   // the AppContext / Debugger hooks this window set call into it while true
     QStringList warnings_;
     ConnectionBag conns_;
     int decoderA_ = 0, decoderB_ = 0;                     // the decoder's problems last said (so a new start says it again only when they change)

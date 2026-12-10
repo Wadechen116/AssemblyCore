@@ -24,6 +24,7 @@
 #include "build.h"
 #include "debugger.h"
 #include "hardware_link.h"
+#include "live_relay.h"
 #include "asmcore/profile_info.h"
 #include "dispatcher.h"
 #include "editing.h"
@@ -1093,6 +1094,117 @@ static void t_session_devices() {
     check(d.fields.size() == 1 && d.fields[0].valid && d.fields[0].value == 25 && d.fields[0].unit == "C", "the field: what a read now would give, with its unit");
 }
 
+// Live relay (docs/EDGE_SENSORS.md W-9g): a device answers from a real sensor over a connection (here a FakeLink in place of the CH341).
+static void t_live_relay() {
+    std::printf("\nlive relay\n");
+    using namespace asmcore;
+    // the .achw sections
+    {
+        const char* text = "[hardware]\nname = t\n[device imu]\naddr = 0x68\nindex = 0\nkind = virtual\n[device tmp]\naddr = 0x48\nindex = 1\n"
+                           "[connection bench]\ntype = ch341\nspeed = 400\n[datasource]\nimu = live bench\ntmp = live bench addr=0x49\n";
+        Hardware hw;
+        std::vector<std::string> errs;
+        check(parseHardware(text, hw, errs) && hw.connections.size() == 1 && hw.connections[0].speed == 400 && hw.dataSources.size() == 2 &&
+              hw.dataSources[1].addr == 0x49 && hw.dataSources[0].addr == -1, "[connection] and [datasource] parse", errs.empty() ? "" : errs[0]);
+        Hardware back;
+        check(parseHardware(serializeHardware(hw), back, errs) && serializeHardware(back) == serializeHardware(hw), "they are written out again unchanged");
+        check(generateEnv(hw).find("bench") == std::string::npos && generateInc(hw).find("bench") == std::string::npos, "the generated files do not contain them (H-b)");
+        int errors = 0;
+        for (const HwProblem& p : validateHardware(hw)) if (p.error && p.where.find("datasource") == 0) errors++;
+        check(errors == 0, "a valid description has no data source errors");
+        hw.dataSources[1].addr = 0x68;
+        bool dup = false;
+        for (const HwProblem& p : validateHardware(hw)) if (p.error && p.message.find("already used by imu") != std::string::npos) dup = true;
+        check(dup, "M-4: two devices at one address on one connection is an error");
+        hw.dataSources[1].connection = "nope";
+        bool missing = false;
+        for (const HwProblem& p : validateHardware(hw)) if (p.error && p.message.find("no connection named nope") != std::string::npos) missing = true;
+        check(missing, "a data source naming an unknown connection is an error");
+        hw.connections[0].speed = 300;
+        bool speed = false;
+        for (const HwProblem& p : validateHardware(hw)) if (p.error && p.where == "connection bench" && p.message.find("750") != std::string::npos) speed = true;
+        check(speed, "a CH341 speed other than 20 / 100 / 400 / 750 kHz is an error");
+        std::vector<std::string> e2;
+        Hardware bad;
+        check(!parseHardware("[datasource]\nimu = live\n", bad, e2), "a [datasource] line without a connection does not parse");
+    }
+    // the relay in a simulator
+    const char* hwText = "[hardware]\nname = t\n[device imu]\naddr = 0x68\nindex = 0\nkind = virtual\nfield gx = 0x43 s16be scale=0.5 unit=dps\ngen gx = fixed value=7\n"
+                         "[connection bench]\ntype = ch341\nspeed = 400\n[datasource]\nimu = live bench addr=0x69\n";
+    Hardware hw;
+    std::vector<std::string> errs;
+    parseHardware(hwText, hw, errs);
+    std::shared_ptr<FakeLink> fake;
+    setLinkMakerForTests([&](const HwConnection&, int index) {
+        fake = std::make_shared<FakeLink>("CH341 #" + std::to_string(index), false);
+        fake->regs[0x69][0x43] = 0x00;
+        fake->regs[0x69][0x44] = 0x28;                                 // 40 * 0.5 = 20 dps
+        return fake;
+    });
+    const char* src = ".devmap 0, I2C, 0x68, DEV_IMU\n.main\nh: JMP h\n.peri\n EXEC_XFER WRITE dev=DEV_IMU, addr=0x6B, addrlen=1, data=0x00\n"
+                      "l: EXEC_XFER READ dev=DEV_IMU, len=2, ptr=0, ext=[0x43]\n JMP l\n";
+    const std::string env = generateEnv(hw);
+    {
+        std::shared_ptr<LiveRelay> relay = LiveRelay::fromHardware(hw, [](const std::string&) { return 2; });
+        check(relay && relay->devices().size() == 1 && relay->devices()[0].addr == 0x69 && relay->connections()[0]->index == 2, "the relay: one device on bench, at its real address, adapter index from the local setting");
+        if (!relay) { setLinkMakerForTests(nullptr); return; }
+        check(relay->openAll().empty() && fake && fake->isOpen(), "its connection opens");
+        auto hooks = std::make_shared<DeviceHooks>();
+        relay->install(hooks->ext, hooks->kinds);
+        check(hooks->kinds.size() == 1 && hooks->kinds["imu"] == "live", "the device is built as kind live (the environment file is not changed)");
+        SessionRig r;
+        SnapshotPtr prog = buildSource(src);
+        r.ses.load(prog, env, asmcore::Profile(), pinnedBase(), nullptr, hooks);
+        check(r.disp->pumpUntil([&] { return r.loadedCount > 0; }, 5000) && r.loadedOk, "a simulator with the relayed device loads", r.loadErrors.empty() ? "" : r.loadErrors[0]);
+        RunSpec spec;
+        spec.maxCycles = 30000;
+        spec.stopOnIdle = false;
+        r.clear();
+        r.ses.run(spec);
+        const SimUpdate* u = r.waitStop(10000);
+        check(fake->log.size() >= 2 && fake->log[0] == "W 69 6B 00" && fake->log[1] == "R 69 43 /2", "Peri's transactions reach the link: write 0x6B = 0, read 2 bytes from 0x43 (at 0x69)",
+              fake->log.empty() ? "" : fake->log[0] + " | " + (fake->log.size() > 1 ? fake->log[1] : ""));
+        const asmcore::sim::DeviceStatus* d = u && u->view && u->view->devices.size() == 1 ? &u->view->devices[0] : nullptr;
+        check(d && d->kind == "live" && d->source == "CH341 #2" && !d->reportsNack && d->last.data == std::vector<uint8_t>{0x00, 0x28}, "the card: source CH341 #2, no NACK reporting, the bytes the sensor gave");
+        check(d && d->fields.size() == 1 && d->fields[0].valid && d->fields[0].value == 20 && d->fields[0].generator == "live" && d->last.touched == std::vector<std::string>{"gx"},
+              "the field is decoded from the bytes read (40 * 0.5 = 20 dps), not generated (7); the read touched gx");
+        // the link fails in the middle of the run: a NACK, the run stops with DeviceLink
+        fake->failAfter = fake->transfers + 1;
+        r.clear();
+        r.ses.run(spec);
+        u = r.waitStop(10000);
+        check(u && u->stop.reason == asmcore::sim::StopReason::DeviceLink && u->stop.detail.find("imu: connection bench (CH341 #2): USB error") == 0, "a failed transfer stops the run (DeviceLink) and says which device and connection",
+              u ? u->stop.detail : "");
+        check(u && u->view && u->view->devices[0].nacks == 1, "...and the transaction counts as a NACK");
+        // the person chose the virtual module: the device answers from it (the generator: 7 dps)
+        relay->useVirtual("bench", "");
+        const size_t before = fake->log.size();
+        r.clear();
+        r.ses.run(spec);
+        u = r.waitStop(10000);
+        d = u && u->view && u->view->devices.size() == 1 ? &u->view->devices[0] : nullptr;
+        check(d && fake->log.size() == before && d->source == "virtual (CH341 #2 failed)" && d->reportsNack && d->fields.size() == 1 && d->fields[0].value == 7,
+              "after useVirtual the link is not used again; the virtual module answers and the card says so", d ? d->source : "");
+        check(!relay->anyLive(), "no device is live any more");
+    }
+    {   // a connection that does not open: Debugger::start asks; without an answer it does not start
+        setLinkMakerForTests([&](const HwConnection&, int) {
+            fake = std::make_shared<FakeLink>("CH341 #0", false);
+            fake->failOpen = true;
+            return fake;
+        });
+        std::shared_ptr<LiveRelay> relay = LiveRelay::fromHardware(hw, nullptr);
+        const auto failed = relay->openAll();
+        check(failed.size() == 1 && failed[0].first == "bench" && failed[0].second.find("no CH341 #0") == 0, "openAll reports the connection that failed and why", failed.empty() ? "" : failed[0].second);
+    }
+    setLinkMakerForTests(nullptr);
+    std::vector<uint8_t> out;
+    HwConnection c;
+#ifndef _WIN32
+    check(testLinkRead(c, 0, 0x68, 0x75, 1, out).find("Windows only") != std::string::npos, "the CH341 test read says the platform is not supported (Linux)");
+#endif
+}
+
 static void t_session() {
     std::printf("\nSimulator session\n");
     using namespace asmcore;
@@ -2014,6 +2126,7 @@ int main() {
     t_editing();
     t_session();
     t_session_devices();
+    t_live_relay();
     t_live_run();
     t_auto_debug();
     t_auto_fix();

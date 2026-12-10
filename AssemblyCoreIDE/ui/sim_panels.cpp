@@ -1233,6 +1233,7 @@ private:
     }
     void rewindTo(Cycle t) {
         if (!ctx_.debugger.active()) return;
+        if (ctx_.confirmRedo && !ctx_.confirmRedo()) return;
         if (ctx_.debugger.running()) ctx_.debugger.pause();
         ctx_.debugger.session().rewindTo(t);
         ctx_.status.fire(tr("Winding the simulator back to cycle %1").arg((qulonglong)t));

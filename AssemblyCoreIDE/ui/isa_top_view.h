@@ -74,6 +74,8 @@ private:
     void loadSensorInfo();
     struct Card {
         std::string name, title, sensor, last, stats, tip;
+        std::string badge;                                     // virtual | CH341 #0 | virtual (CH341 #0 failed)
+        int source = 0;                                        // 0 the simulator's virtual module, 1 a real sensor (live relay), 2 virtual after a failed connection
         int addr = 0;
         std::vector<std::pair<std::string, std::string>> fields;   // label, value with its unit
         std::string text() const;
@@ -104,6 +106,7 @@ private:
     std::vector<asmcore::sim::DeviceStatus> envDevices_;     // the environment file's devices, read at workspace revision envFor_
     uint64_t envFor_ = ~0ull;
     std::map<std::string, std::string> sensorOf_;             // device -> "SENSOR (type)" of the project's hardware description
+    std::map<std::string, std::string> liveOf_;               // device -> "CH341 bench": the description relays it to a real sensor ([datasource])
     uint64_t sensorFor_ = ~0ull;                              // the workspace revision sensorOf_ was read at
     const void* instrsFor_ = nullptr;
     ConnectionBag conns_;
