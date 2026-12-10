@@ -2474,6 +2474,57 @@ private slots:
 
     // ISA Top device cards (docs/EDGE_SENSORS.md 10.13): none without a virtual device; one per virtual device of sample 20 with what it does now;
     // only the card of the device an EXEC_XFER talks to flashes; a rewind shows the cards of that moment; a click shows the device in the Hardware Designer.
+    // Replay (docs/SIM.md 4e, W-9a): sample 25's mpu6050 answers from mpu6050_bench.rec. The card is the recording's; the designer shows the source.
+    void aReplayedDeviceAnswersFromItsRecording() {
+        Rig r(".main\nh: JMP h\n");
+        auto slurp = [](const QString& path) { QFile f(path); f.open(QIODevice::ReadOnly); return f.readAll().toStdString(); };
+        const QString dir = QString::fromUtf8(ACIDE_SAMPLE_DIR) + "/25_replay_mpu6050/";
+        if (!QFileInfo::exists(dir + "mpu6050_bench.rec")) QSKIP("the example is not next to the tests");
+        for (const char* n : {"25_replay_mpu6050.acproj", "board.achw", "board.gen.inc", "board.gen.env.cfg", "replay_mpu6050.asm", "replay_mpu6050.scn", "replay_mpu6050.simparams", "mpu6050_bench.rec"})
+            r.f.fs->write(std::string("/w/s25/") + n, slurp(dir + n));
+        QVERIFY(r.w->openProject("/w/s25/25_replay_mpu6050.acproj"));
+        QVERIFY(r.waitBuild());
+        QWidget* page = r.w->openSimulator();
+        auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+        r.w->resize(1400, 900);
+        QApplication::processEvents();
+        QVERIFY(r.until([&] { return view->deviceCards().size() == 1; }));
+        QVERIFY2(QString::fromStdString(view->cardText("mpu6050")).contains("[replay mpu6050_bench.rec]"), view->cardText("mpu6050").c_str());
+        // the designer: source "replay", the file, what happens when the run differs
+        HardwareDesigner* d = r.w->openHardware("/w/s25/board.achw");
+        QVERIFY(d && d->loaded() && d->select("sources", ""));
+        auto* src = d->findChild<QComboBox*>("hwSource_mpu6050");
+        auto* file = d->findChild<QLineEdit*>("hwReplayFile_mpu6050");
+        auto* mis = d->findChild<QComboBox*>("hwOnMismatch_mpu6050");
+        QVERIFY(src && file && mis && d->findChild<QCheckBox*>("hwRecordLive"));
+        QCOMPARE(src->currentData().toString(), QString("replay"));
+        QCOMPARE(file->text(), QString("mpu6050_bench.rec"));
+        QCOMPARE(mis->currentData().toString(), QString("stop"));
+        QCOMPARE(mis->count(), 2);                                             // (a replay cannot go to a real sensor)
+        // debugging: the recorded values; the run then goes past the end of the recording and stops with a replay mismatch
+        std::string err;
+        r.f.dbg.simParams().set("sim.speed", "0", err);
+        r.w->debugAction("start")->trigger();
+        QVERIFY(r.until([&] { return r.f.dbg.active(); }));
+        QVERIFY(r.until([&] { return QString::fromStdString(view->cardText("mpu6050")).contains("gyro_x 4.0"); }, 20000));
+        QVERIFY(r.waitStops(1, 30000));
+        QCOMPARE((int)r.lastReason, (int)asmcore::sim::StopReason::ReplayMismatch);
+        const QString card = QString::fromStdString(view->cardText("mpu6050"));
+        QVERIFY2(card.contains("[replay mpu6050_bench.rec]") && card.contains("gyro_x 4.35") && card.contains("gyro_y -1.34"), qPrintable(card));
+        // on_mismatch = virtual in the designer: the next start goes on with the virtual module past the recording
+        r.f.dbg.stop();
+        QVERIFY(r.until([&] { return !r.f.dbg.active(); }));
+        mis->setCurrentIndex(1);
+        d->flush();
+        QVERIFY(d->model().dataSources.size() == 1 && d->model().dataSources[0].onMismatch == "virtual");
+        QVERIFY(asmcore::serializeHardware(d->model()).find("mpu6050 = replay mpu6050_bench.rec on_mismatch=virtual") != std::string::npos);
+        const int stopsBefore = r.stops;
+        r.w->debugAction("start")->trigger();
+        QVERIFY(r.until([&] { return QString::fromStdString(view->cardText("mpu6050")).contains("virtual (left the recording)"); }, 30000));
+        QCOMPARE(r.stops, stopsBefore);                                         // (it did not stop)
+        r.f.dbg.stop();
+    }
+
     // Live relay (docs/EDGE_SENSORS.md W-9g): sample 22 relays mpu6050 to a CH341. A FakeLink stands in for the adapter.
     void theLiveRelayTalksToARealSensor() {
         Rig r(".main\nh: JMP h\n");
@@ -2533,10 +2584,25 @@ private slots:
         QVERIFY(r.until([&] { return QString::fromStdString(view->cardText("mpu6050")).contains("gyro_x 4.0"); }));
         const QString card = QString::fromStdString(view->cardText("mpu6050"));
         QVERIFY2(card.contains("[CH341 #0]") && card.contains("NACK -") && card.contains("gyro_y -0.99"), qPrintable(card));
-        // going back would talk to the sensor again: asked first (quiet: yes)
+        // the session recording is on disk (W-9a): <output dir>/<project>_<yyyymmdd_hhmmss>.rec
+        const std::string recPath = r.f.dbg.recordingPath();
+        std::string recText;
+        QVERIFY2(recPath.find("/w/s22/out_sample22/22_ch341_mpu6050_") == 0 && recPath.size() > 4 && recPath.compare(recPath.size() - 4, 4, ".rec") == 0, recPath.c_str());
+        QVERIFY(r.f.fs->read(recPath, recText));
+        asmcore::sim::Recording rec;
+        std::string recErr;
+        QVERIFY2(asmcore::sim::parseRecording(recText, rec, recErr) && rec.xfers.size() == fake->log.size() && rec.xfers[0].device == "mpu6050" && !rec.xfers[0].read, recErr.c_str());
+        // going back does not talk to the sensor again (W-9f): the recording answers; no question, a line in the log
         log.clear();
         QVERIFY(r.f.ctx.confirmRedo && r.f.ctx.confirmRedo());
-        QVERIFY(log.join("\n").contains("real sensors"));
+        QVERIFY2(log.join("\n").contains("answered from this session's recording"), qPrintable(log.join("\n")));
+        const size_t sentBefore = fake->log.size();
+        const ViewPtr vNow = r.f.dbg.session().view();
+        QVERIFY(vNow && vNow->cycle > 2);
+        r.f.dbg.runToCycle(vNow->cycle / 2);
+        QVERIFY(r.until([&] { const ViewPtr v = r.f.dbg.session().view(); return !r.f.dbg.running() && v && v->cycle == vNow->cycle / 2; }, 20000));
+        QCOMPARE(fake->log.size(), sentBefore);
+        QVERIFY(r.until([&] { return QString::fromStdString(view->cardText("mpu6050")).contains("[CH341 #0]"); }));
         // the adapter fails in the middle of a run: the run stops, the person goes on with the virtual module
         r.w->setQuietLiveAnswer(true);
         log.clear();

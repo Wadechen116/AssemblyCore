@@ -104,6 +104,7 @@ struct RunSpec {
 struct DeviceHooks {
     asmcore::sim::Extensions ext = asmcore::sim::Extensions::defaults();
     std::map<std::string, std::string> kinds;
+    std::map<std::string, asmcore::sim::ReplaySource> replays;     // devices that answer from a recording ([datasource] DEVICE = replay FILE)
 };
 
 class SimSession {

@@ -7,6 +7,7 @@ Main 與 Peri 兩個 sequencer 的行為模型，加上可設定的外部環境�
 
 ```
 asmsim [--env FILE] [--scenario FILE | --cycles N --until EXPR] [--trace F] [--events F] [--vcd F] [--dump] [--decoded]
+       [--record F.rec] [--replay DEV=F.rec ...] [--replay-mismatch stop|virtual]
        [--call-model inline|softret] [--profile FILE] [-I DIR] [--eeprom PREFIX.eeprom.bin]  file.asm ...
 asmsim --eeprom PREFIX.eeprom.bin [options]          (only the burned binary, no source)
 asmsim examples/imu_gyro.asm --env examples/imu_env.cfg --scenario examples/imu_gyro.scn --vcd run.vcd
@@ -178,7 +179,7 @@ extra_cycles = 0
 | 欄位 | 內容 |
 |---|---|
 | `name`、`kind`、`addr` | 區段名稱、`kind`（預設 `scripted`）、7-bit 位址 |
-| `source` | 數值的來源：`sim`（模擬器自己的模型）；IDE 即時轉送的裝置是轉接器名稱（例如 `CH341 #0`），連線失敗後改用虛擬模組時是 `virtual (CH341 #0 failed)`（`docs/EDGE_SENSORS.md` W-9g）。來自裝置的 `I2cDevice::source()` |
+| `source` | 數值的來源：`sim`（模擬器自己的模型）；IDE 即時轉送的裝置是轉接器名稱（例如 `CH341 #0`），連線失敗後改用虛擬模組時是 `virtual (CH341 #0 failed)`（`docs/EDGE_SENSORS.md` W-9g），倒轉後離開錄製改用模型時是 `virtual (CH341 #0: left the recording)`；重播的裝置是 `replay 檔名`，離開錄製後是 `virtual (replay 檔名 left)`（4e）。來自裝置的 `I2cDevice::sourceNow(state)`（預設等於 `source()`） |
 | `reportsNack` | 來源能不能看到 NACK；CH341 不能（R-13），此時 `nacks` 沒有意義。來自 `I2cDevice::reportsNack()` |
 | `xfers`、`nacks` | `EXEC_XFER` 打到這個位址的交易次數、其中 NACK 的次數（含 `nack` 注入與 `fault nack_every`） |
 | `last` | 最近一筆交易：讀或寫、是否 ACK、暫存器位址（`addrLen` 個 byte；0 = 沒送位址）、長度、資料（讀：回傳的 byte，NACK 時沒有；寫：寫入的 byte）、完成的週期；`start` = 實際的起始暫存器（`addrLen = 0` 的讀取是裝置當時的暫存器指標）；`touched` = 這筆交易碰到的欄位（只有 `kind = virtual`：讀到 byte 的欄位，`autoinc = false` 時只算起始暫存器；寫入只算沒有產生器的欄位；沒送位址的寫入只設指標，不算；NACK 時沒有），依交易**之前**的裝置狀態算出 |
@@ -193,6 +194,51 @@ extra_cycles = 0
 - `I2cReply::linkError` 不是空字串：裝置**根本沒辦法回答**（轉接器拔掉、USB 錯誤）。這筆交易以 NACK 結束（設 `peri.error`），`run()` 在這條指令後以 `StopReason::DeviceLink` 停止，`detail` 是「裝置: 原因」。
 - `asmsim` 不用這些（沒有即時連線）。
 - 呼叫不改變任何狀態，模擬結果不受影響。
+
+## 4e. 錄製與重播（`.rec`，W-9a／W-9f）
+
+錄製檔記錄 I2C 裝置**依序回答過的交易**。重播時，裝置不再用自己的模型，而是用錄製檔裡**下一筆**交易回答（`docs/EDGE_SENSORS.md` 10.16）。
+
+### 錄製檔格式
+
+```text
+# AssemblyCore recording (docs/SIM.md 4e): ...       ; # 開頭是註解
+#! version = 1                                        ; #! key = value：資訊（版本、產生者、程式、裝置……），讀的時候保留
+#! device = mpu6050 addr=0x68 kind=virtual
+39514 mpu6050 W 0x6B/1 1 ack 00 src=sim               ; <週期> <裝置> R|W <暫存器>/<位址長度> <長度> ack|nack [資料 ...] [src=來源]
+469291 mpu6050 R 0x43/1 6 ack 02 0D FF 7E 00 41 src=CH341_#0
+```
+
+- 一行一筆交易；週期是交易完成的時間；資料是十六進位 byte。讀取在 ACK 時要有「長度」個 byte，NACK 時沒有；寫入固定一個 byte（寫入的值）。
+- `src=` 只是資訊（哪裡回答的），空白改成 `_`；重播不看它，也不看週期。
+- `parseRecording` 讀不懂時回報「line N: 原因」。
+
+### 重播（`SimConfig::replays`）
+
+- `SimConfig::replays`：裝置名稱 → `ReplaySource`（該裝置的交易、檔名、對不上時的處理）。模擬器照環境檔建好裝置後，把它包成 `kind = replay`（`base_kind` 是原本的種類），原本的模型留在旁邊。
+- 每筆交易必須和錄製的下一筆**相同**：讀或寫、暫存器、位址長度、讀取長度、寫入的值。相同時回答錄製的 ACK／NACK 與資料，往下一筆。
+- **對不上**（不同，或錄製已用完）時，依 `onMismatch`：
+  - `Stop`（預設）：這筆交易以 NACK 結束，`run()` 以 `StopReason::ReplayMismatch` 停止；`detail` 是「裝置: 錄製的第 N 筆是 …（週期 …）；程式送出 …」。`Simulator::replayMismatch()` 記第一次的內容。
+  - `Virtual`：從這筆起改由原本的模型回答（從它的**初始狀態**開始），並發一個 note 事件說明；卡片的來源變成 `virtual (replay 檔名 left)`。
+- 讀到第幾筆、是否已離開錄製，都存在**模擬器狀態**裡，所以快照、`rewindTo`、重新開始都會回到那個時間點，再從錄製接著回答。
+- 卡片的欄位值由錄製到目前為止的 byte 依欄位格式換算。
+- `SimConfig::record = true`：`Simulator::recorded()` 依序收集每一筆**裝置回答過**的交易（注入的 NACK、EEPROM、沒有裝置的位址不算）。倒轉不會收回已收集的交易，這是給 `asmsim` 這種只跑一次的工具用的。
+
+### asmsim
+
+| 參數 | 作用 |
+|---|---|
+| `--record F.rec` | 結束時寫出所有 I2C 裝置回答過的交易（模擬的裝置也可以，例如用虛擬模組產生測試資料） |
+| `--replay DEV=F.rec` | 裝置 `DEV` 用 `F.rec` 裡屬於它的交易回答；可以給多個。環境檔沒有這個裝置時結束碼 2 |
+| `--replay-mismatch stop\|virtual` | 對不上時停止（預設），或改用裝置的模型；改用時印一行 `replay: …` |
+
+結束碼 3：有重播的裝置收到錄製檔裡沒有的交易（`stop` 時）。`sample/check_samples.py` 讀專案硬體描述的 `[datasource] 裝置 = replay 檔案`，自動加上 `--replay`（範例 25）。
+
+### IDE
+
+- `.achw` 的 `[datasource]`：`裝置 = replay 檔案 [on_mismatch=stop|virtual]`（`docs/HARDWARE.md`），檔案相對於 `.achw`。
+- 即時轉送（`live`）的裝置：真實 sensor 回答過的交易存在這次偵錯的錄製裡；倒轉、重新開始時，已發生過的交易由錄製回答，不再送給 sensor，跑過錄製最後一筆才再讀寫 sensor（W-9f）。對不上時依 `on_mismatch=stop|virtual|live`，`live` 表示丟掉錄製剩下的部分，改由 sensor 回答。
+- 錄製每次模擬停下時寫到 `<輸出資料夾>/<專案名>_<yyyymmdd_hhmmss>.rec`；本機設定 `live.record`（預設開，硬體設計器「裝置資料來源」頁的勾選）。
 
 ## 5. 除錯功能（C++ 介面，`Simulator`）
 

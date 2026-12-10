@@ -38,6 +38,7 @@ ctest -R sample_projects                         # 在 CMake 建置目錄中（�
 | `22_ch341_mpu6050` | **用 CH341 讀真實的 MPU6050**（`docs/EDGE_SENSORS.md` 10.15）：`board.achw` 的 `[connection bench] type = ch341` 與 `[datasource] mpu6050 = live bench`，IDE 裡 Peri 的交易送到真實 sensor（卡片綠色）；Peri 先喚醒、開資料就緒、讀 WHO_AM_I。沒有 CH341 時（asmsim、檢查腳本）由虛擬模組回答；README 有接線與實機檢查清單 | 成功，零警告 |
 | `23_timing_watch` | **ISA Top 每個時序方塊都會動**：範例 21 加上畫面時序（一幀 20,000 週期、消隱 4,000）與 Main Timer；Main 收到結果 → 設 `PGL_PENDING` → Main Timer → 等 `PGL_COMMIT_ELIGIBLE` → 在視窗內一次提交四個值 → 清 `FRAME_END_EVT` 等下一幀。`fetch.source = frontend`（README 說明原因） | 成功，零警告 |
 | `24_csr_readback` | **CSR 讀回 `MAIN_CSR_DATA_BUF`**：`WRITE_SP`／`WRITE8` 寫兩個 CSR → `READ_BUF`／`READ8` 讀回 buffer → `MOV` 出來用 ALU 比對 → 讀出、加 1、寫回 5 次；ISA Top 的 READ 線（Arbiter → buffer）與 MOV 線（buffer → scratchpad）都會亮 | 成功，零警告 |
+| `25_replay_mpu6050` | **用錄製檔重播 MPU6050**（`docs/SIM.md` 4e、`docs/EDGE_SENSORS.md` 10.16、W-9a）：範例 22 的程式，`board.achw` 的 `[datasource] mpu6050 = replay mpu6050_bench.rec`，每筆交易依序由錄製檔回答（卡片紫色）；情境檔檢查的陀螺儀數值就是錄製的數值。錄製檔是用 asmsim 從虛擬模組錄的範例資料，陀螺儀數值經過手改 | 成功，零警告 |
 
 `common/defs.inc` 是共用的定義檔（CSR 位址是**範例值**，規格只給名稱，不給編號），各專案用 `include_dir = ../common` 引入。
 

@@ -1,0 +1,21 @@
+; Scenario for 25_replay_mpu6050: run with the recording (check_samples.py reads [datasource] of board.achw and passes --replay, as the IDE
+; does). The values are the recorded ones, exactly: the virtual module (sine + noise) would give others.
+run until slot.valid max 40000000
+expect slot.service_id == 1 :: first WHO_AM_I (SID_WHO_AM_I)
+expect slot[0] == 0x68 :: the recorded MPU6050 answered 0x68
+run until !slot.valid max 1000000
+run until slot.valid max 40000000
+expect slot.service_id == 2 :: then the gyroscope (SID_GYRO_RAW)
+expect slot[0] == 0x02 && slot[1] == 0x0D :: gyro X = 525 counts (4.0 dps), as recorded
+expect slot[2] == 0xFF && slot[3] == 0x7E :: gyro Y = -130 counts (-0.99 dps)
+expect slot[4] == 0x00 && slot[5] == 0x41 :: gyro Z = 65 counts (0.50 dps)
+run until !slot.valid max 1000000
+run until slot.valid max 40000000
+expect slot.service_id == 2 :: and again
+expect slot[0] == 0x02 && slot[1] == 0x3A && slot[2] == 0xFF && slot[3] == 0x50 && slot[4] == 0xFF && slot[5] == 0xE0 :: the second recorded sample (X 570, Y -176, Z -32)
+run until !slot.valid max 1000000
+run 150000
+expect csr[0x120] == 0x3A && csr[0x121] == 0x02 :: Main wrote gyro X little-endian to GYRO_X_RAW
+expect csr[0x110] == 0x68 :: Main wrote WHO_AM_I to IMU_WHO_AM_I
+expect slot.overrun == 0 :: no result was dropped
+expect peri.error == 0 :: the ready bit came before the timeout

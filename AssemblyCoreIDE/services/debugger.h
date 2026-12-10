@@ -165,6 +165,12 @@ public:
     std::function<bool(LiveRelay& relay, const std::vector<std::pair<std::string, std::string>>& failed, std::string& why)> onLiveFailed;
     // The relay of the session (null when nothing is relayed). Its connections can be switched to the virtual module while it runs.
     std::shared_ptr<LiveRelay> liveRelay() const { return relay_; }
+    // Recording (docs/SIM.md 4e, EDGE_SENSORS 10.16, W-9a): what the real sensors answer in a debug session is written to
+    // <output dir>/<project>_<yyyymmdd_hhmmss>.rec every time the simulation stops, and when it ends. Local setting live.record (default on).
+    bool recordLive() const;
+    void setRecordLive(bool on);
+    std::string recordingPath() const { return recordPath_; }       // this session's file ("" = nothing is recorded)
+    bool saveRecording(std::string& why);                            // now (nothing to do: true)
     // Which adapter a connection uses on this PC (a local setting; 0 when never set).
     int liveIndex(const std::string& connection) const;
     void setLiveIndex(const std::string& connection, int index);
@@ -195,6 +201,10 @@ private:
     std::vector<size_t> specOwner_;                        // spec index -> index into bps_ (to attribute hits)
     TraceRing trace_;
     std::shared_ptr<LiveRelay> relay_;
+    std::string recordPath_;
+    uint64_t recordSaved_ = 0;                             // the relay's recording revision last written
+    // The [datasource] replays of the project's description: device -> recording (read from the files). false + why: a file is missing or wrong.
+    bool replaysOf(const asmcore::Hardware& hw, const std::string& achwPath, std::map<std::string, asmcore::sim::ReplaySource>& out, std::string& why) const;
     ConnectionBag conns_;
 };
 

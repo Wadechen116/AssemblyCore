@@ -1,6 +1,7 @@
 #include "debugger.h"
 
 #include <algorithm>
+#include <ctime>
 #include <sstream>
 
 #include "hardware_link.h"
@@ -59,11 +60,19 @@ bool Debugger::start(std::string& why) {
     if (!inputs(prog, env, pf, why)) return false;
     // devices relayed to real sensors (the description's [datasource]); a description that does not parse relays nothing (the designer shows why)
     relay_.reset();
+    recordPath_.clear();
+    recordSaved_ = 0;
     std::shared_ptr<DeviceHooks> hooks;
     const Project& pr = ws_.project();
     asmcore::Hardware hw;
     std::vector<std::string> herrs;
     if (!pr.hardware.empty() && loadHardware(ws_, pr.absolute(pr.hardware), hw, herrs)) {
+        std::map<std::string, asmcore::sim::ReplaySource> replays;
+        if (!replaysOf(hw, pr.absolute(pr.hardware), replays, why)) return false;
+        if (!replays.empty()) {
+            hooks = std::make_shared<DeviceHooks>();
+            hooks->replays = replays;
+        }
         std::shared_ptr<LiveRelay> r = LiveRelay::fromHardware(hw, [this](const std::string& c) { return liveIndex(c); });
         if (r) {
             const auto failed = r->openAll();
@@ -74,9 +83,16 @@ bool Debugger::start(std::string& why) {
                 }
                 if (!onLiveFailed(*r, failed, why)) return false;
             }
-            hooks = std::make_shared<DeviceHooks>();
+            if (!hooks) hooks = std::make_shared<DeviceHooks>();
             r->install(hooks->ext, hooks->kinds);
             relay_ = r;
+            if (recordLive()) {
+                char stamp[32];
+                const std::time_t t = std::time(nullptr);
+                std::strftime(stamp, sizeof stamp, "%Y%m%d_%H%M%S", std::localtime(&t));
+                const std::string name = pr.name.empty() ? std::string("session") : pr.name;
+                recordPath_ = joinPath(pr.absolute(pr.outputDir.empty() ? std::string("out") : pr.outputDir), name + "_" + stamp + ".rec");
+            }
         }
     }
     session_.load(prog, env, pf, effectiveParams(), eeprom_, hooks);
@@ -134,7 +150,42 @@ void Debugger::setLiveIndex(const std::string& connection, int index) {
     if (settings_) settings_->setInt(liveIndexKey(ws_.project().file, connection), index);
 }
 
+bool Debugger::recordLive() const { return !settings_ || settings_->getBool("live.record", true); }
+void Debugger::setRecordLive(bool on) { if (settings_) settings_->setBool("live.record", on); }
+
+bool Debugger::saveRecording(std::string& why) {
+    if (!relay_ || recordPath_.empty() || relay_->recordingRevision() == recordSaved_) return true;
+    const Project& pr = ws_.project();
+    std::vector<std::pair<std::string, std::string>> info = {{"version", "1"}, {"by", "AssemblyCoreIDE"}};
+    if (!pr.name.empty()) info.push_back({"program", pr.name});
+    const uint64_t rev = relay_->recordingRevision();
+    const std::string text = relay_->recordingText(info);
+    if (!ws_.fileSystem()->write(recordPath_, text)) { why = "cannot write " + recordPath_; return false; }
+    recordSaved_ = rev;
+    return true;
+}
+
+bool Debugger::replaysOf(const asmcore::Hardware& hw, const std::string& achwPath, std::map<std::string, asmcore::sim::ReplaySource>& out, std::string& why) const {
+    for (const asmcore::HwDataSource& d : hw.dataSources) {
+        if (d.source != "replay") continue;
+        const std::string path = joinPath(dirName(achwPath), d.file);
+        std::string text, err;
+        asmcore::sim::Recording rec;
+        if (!ws_.fileSystem()->read(path, text)) { why = "device " + d.device + ": cannot read the recording " + d.file; return false; }
+        if (!asmcore::sim::parseRecording(text, rec, err)) { why = "device " + d.device + ": the recording " + d.file + ": " + err; return false; }
+        asmcore::sim::ReplaySource src;
+        src.file = d.file;
+        src.onMismatch = d.onMismatch == "virtual" ? asmcore::sim::ReplaySource::OnMismatch::Virtual : asmcore::sim::ReplaySource::OnMismatch::Stop;
+        for (const asmcore::sim::RecordedXfer& x : rec.xfers) if (x.device == d.device) src.xfers.push_back(x);
+        if (src.xfers.empty()) { why = "device " + d.device + ": the recording " + d.file + " has no transaction of " + d.device; return false; }
+        out[d.device] = src;
+    }
+    return true;
+}
+
 void Debugger::stop() {
+    std::string why;
+    saveRecording(why);                                    // (what the sensors answered last is not lost)
     session_.unload();
     relay_.reset();                                        // (the simulator holds its devices' connections until it is gone)
     for (auto& b : bps_) b.hits = 0;
@@ -195,6 +246,12 @@ bool Debugger::autoDebug(const AutoDebugOptions& opt, AutoDebugReport& out, std:
     cfg.env = env;
     cfg.params = params_.params();
     cfg.baseParams = base_;
+    {   // replayed devices answer from their recordings here too
+        const Project& pr = ws_.project();
+        asmcore::Hardware hw;
+        std::vector<std::string> herrs;
+        if (!pr.hardware.empty() && loadHardware(ws_, pr.absolute(pr.hardware), hw, herrs) && !replaysOf(hw, pr.absolute(pr.hardware), cfg.replays, why)) return false;
+    }
     out = acide::autoDebug(prog->result, cfg, opt);
     return true;
 }
@@ -500,6 +557,8 @@ void Debugger::onUpdate(const SimUpdate& u) {
     traceChanged.fire();
     updated.fire(u);
     if (u.stop.valid) {
+        std::string why;
+        saveRecording(why);                                // the recording on disk follows every stop (W-9a)
         DebugLocation where = stopLocation(u);
         runTo_.active = false;
         stopped.fire(u, where);

@@ -80,6 +80,12 @@ bool Simulator::Impl::buildDevice(const IniSection& s) {
     std::string err;
     std::unique_ptr<I2cDevice> dev = f->second(ds, err);
     if (!dev) { line(err.empty() ? "device could not be created" : err); return false; }
+    auto rep = cfg.replays.find(s.name);                           // it answers from a recording; its model stays for OnMismatch::Virtual (docs/SIM.md 4e)
+    if (rep != cfg.replays.end()) {
+        ds.keys["base_kind"] = {kind};
+        ds.keys["kind"] = {"replay"};
+        dev = makeReplayDevice(ds, rep->second, std::move(dev));
+    }
     DevInst di_;
     di_.spec = ds;
     di_.dev = std::move(dev);

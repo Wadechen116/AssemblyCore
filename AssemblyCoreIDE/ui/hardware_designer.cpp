@@ -3,6 +3,7 @@
 #include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
 #include <QCoreApplication>
 #include <QFileDialog>
 #include <QMessageBox>
@@ -820,8 +821,9 @@ QWidget* HardwareDesigner::buildSources() {
     auto* v = new QVBoxLayout(w);
     auto* help = new QLabel(tr("Where the simulation gets each device's answers. 'Simulator model' is the device as described (scripted or virtual I2C module). "
                                "'Live' sends Peri's transactions to a real sensor through a connection (a CH341 USB-to-I2C adapter, Windows). "
-                               "This only changes how the IDE simulates: the generated files and asmsim do not use it. Which adapter (index) a connection uses "
-                               "is a setting of this PC, not of the project."));
+                               "'Replay' answers from a recording (.rec) of an earlier session, in order. "
+                               "This only changes how the IDE simulates: the generated files do not use it (asmsim replays with --replay). Which adapter (index) "
+                               "a connection uses is a setting of this PC, not of the project."));
     help->setWordWrap(true);
     v->addWidget(help);
     v->addWidget(new QLabel("<b>" + tr("Connections (adapters)") + "</b>"));
@@ -857,12 +859,20 @@ QWidget* HardwareDesigner::buildSources() {
     nack->setStyleSheet("color:#9a6700;");
     v->addWidget(nack);
     v->addWidget(new QLabel("<b>" + tr("Devices and their data source") + "</b>"));
-    srcDevs_ = new QTableWidget(0, 4);
+    srcDevs_ = new QTableWidget(0, 5);
     srcDevs_->setObjectName("hwSources");
-    srcDevs_->setHorizontalHeaderLabels({tr("Device"), tr("Source"), tr("Connection"), tr("Address on the real bus")});
+    srcDevs_->setHorizontalHeaderLabels({tr("Device"), tr("Source"), tr("Connection / recording"), tr("Address on the real bus"), tr("When the run differs")});
+    srcDevs_->horizontalHeaderItem(4)->setToolTip(tr("What happens when the program sends a transaction the recording does not have next (a replay, or a live device "
+                                                     "after going back): stop with an error, go on with the simulator model, or (live) ask the real sensor again"));
     srcDevs_->horizontalHeader()->setStretchLastSection(true);
     srcDevs_->verticalHeader()->setVisible(false);
     v->addWidget(srcDevs_, 1);
+    auto* record = new QCheckBox(tr("Record what the real sensors answer (a .rec file in the output folder, written every time the simulation stops)"));
+    record->setObjectName("hwRecordLive");
+    record->setToolTip(tr("A setting of this PC. Going back in a live session never asks the sensor again for what it already answered, recorded on disk or not."));
+    record->setChecked(ctx_.debugger.recordLive());
+    connect(record, &QCheckBox::toggled, this, [this](bool on) { ctx_.debugger.setRecordLive(on); });
+    v->addWidget(record);
 
     connect(addC, &QPushButton::clicked, this, [this] { addConnection(); });
     connect(delC, &QPushButton::clicked, this, [this] {
@@ -894,7 +904,7 @@ QWidget* HardwareDesigner::buildSources() {
         if (loading_ || !it || it->column() != 3) return;
         const std::string dev = s(srcDevs_->item(it->row(), 0) ? srcDevs_->item(it->row(), 0)->text() : QString());
         for (asmcore::HwDataSource& d : hw_.dataSources) {
-            if (d.device != dev) continue;
+            if (d.device != dev || d.source != "live") continue;
             const QString t = it->text().trimmed();
             bool ok = false;
             const int a = t.startsWith("0x", Qt::CaseInsensitive) ? t.mid(2).toInt(&ok, 16) : t.toInt(&ok);
@@ -964,39 +974,89 @@ void HardwareDesigner::loadSourceDevices() {
         n->setFlags(n->flags() & ~Qt::ItemIsEditable);
         n->setToolTip(tr("%1 at %2, kind %3").arg(q(name)).arg(hex(d.addr, 2)).arg(q(d.kind)));
         srcDevs_->setItem(row, 0, n);
+        const bool live = ds && ds->source == "live", replay = ds && ds->source == "replay";
         auto* src = new QComboBox;
+        src->setObjectName(q("hwSource_" + name));
         src->addItem(d.kind == "virtual" ? tr("simulator (virtual I2C module)") : tr("simulator (scripted model)"), QString());
         src->addItem(tr("live (real sensor)"), QString("live"));
-        src->setCurrentIndex(ds ? 1 : 0);
+        src->addItem(tr("replay (a recording)"), QString("replay"));
+        src->setCurrentIndex(live ? 1 : replay ? 2 : 0);
         srcDevs_->setCellWidget(row, 1, src);
-        auto* conn = new QComboBox;
-        for (const asmcore::HwConnection& c : hw_.connections) conn->addItem(q(c.name));
-        if (ds && conn->findText(q(ds->connection)) < 0) conn->addItem(q(ds->connection));
-        if (ds) conn->setCurrentText(q(ds->connection));
-        conn->setEnabled(ds != nullptr);
-        srcDevs_->setCellWidget(row, 2, conn);
-        auto* addr = new QTableWidgetItem(ds && ds->addr >= 0 ? hex(ds->addr, 2) : QString());
+        if (replay) {                                                            // the recording: a file next to the description (relative path)
+            auto* box = new QWidget;
+            auto* h = new QHBoxLayout(box);
+            h->setContentsMargins(0, 0, 0, 0);
+            auto* file = new QLineEdit(q(ds->file));
+            file->setObjectName(q("hwReplayFile_" + name));
+            file->setPlaceholderText(tr("recording (.rec)"));
+            file->setToolTip(tr("Relative to the hardware description's folder"));
+            auto* pick = new QToolButton;
+            pick->setText("...");
+            pick->setToolTip(tr("Choose a recording"));
+            h->addWidget(file, 1);
+            h->addWidget(pick);
+            srcDevs_->setCellWidget(row, 2, box);
+            connect(file, &QLineEdit::editingFinished, this, [this, name, file] {
+                if (loading_) return;
+                for (asmcore::HwDataSource& x : hw_.dataSources) if (x.device == name && x.file != s(file->text().trimmed())) { x.file = s(file->text().trimmed()); edited(); }
+            });
+            connect(pick, &QToolButton::clicked, this, [this, file] {
+                const QString dir = QFileInfo(q(path_)).absolutePath();
+                const QString f = QFileDialog::getOpenFileName(this, tr("Choose a recording"), dir, tr("Recordings (*.rec);;All files (*)"));
+                if (f.isEmpty()) return;
+                file->setText(QDir(dir).relativeFilePath(f));
+                emit file->editingFinished();
+            });
+        } else {
+            auto* conn = new QComboBox;
+            for (const asmcore::HwConnection& c : hw_.connections) conn->addItem(q(c.name));
+            if (live && conn->findText(q(ds->connection)) < 0) conn->addItem(q(ds->connection));
+            if (live) conn->setCurrentText(q(ds->connection));
+            conn->setEnabled(live);
+            srcDevs_->setCellWidget(row, 2, conn);
+            connect(conn, &QComboBox::currentTextChanged, this, [this, name](const QString& t) {
+                if (loading_) return;
+                for (asmcore::HwDataSource& x : hw_.dataSources) if (x.device == name) x.connection = s(t);
+                edited();
+            });
+        }
+        auto* addr = new QTableWidgetItem(live && ds->addr >= 0 ? hex(ds->addr, 2) : QString());
         addr->setToolTip(tr("Empty: the device's own address (%1). Set it when the real sensor sits at another address.").arg(hex(d.addr, 2)));
-        if (!ds) addr->setFlags(addr->flags() & ~Qt::ItemIsEditable);
+        if (!live) addr->setFlags(addr->flags() & ~Qt::ItemIsEditable);
         srcDevs_->setItem(row, 3, addr);
+        auto* mis = new QComboBox;
+        mis->setObjectName(q("hwOnMismatch_" + name));
+        mis->addItem(tr("stop with an error"), QString("stop"));
+        mis->addItem(tr("go on with the simulator model"), QString("virtual"));
+        if (live) mis->addItem(tr("ask the real sensor again"), QString("live"));
+        const int mi = ds ? mis->findData(q(ds->onMismatch.empty() ? std::string("stop") : ds->onMismatch)) : 0;
+        mis->setCurrentIndex(mi < 0 ? 0 : mi);
+        mis->setEnabled(ds != nullptr);
+        srcDevs_->setCellWidget(row, 4, mis);
+        connect(mis, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, name, mis](int) {
+            if (loading_) return;
+            const std::string v = s(mis->currentData().toString());
+            for (asmcore::HwDataSource& x : hw_.dataSources) if (x.device == name) x.onMismatch = v == "stop" ? std::string() : v;
+            edited();
+        });
         connect(src, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, name, src](int) {
             if (loading_) return;
-            const bool live = src->currentData().toString() == "live";
+            const QString kind = src->currentData().toString();
             hw_.dataSources.erase(std::remove_if(hw_.dataSources.begin(), hw_.dataSources.end(), [&](const asmcore::HwDataSource& x) { return x.device == name; }), hw_.dataSources.end());
-            if (live) {
+            if (kind == "live") {
                 if (hw_.connections.empty()) addConnection();                     // (the first live device brings a connection with it)
                 asmcore::HwDataSource x;
                 x.device = name;
                 x.connection = hw_.connections.front().name;
                 hw_.dataSources.push_back(x);
+            } else if (kind == "replay") {
+                asmcore::HwDataSource x;
+                x.device = name;
+                x.source = "replay";
+                hw_.dataSources.push_back(x);
             }
             edited();
             QTimer::singleShot(0, this, [this] { loadSources(); });
-        });
-        connect(conn, &QComboBox::currentTextChanged, this, [this, name](const QString& t) {
-            if (loading_) return;
-            for (asmcore::HwDataSource& x : hw_.dataSources) if (x.device == name) x.connection = s(t);
-            edited();
         });
     }
     srcDevs_->resizeColumnsToContents();

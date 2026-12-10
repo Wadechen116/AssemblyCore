@@ -62,10 +62,15 @@ void usage() {
         "  --trace FILE         instruction trace of both domains (text)\n"
         "  --events FILE        every event as CSV\n"
         "  --vcd FILE           value-change dump (GTKWave)\n"
+        "  --record FILE        write every transaction the I2C devices answered to a recording (.rec, docs/SIM.md 4e)\n"
+        "  --replay DEV=FILE    device DEV answers from a recording instead of its model (repeatable; the file's lines for DEV, in order)\n"
+        "  --replay-mismatch M  stop (default) | virtual   when the program sends a transaction the recording does not have next: stop\n"
+        "                       (exit status 3), or go on with the device's own model from its initial state (a note says so)\n"
         "  --dump               print the final state\n"
         "  --decoded            print what the decoders make of the program they fetch (EEPROM address, bytes, instruction, fetch cycles, source);\n"
         "                       a line that is not what the assembler produced is marked !!\n"
-        "Exit status: 0 ok, 1 assembly error / failed scenario / fault, 2 usage or I/O error.");
+        "Exit status: 0 ok, 1 assembly error / failed scenario / fault, 2 usage or I/O error, 3 a replayed device got a transaction its recording\n"
+        "does not have (--replay-mismatch stop).");
 }
 }  // namespace
 
@@ -74,7 +79,9 @@ int main(int argc, char** argv) {
     sim::SimConfig cfg;
     std::vector<std::string> inputs, incDirs;
     std::string verifyPath, eepromPath, eepromMapPath, envPath, scnPath, untilExpr, tracePath, eventsPath, vcdPath, profilePath, paramsPath;
-    std::vector<std::string> paramArgs;
+    std::vector<std::string> paramArgs, replayArgs;
+    std::string recordPath;
+    sim::ReplaySource::OnMismatch onMismatch = sim::ReplaySource::OnMismatch::Stop;
     long long cycles = 1000000;
     bool dump = false, decoded = false;
     for (int i = 1; i < argc; i++) {
@@ -102,6 +109,13 @@ int main(int argc, char** argv) {
         else if (a == "--trace") tracePath = need();
         else if (a == "--events") eventsPath = need();
         else if (a == "--vcd") vcdPath = need();
+        else if (a == "--record") recordPath = need();
+        else if (a == "--replay") replayArgs.push_back(need());
+        else if (a == "--replay-mismatch") {
+            const std::string m = need();
+            if (m != "stop" && m != "virtual") { std::fprintf(stderr, "asmsim: --replay-mismatch is stop or virtual, not %s\n", m.c_str()); return 2; }
+            onMismatch = m == "stop" ? sim::ReplaySource::OnMismatch::Stop : sim::ReplaySource::OnMismatch::Virtual;
+        }
         else if (a == "--dump") dump = true;
         else if (a == "--decoded") decoded = true;
         else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "asmsim: unknown option %s\n", a.c_str()); return 2; }
@@ -188,10 +202,37 @@ int main(int argc, char** argv) {
         return rep.ok ? 0 : 1;
     }
     if (!envPath.empty() && !readFile(envPath, cfg.env)) { std::fprintf(stderr, "asmsim: cannot read %s\n", envPath.c_str()); return 2; }
+    for (const std::string& ra : replayArgs) {                          // DEV=FILE: that device's lines of the recording
+        const size_t eq = ra.find('=');
+        if (eq == std::string::npos || eq == 0 || eq + 1 == ra.size()) { std::fprintf(stderr, "asmsim: --replay expects DEV=FILE, not %s\n", ra.c_str()); return 2; }
+        const std::string dev = ra.substr(0, eq), file = ra.substr(eq + 1);
+        std::string text, err;
+        sim::Recording rec;
+        if (!readFile(file, text)) { std::fprintf(stderr, "asmsim: cannot read %s\n", file.c_str()); return 2; }
+        if (!sim::parseRecording(text, rec, err)) { std::fprintf(stderr, "asmsim: %s: %s\n", file.c_str(), err.c_str()); return 2; }
+        sim::ReplaySource src;
+        src.file = file;
+        src.onMismatch = onMismatch;
+        for (const sim::RecordedXfer& x : rec.xfers) if (x.device == dev) src.xfers.push_back(x);
+        if (src.xfers.empty()) std::fprintf(stderr, "asmsim: warning: %s has no transaction of device %s\n", file.c_str(), dev.c_str());
+        cfg.replays[dev] = src;
+    }
+    cfg.record = !recordPath.empty();
     sim::Simulator s(r, cfg);
     for (auto& e : s.configErrors()) std::fprintf(stderr, "%s: %s\n", envPath.empty() ? "environment" : envPath.c_str(), e.c_str());
     if (!s.ok()) return 1;
+    for (const auto& rp : cfg.replays) {
+        bool found = false;
+        for (const sim::DeviceStatus& d : s.deviceStatus()) found |= d.name == rp.first;
+        if (!found) { std::fprintf(stderr, "asmsim: --replay %s: the environment has no device %s\n", rp.first.c_str(), rp.first.c_str()); return 2; }
+    }
 
+    struct ReplayNotes : sim::EventSink {                                 // --replay-mismatch virtual: say when a device left its recording
+        void onEvent(const sim::Event& e) override {
+            if (e.type == sim::EventType::Note && e.text.find("own model answers from now on") != std::string::npos) std::printf("replay: %s\n", e.text.c_str());
+        }
+    };
+    if (!cfg.replays.empty()) s.addSink(std::make_shared<ReplayNotes>());
     std::string trace, events, vcd;
     if (!tracePath.empty()) s.addSink(sim::makeTextTrace(&trace, false));
     if (!eventsPath.empty()) s.addSink(sim::makeCsvTrace(&events));
@@ -211,8 +252,7 @@ int main(int argc, char** argv) {
         l.maxCycles = (sim::Cycle)cycles;
         l.untilExpr = untilExpr;
         sim::RunResult rr = s.run(l);
-        static const char* names[] = {"none", "cycle limit", "instruction limit", "breakpoint", "watchpoint", "fault", "idle", "condition"};
-        std::printf("stopped: %s at cycle %llu%s%s\n", names[(int)rr.reason], (unsigned long long)rr.now, rr.detail.empty() ? "" : " - ", rr.detail.c_str());
+        std::printf("stopped: %s at cycle %llu%s%s\n", sim::stopReasonName(rr.reason), (unsigned long long)rr.now, rr.detail.empty() ? "" : " - ", rr.detail.c_str());
         for (Domain d : {Domain::Main, Domain::Peri}) {
             if (!s.fault(d)) continue;
             std::printf("%s FAULT %s at pc %u: %s\n", domainName(d), s.fault(d)->code.c_str(), s.fault(d)->pc, s.fault(d)->msg.c_str());
@@ -243,6 +283,24 @@ int main(int argc, char** argv) {
     if (!tracePath.empty()) io &= writeText(tracePath, trace);
     if (!eventsPath.empty()) io &= writeText(eventsPath, events);
     if (!vcdPath.empty()) io &= writeText(vcdPath, vcd);
+    if (!recordPath.empty()) {
+        std::vector<std::pair<std::string, std::string>> info = {{"version", "1"}, {"by", "asmsim"}};
+        std::string prog = inputs.empty() ? std::string() : inputs.back();             // (the program, not the definitions included before it)
+        for (const std::string& in : inputs) if (fs::path(in).extension() == ".asm") { prog = in; break; }
+        if (!prog.empty()) info.push_back({"program", fs::path(prog).filename().string()});
+        for (const sim::DeviceStatus& d : s.deviceStatus()) {
+            char a[8];
+            std::snprintf(a, sizeof a, "0x%02X", d.addr);
+            info.push_back({"device", d.name + " addr=" + a + " kind=" + d.kind});
+        }
+        std::string text = sim::formatRecordingHeader(info);
+        for (const sim::RecordedXfer& x : s.recorded()) text += sim::formatRecordedXfer(x);
+        io &= writeText(recordPath, text);
+    }
     if (!io) { std::fprintf(stderr, "asmsim: could not write an output file\n"); return 2; }
+    if (!s.replayMismatch().empty()) {
+        std::printf("replay mismatch: %s\n", s.replayMismatch().c_str());
+        return 3;
+    }
     return status;
 }

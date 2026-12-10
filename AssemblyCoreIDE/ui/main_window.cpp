@@ -139,8 +139,10 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
         if (!*alive) return true;
         std::shared_ptr<LiveRelay> r = ctx_.debugger.liveRelay();
         if (!r || !r->anyLive() || !ctx_.debugger.active()) return true;
-        return ask(tr("Real sensors"), tr("Devices of this simulation answer from real sensors. Going back sends their reads and writes to the sensors again "
-                                         "(there is no recording to replay yet). Go on?"), QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) == QMessageBox::Yes;
+        // what the sensors already answered comes from this session's recording (W-9f): nothing is sent to them again until the run goes past it
+        ctx_.log.fire(tr("Going back: the real sensors' transactions up to now are answered from this session's recording (%1 recorded); "
+                         "the sensors are read again only past its end").arg((qulonglong)r->recordedCount()));
+        return true;
     };
     // problems in the bytes the decoders fetch are known as soon as debugging starts: say so once, and show them in Problems
     conns_.add(ctx.debugger.runtimeProblemsChanged, [this] {
@@ -1432,10 +1434,12 @@ void MainWindow::onStopped(const SimUpdate& u, const DebugLocation& where) {
         case StopReason::Condition: why = tr("condition became true"); break;
         case StopReason::InstrLimit: why = QString(); break;           // a step: nothing to say
         case StopReason::DeviceLink: why = tr("a live connection failed"); break;
+        case StopReason::ReplayMismatch: why = tr("a device got a transaction its recording does not have"); break;
         default: break;
     }
     QString msg = why;
-    if (u.stop.reason == StopReason::Fault || u.stop.reason == StopReason::Watchpoint || u.stop.reason == StopReason::DeviceLink) msg += ": " + fromStd(u.stop.detail);
+    if (u.stop.reason == StopReason::Fault || u.stop.reason == StopReason::Watchpoint || u.stop.reason == StopReason::DeviceLink || u.stop.reason == StopReason::ReplayMismatch)
+        msg += ": " + fromStd(u.stop.detail);
     if (u.stop.reason == StopReason::Idle || u.stop.reason == StopReason::CycleLimit || u.stop.reason == StopReason::TimeLimit) msg += ": " + fromStd(u.stop.detail);
     if (!msg.isEmpty()) {
         statusBar()->showMessage(msg, 8000);

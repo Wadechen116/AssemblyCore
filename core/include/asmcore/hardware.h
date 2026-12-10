@@ -92,11 +92,19 @@ struct HwConnection {                                // [connection NAME]: one a
     int speed = 100;                                 // I2C clock in kHz: ch341 20 / 100 / 400 / 750
     std::string description;
 };
-struct HwDataSource {                                // one line of [datasource]:  DEVICE = live CONNECTION [addr=0x68]
+// One line of [datasource]:
+//   DEVICE = live CONNECTION [addr=0x68] [on_mismatch=stop|virtual|live]   a real sensor over a connection (W-9g)
+//   DEVICE = replay FILE [on_mismatch=stop|virtual]                        answers from a recording (.rec, docs/SIM.md 4e; W-9a)
+// on_mismatch: what happens when the program sends a transaction the recording does not have next -- a replay, or (live) the transactions a
+// rewind or restart goes over again, which the session's own recording answers (W-9f). stop (default): the run stops with an error; virtual:
+// the device's simulator model answers from then on; live: the real sensor answers from then on.
+struct HwDataSource {
     std::string device;                              // a [device] name
-    std::string source = "live";                     // live (real sensor over a connection); the simulator's own model needs no line
-    std::string connection;
-    int addr = -1;                                   // 7-bit address on the real bus, -1 = the device's address
+    std::string source = "live";                     // live | replay; the simulator's own model needs no line
+    std::string connection;                          // live
+    int addr = -1;                                   // live: 7-bit address on the real bus, -1 = the device's address
+    std::string file;                                // replay: the recording, relative to the .achw file (quoted when it has spaces)
+    std::string onMismatch;                          // "" = stop
 };
 
 // Environment sections the designer does not model field by field ([sim] [timing] [latency] [bus] [signal] [condition] [inject]):

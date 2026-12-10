@@ -1,0 +1,12 @@
+# AssemblyCoreIDE project
+name = 25_replay_mpu6050
+source = board.gen.inc
+source = replay_mpu6050.asm
+hardware = board.achw
+environment = board.gen.env.cfg
+scenario = replay_mpu6050.scn
+simparams = replay_mpu6050.simparams
+call_model = inline
+dataflow = warn
+output_dir = out_sample25
+sample_expect = ok

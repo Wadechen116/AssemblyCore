@@ -153,7 +153,7 @@ line = .include "other.inc"
 
 ## 裝置資料來源（`[connection 名稱]`、`[datasource]`）
 
-讓 IDE 模擬時某個裝置改由**真實 sensor** 回答（`docs/EDGE_SENSORS.md` 10.3、10.6、W-9b／W-9g）。這兩個區段**只影響 IDE 的模擬**：產生的定義檔與環境檔不含它們，`asmsim` 與 `sample/check_samples.py` 也不讀（沒有即時連線，R-7），所以同一份專案在命令列仍由裝置原本的模型（虛擬 I2C 模組或 scripted）回答。
+讓 IDE 模擬時某個裝置改由**真實 sensor** 回答（`docs/EDGE_SENSORS.md` 10.3、10.6、W-9b／W-9g），或由**錄製檔**回答（`docs/SIM.md` 4e、W-9a）。這兩個區段不會寫進產生的定義檔與環境檔。即時轉送只在 IDE 有效：`asmsim` 與 `sample/check_samples.py` 沒有即時連線（R-7），由裝置原本的模型（虛擬 I2C 模組或 scripted）回答。重播則三處都有效：`check_samples.py` 會讀 `replay` 這一行並傳給 `asmsim --replay`。
 
 ```ini
 [connection bench]          ; 一塊轉接器（PC 與真實 I2C bus 之間）
@@ -161,14 +161,22 @@ type = ch341                ; 第一版只有 ch341（Windows；serial / sc18im 
 speed = 400                 ; I2C kHz：ch341 為 20 / 100 / 400 / 750
 description = CH341A 模組，I2C 模式，3.3 V
 
-[datasource]                ; 每行：裝置 = live 連線 [addr=實體位址]
+[datasource]                ; 每行：裝置 = live 連線 [addr=實體位址] [on_mismatch=stop|virtual|live]
 mpu6050 = live bench        ; 實體位址預設等於裝置的位址
 tmp102 = live bench addr=0x49
+hdc1080 = replay rec/hdc_bench.rec on_mismatch=virtual   ; 裝置 = replay 檔案 [on_mismatch=stop|virtual]；檔名有空白時加 "…"
 ```
+
+- `replay`：依序由錄製檔回答，檔案相對於 `.achw` 所在的資料夾（格式見 `docs/SIM.md` 4e）。檔案讀不到或沒有這個裝置的交易時，IDE 不會開始偵錯，並說明原因。
+- `on_mismatch`：程式送出的交易和錄製的下一筆不同時怎麼做。這裡的「錄製」對重播是錄製檔；對即時轉送是這次偵錯已經錄下的交易，倒轉或重新開始後由它回答。
+  - `stop`（預設）：停止並報錯。
+  - `virtual`：改用裝置原本的模型，從它的初始狀態開始。
+  - `live`：只能用在即時轉送；丟掉錄製剩下的部分，改由真實 sensor 回答。
+- `asmhw check`：`replay` 要有檔案；`on_mismatch` 的值不對時報錯（重播不能用 `live`）。
 
 - 沒有列在 `[datasource]` 的裝置照舊由模擬器的模型回答。
 - **用哪一顆 CH341**（index 0～3）是本機設定（IDE 設定 `live.index.<專案檔>.<連線>`），不寫進專案；換電腦只要在設計器重設 index。
-- 設計器：元件樹的「**裝置資料來源**」頁有兩個表：連線（名稱、類型、本機 index、速度、說明；[新增連線]、[移除連線]、[測試連線]）與裝置（每個模擬中的裝置一列，選「模擬器」或「live」、連線、實體位址）。[測試連線] 開啟轉接器，讀這條連線第一個裝置的識別暫存器（sensor 定義的 `id`，沒有時讀 0x00），顯示讀到的值與是否符合。
+- 設計器：元件樹的「**裝置資料來源**」頁有兩個表：連線（名稱、類型、本機 index、速度、說明；[新增連線]、[移除連線]、[測試連線]）與裝置（每個模擬中的裝置一列：選「模擬器」、「live」或「重播」；live 選連線、填實體位址；重播填錄製檔或按「...」選檔；「對不上時」選處理方式）。表下方的「錄製」勾選決定即時轉送時要不要把 sensor 的回答寫成 `.rec` 檔（本機設定 `live.record`，預設開；檔案在輸出資料夾，每次模擬停下時寫入）。[測試連線] 開啟轉接器，讀這條連線第一個裝置的識別暫存器（sensor 定義的 `id`，沒有時讀 0x00），顯示讀到的值與是否符合。
 - 刪除裝置時它的資料來源一起刪除；裝置改名時跟著改；刪除連線時用它的資料來源一起刪除（那些裝置回到模擬器）。
 
 ## 命令列：`asmhw`

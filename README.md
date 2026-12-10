@@ -31,6 +31,7 @@ cmake --build build
 ctest --test-dir build                                  # 19 項；GUI 測試需 QT_QPA_PLATFORM=offscreen
 build/asmc --list --map --dbg examples/imu_gyro.asm
 build/asmsim examples/imu_gyro.asm --env examples/imu_env.cfg --scenario examples/imu_gyro.scn --vcd run.vcd
+build/asmsim ... --record run.rec                       # 錄下 I2C 裝置的交易；--replay DEV=run.rec 讓裝置依序由錄製回答（docs/SIM.md 4e）
 build/asmdis --main --check imu.main.bin                # 反組譯並確認重新組譯得到同一份映像
 ```
 

@@ -90,6 +90,7 @@ public:
         std::string device, connection;
         int addr = -1;                                 // on the real bus (the device's own address unless [datasource] says addr=)
         bool hasVirtual = false;                       // kind = virtual: there is a virtual I2C module to go on with (F-4)
+        std::string onMismatch;                        // [datasource] on_mismatch: stop (""), virtual, live
     };
 
     // The devices the description relays and their connections; `index` gives each connection's adapter index (local setting). Null when
@@ -114,9 +115,24 @@ public:
     // What a simulator needs to relay: the device kind "live" and the device -> kind table.
     void install(asmcore::sim::Extensions& ext, std::map<std::string, std::string>& deviceKinds);
 
+    // The session recording (W-9a / W-9f): every transaction a real sensor answered in this debug session, per device in the order of the run.
+    // A rewind or restart goes over them again from the recording (the device keeps its place in the simulator state); a run that goes another
+    // way meets the device's on_mismatch. The IDE writes it to a .rec file (recordingText) when the simulation stops.
+    bool recordedAt(const std::string& device, size_t i, asmcore::sim::RecordedXfer& out) const;
+    size_t appendRecorded(const asmcore::sim::RecordedXfer& x);           // returns the device's count
+    void dropRecordedFrom(const std::string& device, size_t i);
+    std::vector<asmcore::sim::RecordedXfer> recordedOf(const std::string& device, size_t n) const;   // the first n of a device
+    std::vector<asmcore::sim::RecordedXfer> recorded() const;             // every device, by cycle
+    size_t recordedCount() const;
+    uint64_t recordingRevision() const;                                   // changes with every append / drop
+    std::string recordingText(const std::vector<std::pair<std::string, std::string>>& info) const;   // a .rec file (docs/SIM.md 4e)
+
 private:
     std::vector<std::unique_ptr<Connection>> conns_;
     std::vector<Device> devs_;
+    mutable std::mutex recM_;
+    std::map<std::string, std::vector<asmcore::sim::RecordedXfer>> rec_;
+    uint64_t recRevision_ = 0;
 };
 
 // A test read through a connection for the Hardware Designer's [Test connection]: open, read `len` bytes from register `reg` of `addr7`, close.

@@ -34,6 +34,7 @@ CORE_SOURCES = \
     $$ASMCORE_DIR/src/sim/env.cpp \
     $$ASMCORE_DIR/src/sim/builtin.cpp \
     $$ASMCORE_DIR/src/sim/virtual_device.cpp \
+    $$ASMCORE_DIR/src/sim/recording.cpp \
     $$ASMCORE_DIR/src/sim/run.cpp \
     $$ASMCORE_DIR/src/sim/main_core.cpp \
     $$ASMCORE_DIR/src/sim/peri_core.cpp \
