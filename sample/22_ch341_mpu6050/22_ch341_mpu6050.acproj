@@ -1,0 +1,12 @@
+# AssemblyCoreIDE project
+name = 22_ch341_mpu6050
+source = board.gen.inc
+source = ch341_mpu6050.asm
+hardware = board.achw
+environment = board.gen.env.cfg
+scenario = ch341_mpu6050.scn
+simparams = ch341_mpu6050.simparams
+call_model = inline
+dataflow = warn
+output_dir = out_sample22
+sample_expect = ok

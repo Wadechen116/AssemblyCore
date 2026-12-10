@@ -178,12 +178,20 @@ extra_cycles = 0
 | 欄位 | 內容 |
 |---|---|
 | `name`、`kind`、`addr` | 區段名稱、`kind`（預設 `scripted`）、7-bit 位址 |
-| `source` | 數值的來源；目前固定是 `sim`（模擬器自己的模型），留給之後的即時轉送（W-9） |
+| `source` | 數值的來源：`sim`（模擬器自己的模型）；IDE 即時轉送的裝置是轉接器名稱（例如 `CH341 #0`），連線失敗後改用虛擬模組時是 `virtual (CH341 #0 failed)`（`docs/EDGE_SENSORS.md` W-9g）。來自裝置的 `I2cDevice::source()` |
+| `reportsNack` | 來源能不能看到 NACK；CH341 不能（R-13），此時 `nacks` 沒有意義。來自 `I2cDevice::reportsNack()` |
 | `xfers`、`nacks` | `EXEC_XFER` 打到這個位址的交易次數、其中 NACK 的次數（含 `nack` 注入與 `fault nack_every`） |
 | `last` | 最近一筆交易：讀或寫、是否 ACK、暫存器位址（`addrLen` 個 byte；0 = 沒送位址）、長度、資料（讀：回傳的 byte，NACK 時沒有；寫：寫入的 byte）、完成的週期；`start` = 實際的起始暫存器（`addrLen = 0` 的讀取是裝置當時的暫存器指標）；`touched` = 這筆交易碰到的欄位（只有 `kind = virtual`：讀到 byte 的欄位，`autoinc = false` 時只算起始暫存器；寫入只算沒有產生器的欄位；沒送位址的寫入只設指標，不算；NACK 時沒有），依交易**之前**的裝置狀態算出 |
-| `fields` | 只有 `kind = virtual`：每個欄位的名稱、單位、產生器種類（例如 `sine + noise`；沒有產生器時是 `registers`），以及**程式如果在這個週期讀它會得到的值**（換成暫存器 byte 之前）。`measure = on_write` 在第一次量測完成前 `valid = false`。沒有產生器的欄位依格式、`scale`、`offset` 換算暫存器內容 |
+| `fields` | 來自裝置的 `I2cDevice::fieldsNow()`；內建的虛擬模組如下，即時轉送的裝置是**最近一次從真實 sensor 讀到的 byte** 依欄位格式換算（`generator = live`，沒讀過的欄位 `valid = false`）。`kind = virtual`：每個欄位的名稱、單位、產生器種類（例如 `sine + noise`；沒有產生器時是 `registers`），以及**程式如果在這個週期讀它會得到的值**（換成暫存器 byte 之前）。`measure = on_write` 在第一次量測完成前 `valid = false`。沒有產生器的欄位依格式、`scale`、`offset` 換算暫存器內容 |
 
-- 統計與最近交易存在模擬器狀態裡，所以快照、`rewindTo` 都會帶著；倒轉後看到的是那個時間點的值。
+- 統計與最近交易存在模擬器狀態裡，所以快照、`rewindTo` 都會帶著；倒轉後看到的是那個時間點的值（即時轉送裝置的欄位值是最近讀到的 byte，不跟著倒轉）。
+- `touched` 由 `I2cDevice::touchedBy()` 算出；外掛裝置可以覆寫 `source`／`reportsNack`／`fieldsNow`／`touchedBy`，預設是內建虛擬模組的算法（其他裝置沒有欄位）。
+
+### 4d. 裝置改用別的種類、連線失敗（IDE 的即時轉送）
+
+- `SimConfig::deviceKinds`：裝置名稱 → 改用的種類。模擬器建立該 `[device]` 時改用這個種類的工廠，並把環境檔原本的種類放在鍵 `base_kind`；環境檔不必改。IDE 用它把 `[datasource]` 列出的裝置建成 `live`（`AssemblyCoreIDE/services/live_relay.*`）。
+- `I2cReply::linkError` 不是空字串：裝置**根本沒辦法回答**（轉接器拔掉、USB 錯誤）。這筆交易以 NACK 結束（設 `peri.error`），`run()` 在這條指令後以 `StopReason::DeviceLink` 停止，`detail` 是「裝置: 原因」。
+- `asmsim` 不用這些（沒有即時連線）。
 - 呼叫不改變任何狀態，模擬結果不受影響。
 
 ## 5. 除錯功能（C++ 介面，`Simulator`）
@@ -191,7 +199,7 @@ extra_cycles = 0
 | 功能 | 介面 |
 |---|---|
 | 執行 | `run(RunLimits)`（週期、指令數、`untilExpr`）、`step(domain)`、`stepOver(domain)`（以**來源行**為單位）、`runToPc` |
-| 停止原因 | `CycleLimit InstrLimit Breakpoint Watchpoint Fault Idle Condition` |
+| 停止原因 | `CycleLimit InstrLimit Breakpoint Watchpoint Fault Idle Condition`（另有 `Cancelled`、`TimeLimit`，以及即時轉送連線失敗的 `DeviceLink`，4d） |
 | 中斷點 | `addBreakpoint(domain, pc, 條件運算式)`；在指令**執行前**停止，再繼續時會越過同一處 |
 | 監看 | `addWatch("scratch[8..9]" \| "csr 0x120" \| "signal slot.valid" \| 任一運算式, 條件)`，值改變時停止 |
 | call stack | `callStack(domain)`：inline 模型由展開資訊還原；softret 模型由影子堆疊（轉移點推入、抵達返回點彈出）。每個 frame 有程序名與呼叫點的檔案／行號 |

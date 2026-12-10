@@ -218,12 +218,19 @@ void Simulator::Impl::xferComplete() {
     uint32_t xStart = x.addr;                                        // what the device cards show: worked out from the state before the transaction
     std::vector<std::string> xTouched;
     if (di_ != devIndexByAddr.end() && (size_t)di_->second < st.dev.size())
-        xTouched = virtualDeviceTouched(*devs[(size_t)di_->second].dev, st.dev[(size_t)di_->second], x.read, x.addr, x.addrLen, x.len, &xStart);
+        xTouched = devs[(size_t)di_->second].dev->touchedBy(st.dev[(size_t)di_->second], x.read, x.addr, x.addrLen, x.len, &xStart);
     if (n != st.nack.end() && n->second > 0) { n->second--; ack = false; }
     else if (eepromDevice(x, r)) ack = true;                         // the program store itself
     else if (di_ == devIndexByAddr.end()) ack = false;               // nobody at that address
     else if (x.read) { r = devs[(size_t)di_->second].dev->read(x.addr, x.addrLen, x.len, st.dev[(size_t)di_->second], st.now); ack = r.ack; }
     else { r = devs[(size_t)di_->second].dev->write(x.addr, x.addrLen, std::vector<uint8_t>{x.data}, st.dev[(size_t)di_->second], st.now); ack = r.ack; }
+    if (!r.linkError.empty()) {                                      // the device could not answer at all: a NACK, and the run stops (EDGE_SENSORS 10.6.1)
+        ack = false;
+        r.data.clear();
+        stopRequested = true;
+        stopWhy = StopReason::DeviceLink;
+        stopDetail = (di_ != devIndexByAddr.end() ? devs[(size_t)di_->second].spec.name : std::string("?")) + ": " + r.linkError;
+    }
     if (di_ != devIndexByAddr.end() && (size_t)di_->second < st.devStat.size()) {          // what the device cards show (docs/SIM.md 4c)
         State::DevStat& ds = st.devStat[(size_t)di_->second];
         ds.xfers++;

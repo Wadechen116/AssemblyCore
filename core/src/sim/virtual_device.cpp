@@ -624,6 +624,61 @@ std::vector<std::string> virtualDeviceTouched(const I2cDevice& dev, const std::v
     return v->touched(stateBefore, read, reg, addrLen, len, start);
 }
 
+namespace {
+// Only the field lines of a description: enough for build() to know the fields, whatever kind the device is.
+std::unique_ptr<VirtualDevice> fieldsOnly(const DeviceSpec& spec) {
+    DeviceSpec f;
+    f.name = spec.name;
+    f.addr = spec.addr;
+    for (auto& kv : spec.keys) if (kv.first.compare(0, 6, "field ") == 0) f.keys[kv.first] = kv.second;
+    std::string error;
+    return build(f, error, nullptr);
+}
+}  // namespace
+
+std::vector<DeviceFieldValue> decodeDeviceFields(const DeviceSpec& spec, const std::map<uint32_t, uint8_t>& regs) {
+    std::vector<DeviceFieldValue> out;
+    std::unique_ptr<VirtualDevice> d = fieldsOnly(spec);
+    if (!d) return out;
+    for (const Field& f : d->fields) {
+        DeviceFieldValue v;
+        v.name = f.name;
+        v.unit = f.unit;
+        v.generator = "live";
+        uint64_t r = 0;
+        bool all = true;
+        for (int i = 0; i < f.fmt.bytes && all; i++) {
+            auto it = regs.find(d->wrap(f.addr + (uint32_t)i));
+            if (it == regs.end()) { all = false; break; }
+            const int shift = f.fmt.big ? (f.fmt.bytes - 1 - i) * 8 : i * 8;
+            r |= (uint64_t)it->second << shift;
+        }
+        if (all) {
+            int64_t x = (int64_t)r;
+            if (f.fmt.sign && (r >> (f.fmt.bytes * 8 - 1)) & 1) x -= (int64_t)((uint64_t)1 << (f.fmt.bytes * 8));
+            v.valid = true;
+            v.value = (double)x * f.scale + f.offset;
+        }
+        out.push_back(v);
+    }
+    return out;
+}
+
+std::vector<std::string> deviceFieldsIn(const DeviceSpec& spec, uint32_t start, int n) {
+    std::vector<std::string> out;
+    std::unique_ptr<VirtualDevice> d = fieldsOnly(spec);
+    if (!d) return out;
+    for (const Field& f : d->fields) {
+        bool hit = false;
+        for (int i = 0; i < n && !hit; i++) {
+            const uint32_t a = d->wrap(start + (uint32_t)i);
+            hit = a >= f.addr && a < f.addr + (uint32_t)f.fmt.bytes;
+        }
+        if (hit) out.push_back(f.name);
+    }
+    return out;
+}
+
 std::vector<std::string> virtualDeviceWarnings(const DeviceSpec& spec) {
     std::vector<std::string> w;
     std::string error;

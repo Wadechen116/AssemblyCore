@@ -1357,6 +1357,7 @@ public:
             const Row* r = current();
             if (!r) return;
             if (!ctx_.debugger.active()) { ctx_.status.fire(tr("Start debugging first (F5), then use this")); return; }
+            if (ctx_.confirmRedo && !ctx_.confirmRedo()) return;
             ctx_.debugger.runToCycle(r->at);
         });
         connect(timer_, &QTimer::timeout, this, [this] { if (isVisible()) run(false); });

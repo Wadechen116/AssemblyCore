@@ -1960,6 +1960,26 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <source>XFER %1   NACK %2</source>
         <translation>XFER %1 次   NACK %2</translation>
     </message>
+    <message>
+        <source>virtual (%1 failed)</source>
+        <translation>虛擬（%1 失敗）</translation>
+    </message>
+    <message>
+        <source>Real sensor: the values are the bytes it gave last, decoded:</source>
+        <translation>真實 sensor：數值是它最近一次回傳的位元組換算結果：</translation>
+    </message>
+    <message>
+        <source>- (not read yet)</source>
+        <translation>-（尚未讀取）</translation>
+    </message>
+    <message>
+        <source>XFER %1   NACK -</source>
+        <translation>XFER %1 次   NACK -</translation>
+    </message>
+    <message>
+        <source>This connection cannot see a NACK (CH341): a sensor that is not connected reads 0xFF.</source>
+        <translation>這條連線無法偵測 NACK（CH341）：沒接上的 sensor 會讀到 0xFF。</translation>
+    </message>
 </context>
 <context>
     <name>ListingPanel</name>
@@ -4797,6 +4817,118 @@ fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</trans
         <source>  (not defined)</source>
         <translation>  （未定義）</translation>
     </message>
+    <message>
+        <source>Where the simulation gets each device&apos;s answers. &apos;Simulator model&apos; is the device as described (scripted or virtual I2C module). &apos;Live&apos; sends Peri&apos;s transactions to a real sensor through a connection (a CH341 USB-to-I2C adapter, Windows). This only changes how the IDE simulates: the generated files and asmsim do not use it. Which adapter (index) a connection uses is a setting of this PC, not of the project.</source>
+        <translation>模擬時每個裝置由誰回答。「模擬器」＝依描述的裝置（scripted 或虛擬 I2C 模組）；「live」＝把 Peri 的交易經連線送到真實 sensor（CH341 USB 轉 I2C 轉接器，Windows）。這只影響 IDE 的模擬：產生的檔案與 asmsim 不使用。連線用哪一個轉接器（index）是這台電腦的設定，不在專案裡。</translation>
+    </message>
+    <message>
+        <source>Connections (adapters)</source>
+        <translation>連線（轉接器）</translation>
+    </message>
+    <message>
+        <source>Adapter index (this PC)</source>
+        <translation>轉接器 index（本機）</translation>
+    </message>
+    <message>
+        <source>I2C kHz</source>
+        <translation>I2C kHz</translation>
+    </message>
+    <message>
+        <source>Add connection</source>
+        <translation>新增連線</translation>
+    </message>
+    <message>
+        <source>Remove connection</source>
+        <translation>移除連線</translation>
+    </message>
+    <message>
+        <source>Test connection</source>
+        <translation>測試連線</translation>
+    </message>
+    <message>
+        <source>Opens the adapter and reads the identity register (WHO_AM_I) of the first device on this connection, or register 0x00</source>
+        <translation>開啟轉接器，讀這條連線第一個裝置的識別暫存器（WHO_AM_I），沒有時讀暫存器 0x00</translation>
+    </message>
+    <message>
+        <source>A CH341 cannot see a NACK: a sensor that is not connected reads 0xFF and the NACK path of Peri cannot be tested with it (use the virtual module&apos;s fault injection for that). Set the module to I2C mode and 3.3 V for a 3.3 V sensor.</source>
+        <translation>CH341 無法偵測 NACK：沒接上的 sensor 會讀到 0xFF，也無法用它測 Peri 的 NACK 路徑（請改用虛擬模組的錯誤注入）。模組請設在 I2C 模式；3.3 V 的 sensor 請切到 3.3 V。</translation>
+    </message>
+    <message>
+        <source>Devices and their data source</source>
+        <translation>裝置與資料來源</translation>
+    </message>
+    <message>
+        <source>Device</source>
+        <translation>裝置</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>來源</translation>
+    </message>
+    <message>
+        <source>Connection</source>
+        <translation>連線</translation>
+    </message>
+    <message>
+        <source>Address on the real bus</source>
+        <translation>真實 bus 上的位址</translation>
+    </message>
+    <message>
+        <source>Which CH341 on this PC (0 = the first one plugged in). Kept in the IDE settings, not in the project.</source>
+        <translation>這台電腦上的第幾個 CH341（0 = 第一個插上的）。存在 IDE 設定，不在專案裡。</translation>
+    </message>
+    <message>
+        <source>%1 at %2, kind %3</source>
+        <translation>%1，位址 %2，種類 %3</translation>
+    </message>
+    <message>
+        <source>simulator (virtual I2C module)</source>
+        <translation>模擬器（虛擬 I2C 模組）</translation>
+    </message>
+    <message>
+        <source>simulator (scripted model)</source>
+        <translation>模擬器（scripted 模型）</translation>
+    </message>
+    <message>
+        <source>live (real sensor)</source>
+        <translation>live（真實 sensor）</translation>
+    </message>
+    <message>
+        <source>Empty: the device&apos;s own address (%1). Set it when the real sensor sits at another address.</source>
+        <translation>空白：用裝置自己的位址（%1）。真實 sensor 在別的位址時才填。</translation>
+    </message>
+    <message>
+        <source>Add a connection first.</source>
+        <translation>請先新增連線。</translation>
+    </message>
+    <message>
+        <source>No device uses connection %1 yet: set a device&apos;s source to live first.</source>
+        <translation>還沒有裝置使用連線 %1：請先把某個裝置的來源設成 live。</translation>
+    </message>
+    <message>
+        <source>Connection %1 (%2 #%3): %4</source>
+        <translation>連線 %1（%2 #%3）：%4</translation>
+    </message>
+    <message>
+        <source>Connection %1 (%2 #%3): %4 at %5, register %6 reads %7</source>
+        <translation>連線 %1（%2 #%3）：%4 位址 %5，暫存器 %6 讀到 %7</translation>
+    </message>
+    <message>
+        <source> (the expected identity: OK)</source>
+        <translation>（符合預期的識別值：OK）</translation>
+    </message>
+    <message>
+        <source> (expected %1)</source>
+        <translation>（預期 %1）</translation>
+    </message>
+    <message>
+        <source> -- 0xFF: probably nothing answers at that address (a CH341 cannot see a NACK)</source>
+        <translation> —— 0xFF：該位址多半沒有裝置回應（CH341 無法偵測 NACK）</translation>
+    </message>
+    <message>
+        <source>Device data sources</source>
+        <translation>裝置資料來源</translation>
+    </message>
 </context>
 <context>
     <name>acide::MainWindow</name>
@@ -5707,6 +5839,54 @@ An IDE for the Sensor Micro-Sequencer ISA, built on the AssemblyCore assembler.<
     <message>
         <source>No device %1 in the hardware description</source>
         <translation>硬體描述中沒有裝置 %1</translation>
+    </message>
+    <message>
+        <source>Real sensors</source>
+        <translation>真實 sensor</translation>
+    </message>
+    <message>
+        <source>Devices of this simulation answer from real sensors. Going back sends their reads and writes to the sensors again (there is no recording to replay yet). Go on?</source>
+        <translation>這次模擬有裝置由真實 sensor 回答。往回會把它們的讀寫再送到 sensor 一次（目前還沒有錄製可以重播）。要繼續嗎？</translation>
+    </message>
+    <message>
+        <source>Connection %1 (%2): %3</source>
+        <translation>連線 %1（%2）：%3</translation>
+    </message>
+    <message>
+        <source>Devices on it: %1</source>
+        <translation>受影響的裝置：%1</translation>
+    </message>
+    <message>
+        <source>Go on with the virtual I2C module for these devices?</source>
+        <translation>要讓這些裝置改用虛擬 I2C 模組繼續模擬嗎？</translation>
+    </message>
+    <message>
+        <source>(A device without a virtual module answers from its plain register table.)</source>
+        <translation>（沒有虛擬模組設定的裝置會用它的暫存器表回答。）</translation>
+    </message>
+    <message>
+        <source>(What was already written to the real sensor does not carry over: the virtual module starts from its own initial state.)</source>
+        <translation>（已經寫到真實 sensor 的設定不會帶過去：虛擬模組從自己的初始狀態開始。）</translation>
+    </message>
+    <message>
+        <source>Connection failed</source>
+        <translation>連線失敗</translation>
+    </message>
+    <message>
+        <source>Use the virtual I2C module</source>
+        <translation>改用虛擬 I2C 模組</translation>
+    </message>
+    <message>
+        <source>Stop the simulation</source>
+        <translation>停止模擬</translation>
+    </message>
+    <message>
+        <source>[live] %1 now answer from the virtual I2C module (connection %2 failed: %3); this applies to this simulation only</source>
+        <translation>[live] %1 改由虛擬 I2C 模組回答（連線 %2 失敗：%3）；只在這次模擬有效</translation>
+    </message>
+    <message>
+        <source>a live connection failed</source>
+        <translation>即時連線失敗</translation>
     </message>
 </context>
 <context>

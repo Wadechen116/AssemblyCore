@@ -68,6 +68,12 @@ bool Simulator::Impl::buildDevice(const IniSection& s) {
     if (!a || !numberOf(*this, *a, v) || v < 0 || v > 0x7F) { line("addr = <7-bit address> is required"); return false; }
     ds.addr = (int)v;
     std::string kind = s.get("kind") ? lower(*s.get("kind")) : "scripted";
+    auto over = cfg.deviceKinds.find(s.name);                      // the IDE relays it (SimConfig::deviceKinds)
+    if (over != cfg.deviceKinds.end()) {
+        ds.keys["base_kind"] = {kind};
+        ds.keys["kind"] = {over->second};
+        kind = over->second;
+    }
     auto f = ext.devices().find(kind);
     if (f == ext.devices().end()) { line("unknown device kind '" + kind + "'"); return false; }
     if (devIndexByAddr.count(ds.addr)) { line("I2C address " + std::to_string(ds.addr) + " is used twice"); return false; }

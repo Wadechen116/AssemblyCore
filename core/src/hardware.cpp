@@ -293,6 +293,34 @@ bool parseHardware(const std::string& text, Hardware& out, std::vector<std::stri
                 else err(s, "unknown key '" + k + "'");
             }
             out.services.push_back(sv);
+        } else if (s.kind == "connection") {
+            HwConnection c;
+            c.name = s.name;
+            for (auto& kv : s.kv) {
+                long long v = 0;
+                if (kv.first == "type") c.type = lower(kv.second);
+                else if (kv.first == "speed") { if (!parseNum(kv.second, v)) err(s, "speed must be a number (kHz)"); else c.speed = (int)v; }
+                else if (kv.first == "description") c.description = kv.second;
+                else err(s, "unknown key '" + kv.first + "'");
+            }
+            out.connections.push_back(c);
+        } else if (s.kind == "datasource") {
+            for (auto& kv : s.kv) {
+                HwDataSource d;
+                d.device = kv.first;
+                std::istringstream in(kv.second);
+                std::string tok;
+                in >> d.source >> d.connection;
+                d.source = lower(d.source);
+                bool good = !d.source.empty() && !d.connection.empty();
+                while (good && in >> tok) {
+                    long long v = 0;
+                    if (lower(tok.substr(0, 5)) == "addr=" && parseNum(tok.substr(5), v)) d.addr = (int)v;
+                    else good = false;
+                }
+                if (!good) err(s, kv.first + ": DEVICE = live CONNECTION [addr=0x68]");
+                else out.dataSources.push_back(d);
+            }
         } else if (s.kind == "raw_inc") {
             for (auto& kv : s.kv) {
                 if (kv.first == "line") out.rawInc.push_back(kv.second);
@@ -393,6 +421,19 @@ std::string serializeHardware(const Hardware& hw) {
         writeSection(o, "service " + s.name, kv);
     }
     for (const HwSection& s : hw.env) writeSection(o, s.kind + (s.name.empty() ? "" : " " + s.name), s.kv);
+    for (const HwConnection& c : hw.connections) {
+        std::vector<std::pair<std::string, std::string>> kv;
+        if (!c.description.empty()) kv.push_back({"description", c.description});
+        kv.push_back({"type", c.type});
+        kv.push_back({"speed", std::to_string(c.speed)});
+        writeSection(o, "connection " + c.name, kv);
+    }
+    if (!hw.dataSources.empty()) {
+        std::vector<std::pair<std::string, std::string>> kv;
+        for (const HwDataSource& d : hw.dataSources)
+            kv.push_back({d.device, d.source + " " + d.connection + (d.addr >= 0 ? " addr=" + hex(d.addr, 2) : std::string())});
+        writeSection(o, "datasource", kv);
+    }
     if (!hw.rawInc.empty()) {
         std::vector<std::pair<std::string, std::string>> kv;
         for (auto& l : hw.rawInc) kv.push_back({"line", l});
@@ -840,7 +881,44 @@ std::vector<HwProblem> validateHardware(const Hardware& hw) {
         if (s.len == -1) warn(w, "no payload length declared: the assembler cannot check that Peri publishes and Main consumes the same number of bytes");
         if (s.wire == '?' && s.len >= 2) warn(w, "no byte order declared for a multi-byte payload: the assembler cannot warn about a missing byte swap (W514)");
     }
+
+    // device data sources (docs/EDGE_SENSORS.md 10.3: rules M-4, H-c)
+    std::set<std::string> conns;
+    for (const HwConnection& c : hw.connections) {
+        const std::string w = "connection " + c.name;
+        if (!identOk(c.name)) err(w, "'" + c.name + "' is not a valid name (letters, digits and _, not starting with a digit)");
+        else if (!conns.insert(c.name).second) err(w, "there is already a connection named " + c.name);
+        if (c.type != "ch341") err(w, "type '" + c.type + "' is not supported (ch341)");
+        else if (c.speed != 20 && c.speed != 100 && c.speed != 400 && c.speed != 750) err(w, "a CH341 runs at 20, 100, 400 or 750 kHz");
+        if (c.type == "ch341") warn(w, "a CH341 does not report NACK: a device that is not connected reads 0xFF (docs/EDGE_SENSORS.md R-13)");
+    }
+    std::set<std::string> sourced;
+    std::map<std::string, std::map<int, std::string>> busAddr;          // connection -> real address -> device
+    for (const HwDataSource& d : hw.dataSources) {
+        const std::string w = "datasource " + d.device;
+        const HwDevice* dev = nullptr;
+        for (const HwDevice& x : hw.devices) if (x.name == d.device) dev = &x;
+        if (!dev) { err(w, "there is no device named " + d.device); continue; }
+        if (!dev->simulated) err(w, "device " + d.device + " is not simulated (simulated = false): it has no place in the simulator to answer from");
+        if (!sourced.insert(d.device).second) err(w, "device " + d.device + " has two data sources");
+        if (d.source != "live") err(w, "source '" + d.source + "' is not supported (live)");
+        if (!hw.findConnection(d.connection)) err(w, "there is no connection named " + d.connection);
+        const int a = d.addr >= 0 ? d.addr : dev->addr;
+        if (a < 0 || a > 0x7F) { err(w, "the address must be a 7-bit address (0x00..0x7F)"); continue; }
+        auto& used = busAddr[d.connection];
+        if (used.count(a)) err(w, "address " + hex(a, 2) + " on connection " + d.connection + " is already used by " + used[a] + ": two devices at one address on a real bus answer together");
+        else used[a] = d.device;
+    }
     return p;
+}
+
+const HwConnection* Hardware::findConnection(const std::string& n) const {
+    for (const HwConnection& c : connections) if (c.name == n) return &c;
+    return nullptr;
+}
+const HwDataSource* Hardware::findDataSource(const std::string& device) const {
+    for (const HwDataSource& d : dataSources) if (d.device == device) return &d;
+    return nullptr;
 }
 
 // ---- tool-based check ----------------------------------------------------------------------------------------------------------------

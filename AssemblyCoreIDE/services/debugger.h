@@ -12,6 +12,7 @@
 #include <functional>
 #include <set>
 
+#include "live_relay.h"
 #include "settings.h"
 #include "signal.h"
 #include "sim_session.h"
@@ -158,6 +159,16 @@ public:
     Signal<const SimUpdate&, const DebugLocation&> stopped;   // a command finished: why, and where the user should look
     Signal<> runtimeProblemsChanged;                       // runtimeProblems() changed (before `updated` of the same update)
 
+    // ---- live relay (docs/EDGE_SENSORS.md 10.6, W-9g): devices the hardware description relays to real sensors
+    // start() opens their connections. For the ones that failed it asks this (the UI shows the 10.6.1 dialog): call relay.useVirtual(name) for each
+    // connection that goes on with the virtual module, or return false (with `why`) not to start. Unset: a failed connection fails the start.
+    std::function<bool(LiveRelay& relay, const std::vector<std::pair<std::string, std::string>>& failed, std::string& why)> onLiveFailed;
+    // The relay of the session (null when nothing is relayed). Its connections can be switched to the virtual module while it runs.
+    std::shared_ptr<LiveRelay> liveRelay() const { return relay_; }
+    // Which adapter a connection uses on this PC (a local setting; 0 when never set).
+    int liveIndex(const std::string& connection) const;
+    void setLiveIndex(const std::string& connection, int index);
+
 private:
     SnapshotPtr programForMapping() const;
     std::vector<BreakpointSpec> specs(std::vector<size_t>* owner = nullptr) const;
@@ -183,6 +194,7 @@ private:
     std::vector<BreakpointSpec> specList_;                 // what was last sent to the session
     std::vector<size_t> specOwner_;                        // spec index -> index into bps_ (to attribute hits)
     TraceRing trace_;
+    std::shared_ptr<LiveRelay> relay_;
     ConnectionBag conns_;
 };
 

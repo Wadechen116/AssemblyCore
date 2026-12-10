@@ -8,6 +8,8 @@
 #include "hardware_link.h"
 
 #include <algorithm>
+#include <cctype>
+#include <tuple>
 #include <fstream>
 #include <sstream>
 
@@ -232,9 +234,10 @@ protected:
                 p.drawText(QRectF(S.x + capW, capY, 600, 18), Qt::AlignLeft | Qt::AlignVCenter, QCoreApplication::translate("IsaTopView", "(hardware changed: restart to apply)"));
             }
         }
-        const QColor fill("#2f5d8a");                                                       // virtual (simulated) devices: blue
         for (size_t i = 0; i < v_.cards_.size(); i++) {
             const IsaTopView::Card& c = v_.cards_[i];
+            // virtual (simulated): blue; a real sensor: green; virtual after its connection failed: amber
+            const QColor fill(c.source == 1 ? "#2e6e4a" : c.source == 2 ? "#7a5c1c" : "#2f5d8a");
             const QRectF r(S.cardX((int)i), S.cardY((int)i), S.w, S.h);
             p.setPen(QPen(fill.darker(150), 1));
             p.setBrush(fill);
@@ -248,14 +251,14 @@ protected:
             QFont sf = ui_;                                                                 // the badge
             sf.setPixelSize(10);
             sf.setBold(true);
-            const QString badge = QCoreApplication::translate("IsaTopView", "virtual");
-            const int bw = QFontMetrics(sf).horizontalAdvance(badge) + 10;
+            const QString badge = QString::fromUtf8(c.badge.c_str());
+            const int bw = std::min((int)(r.width() / 2), QFontMetrics(sf).horizontalAdvance(badge) + 10);
             const QRectF tag(r.right() - bw - 6, r.y() + 4, bw, 16);
-            p.setBrush(QColor("#4fa3ff"));
+            p.setBrush(QColor(c.source == 1 ? "#5fd38a" : c.source == 2 ? "#ffc44d" : "#4fa3ff"));
             p.drawRoundedRect(tag, 4, 4);
             p.setFont(sf);
             p.setPen(QColor(10, 20, 40));
-            p.drawText(tag, Qt::AlignCenter, badge);
+            p.drawText(tag, Qt::AlignCenter, QFontMetrics(sf).elidedText(badge, Qt::ElideRight, bw - 6));
             QFont tf = ui_;
             tf.setBold(true);
             p.setFont(tf);
@@ -681,7 +684,7 @@ std::string numberText(double v) {
 }  // namespace
 
 std::string IsaTopView::Card::text() const {
-    std::string t = title + "\n" + sensor + "\n" + last;
+    std::string t = title + "  [" + badge + "]\n" + sensor + "\n" + last;
     for (const auto& f : fields) t += "\n" + f.first + " " + f.second;
     return t + "\n" + stats;
 }
@@ -697,6 +700,7 @@ void IsaTopView::loadSensorInfo() {
     if (ctx_.workspace.revision() == sensorFor_) return;
     sensorFor_ = ctx_.workspace.revision();
     sensorOf_.clear();
+    liveOf_.clear();
     if (!ctx_.workspace.hasProject() || ctx_.workspace.project().hardware.empty()) return;
     asmcore::Hardware hw;
     std::vector<std::string> errors;
@@ -705,6 +709,12 @@ void IsaTopView::loadSensorInfo() {
         if (d.sensor.empty()) continue;
         const asmcore::HwSensor* s = hw.findSensor(d.sensor);
         sensorOf_[d.name] = s && !s->type.empty() ? d.sensor + " (" + s->type + ")" : d.sensor;
+    }
+    for (const asmcore::HwDataSource& d : hw.dataSources) {
+        const asmcore::HwConnection* c = hw.findConnection(d.connection);
+        std::string type = c ? c->type : std::string("?");
+        for (char& ch : type) ch = (char)std::toupper((unsigned char)ch);
+        liveOf_[d.device] = type + " " + d.connection;
     }
 }
 
@@ -726,15 +736,18 @@ void IsaTopView::refreshCards(const SimView* view) {
         }
     }
     const std::vector<asmcore::sim::DeviceStatus>& fromEnv = envDevices_;
-    auto virtuals = [](const std::vector<asmcore::sim::DeviceStatus>& v) {
-        std::vector<std::pair<std::string, int>> out;
-        for (const auto& d : v) if (d.kind == "virtual") out.push_back({d.name, d.addr});
+    loadSensorInfo();
+    // a card for each virtual device (2) and each device relayed to a real sensor (4) (U-10; scripted devices and the EEPROM have none)
+    auto carded = [this](const asmcore::sim::DeviceStatus& d) { return d.kind == "virtual" || d.kind == "live" || liveOf_.count(d.name) != 0; };
+    auto cardSet = [&](const std::vector<asmcore::sim::DeviceStatus>& v, bool fromFile) {
+        std::vector<std::tuple<std::string, int, bool>> out;
+        for (const auto& d : v)
+            if (carded(d)) out.push_back(std::make_tuple(d.name, d.addr, fromFile ? liveOf_.count(d.name) != 0 : d.kind == "live"));
         return out;
     };
     const bool live = view != nullptr;
     const std::vector<asmcore::sim::DeviceStatus>& devices = live ? view->devices : fromEnv;   // debugging: what is simulated
-    if (live && ctx_.workspace.hasProject()) cardsStale_ = virtuals(fromEnv) != virtuals(view->devices);
-    loadSensorInfo();
+    if (live && ctx_.workspace.hasProject()) cardsStale_ = cardSet(fromEnv, true) != cardSet(view->devices, false);
     // a device whose transaction count rose since the view before had a transaction: its card and branch flash (red if a NACK came with it). (Events
     // alone would miss some: at speed an update carries only the newest events.) A count that went down is a rewind or a restart: no flash.
     if (live) {
@@ -754,11 +767,20 @@ void IsaTopView::refreshCards(const SimView* view) {
         seenXfers_.swap(seen);
     } else { seenXfers_.clear(); cardRowAt_.clear(); }
     for (const asmcore::sim::DeviceStatus& d : devices) {
-        if (d.kind != "virtual") continue;                                              // (U-10: scripted devices and the EEPROM have no card)
+        if (!carded(d)) continue;
         if ((int)cards_.size() >= IsaDevSlot::kMaxCards) { hiddenCards_++; continue; }
         Card c;
         c.name = d.name;
         c.addr = d.addr;
+        const auto lv = liveOf_.find(d.name);
+        if (live && d.kind == "live") {
+            c.source = d.source.compare(0, 7, "virtual") == 0 ? 2 : 1;
+            c.badge = c.source == 2 ? QCoreApplication::translate("IsaTopView", "virtual (%1 failed)").arg(QString::fromStdString(d.source.substr(d.source.find('(') + 1, d.source.find(" failed") - d.source.find('(') - 1))).toStdString()
+                                    : d.source;
+        } else if (!live && lv != liveOf_.end()) {
+            c.source = 1;
+            c.badge = lv->second;
+        } else c.badge = QCoreApplication::translate("IsaTopView", "virtual").toStdString();
         c.title = d.name + "  " + hexOf((uint32_t)d.addr, 2);
         auto s = sensorOf_.find(d.name);
         c.sensor = s != sensorOf_.end() ? s->second : QCoreApplication::translate("IsaTopView", "no sensor definition").toStdString();
@@ -775,18 +797,23 @@ void IsaTopView::refreshCards(const SimView* view) {
                 if (d.last.data.size() > 8) c.last += " ..";
             }
         }
-        c.tip = d.name + " @ " + hexOf((uint32_t)d.addr, 2) + "  [" + c.sensor + "]\n" +
-                QCoreApplication::translate("IsaTopView", "What a read in this cycle would give (before it becomes register bytes):").toStdString();
+        c.tip = d.name + " @ " + hexOf((uint32_t)d.addr, 2) + "  [" + c.sensor + "]  " + c.badge + "\n" +
+                (c.source == 1 ? QCoreApplication::translate("IsaTopView", "Real sensor: the values are the bytes it gave last, decoded:").toStdString()
+                               : QCoreApplication::translate("IsaTopView", "What a read in this cycle would give (before it becomes register bytes):").toStdString());
         for (const asmcore::sim::DeviceFieldValue& f : d.fields) {
             std::string v = !live ? "- " + f.unit
                             : f.valid ? numberText(f.value) + (f.unit.empty() ? std::string() : " " + f.unit)
-                                      : QCoreApplication::translate("IsaTopView", "- (not measured yet)").toStdString();
+                            : c.source == 1 ? QCoreApplication::translate("IsaTopView", "- (not read yet)").toStdString()
+                                            : QCoreApplication::translate("IsaTopView", "- (not measured yet)").toStdString();
             while (!v.empty() && v.back() == ' ') v.pop_back();
             c.fields.push_back({f.name, v});
             c.tip += "\n  " + f.name + " = " + v + "   (" + f.generator + ")";
         }
-        c.stats = live ? QCoreApplication::translate("IsaTopView", "XFER %1   NACK %2").arg((qulonglong)d.xfers).arg((qulonglong)d.nacks).toStdString()
-                       : QCoreApplication::translate("IsaTopView", "start debugging (F5) for values").toStdString();
+        c.stats = !live ? QCoreApplication::translate("IsaTopView", "start debugging (F5) for values").toStdString()
+                  : d.reportsNack ? QCoreApplication::translate("IsaTopView", "XFER %1   NACK %2").arg((qulonglong)d.xfers).arg((qulonglong)d.nacks).toStdString()
+                                  : QCoreApplication::translate("IsaTopView", "XFER %1   NACK -").arg((qulonglong)d.xfers).toStdString();
+        if (live && !d.reportsNack)
+            c.tip += "\n" + QCoreApplication::translate("IsaTopView", "This connection cannot see a NACK (CH341): a sensor that is not connected reads 0xFF.").toStdString();
         if (d.last.valid) c.stats += "   @" + std::to_string((unsigned long long)d.last.at);
         c.tip += "\n" + QCoreApplication::translate("IsaTopView", "Click: show it in the Hardware Designer").toStdString();
         cards_.push_back(c);

@@ -309,12 +309,17 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 情境檔不比對精確值，檢查兩輪的 service 順序、結果槽與 CSR 的原始值在產生器範圍內、`slot.overrun == 0`、`peri.error == 0`。
 * 程式碼與工具沒有改；`check_samples.py` 自動掃到（8 項全過）。
 
+### 2.28 CH341 即時轉送：模擬時讀真實 sensor（2026-12-09，`docs/EDGE_SENSORS.md` W-9g＋最小 W-9b，10.15）
+
+* `.achw` 新增 `[connection 名稱]`（`type = ch341`、`speed`）與 `[datasource]`（`裝置 = live 連線 [addr=]`）；檢查連線、類型、速度、同一條連線位址不重複（M-4）；不進產生的檔案（`docs/HARDWARE.md`）。
+* 核心：`SimConfig::deviceKinds`（裝置改用別的種類，環境檔不變）、`I2cReply::linkError` → NACK＋`StopReason::DeviceLink`、`I2cDevice` 的卡片介面（`source`、`reportsNack`、`fieldsNow`、`touchedBy`）、`decodeDeviceFields`（`docs/SIM.md` 4c、4d）。
+* IDE：`services/live_relay.*`（`I2cLink`、CH341 驅動〔動態載入 `CH341DLLA64.DLL`，Windows〕、`FakeLink`、`LiveRelay`）；`Debugger::start` 開啟連線，失敗時彈出「改用虛擬 I2C 模組／停止模擬」；模擬中途失敗時停下並詢問，改用虛擬後自動繼續；有裝置由真實 sensor 回答時，重新開始與倒轉先確認。硬體設計器新增「裝置資料來源」頁（連線表、本機 index、[測試連線]、裝置來源表）。ISA Top 卡片：真實 sensor 綠色 `CH341 #0`、改用虛擬後琥珀色、`NACK -`、欄位值是讀到的 byte 換算。
+* 範例 `sample/22_ch341_mpu6050`（接線與實機檢查清單在 README）。**尚未接實機**：CH341 驅動只在沒有硬體的情況下建置與測試（假連線）。
 ### 2.29 範例 23：ISA Top 每個時序方塊都會動（2026-12-10）
 
 * `sample/23_timing_watch`：範例 21 的三顆 sensor，加上畫面時序（`[timing]` 一幀 20,000 週期、消隱 4,000）、Main Timer（`MAIN_TPER`、`MAIN_CTRL`）與 PGL 提交流程：Main 收到結果 → 設 `PGL_PENDING`（`set:pgl_pending`）→ Main Timer → 等 `PGL_COMMIT_ELIGIBLE` → 一次提交四個值（`.wcet commit_write`，22 週期）→ 清 `PGL_PENDING` 與 `FRAME_END_EVT`（`clr:pgl_pending`、`frame_end_clear`）→ 等下一幀。Frame Timing、Main Timer、Main Status Flag 的列都會動；只有 `wcet_pgl`、`wcet_ae`（固定參數）與 Main Timer 的 `period` 不動。
 * `timing_watch.simparams`：`fetch.source = frontend`（經 EEPROM 抓指令一條約 7,000 週期，提交會落到 4,000 週期的視窗外）、`frame.wcet_pgl = 22`。
 * `check_samples.py` 跑情境時改為套用專案的 `.simparams`（`--params`，和 IDE 一致）；範例 14、17、21 結果不變。
-* 範例 22（CH341，2.28）在分支 `feature/ch341-live-relay`，這個分支從 master 開，所以目前範圍寫成 01–21、23。
 
 ## 3. 後續計畫與未完成項目
 
@@ -344,6 +349,8 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 | 積木 | B4 的多段常數（64-bit／double）、程序（procedure）圖形介面 |
 | 反組譯器 | 把 softret 序列還原成 `CALL`／`RET` |
 | 語言 | 組譯器診斷、模擬器停止原因、範本註解仍是英文 |
+| 波形（2026-12-10 記錄，未排程） | 擴充 VCD 訊號（I2C 交易、暫存器、CSR、資料槽）、由交易推算 SCL/SDA、IDE 內建波形面板、ALU／管線訊號（`docs/SIM_VISUAL_DESIGN.md`「波形檢視」WV-1～WV-4） |
+| 裝置資料來源（2026-12-10 記錄，未排程） | 錄製與重播、倒轉用錄製（`docs/EDGE_SENSORS.md` 10.16，W-9a／W-9f）；自動偵測與掃描（W-9e）；CH347；CH341 實機測試（範例 22） |
 | 發佈 | `dist` 未附 VC++ 執行階段，沒有安裝程式；macOS 未驗證 |
 
 ### 3.4 尚未在實機上確認的介面改動

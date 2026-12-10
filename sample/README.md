@@ -35,6 +35,7 @@ ctest -R sample_projects                         # 在 CMake 建置目錄中（�
 | `19_hdc1080_humidity` | **濕度 sensor（HDC1080）**，樣式 P-C：寫指標觸發量測、計時器分 4 段等 15 ms（一段最長約 4.85 ms）、`addrlen=0` 的寫入與 `ext=[]` 的讀取 | 成功，零警告 |
 | `20_multi_sensor` | **三顆 sensor 同一條 bus**（MPU6050、TMP102、HDC1080）：三個 service id、Main 依 id 分派、結果槽只有一筆時 Peri 怎麼避免掉資料（`slot.overrun`） | 成功，零警告 |
 | `21_sensor_watch` | **看得到 sensor 在動**：範例 20 的程式，產生器改成正弦、斜坡、雜訊，專案預設模擬速度每秒 100,000 週期（`.simparams`）；按 F5 在 ISA Top 看三張裝置卡片的數值變化與連線閃爍；情境檢查順序與數值範圍 | 成功，零警告 |
+| `22_ch341_mpu6050` | **用 CH341 讀真實的 MPU6050**（`docs/EDGE_SENSORS.md` 10.15）：`board.achw` 的 `[connection bench] type = ch341` 與 `[datasource] mpu6050 = live bench`，IDE 裡 Peri 的交易送到真實 sensor（卡片綠色）；Peri 先喚醒、開資料就緒、讀 WHO_AM_I。沒有 CH341 時（asmsim、檢查腳本）由虛擬模組回答；README 有接線與實機檢查清單 | 成功，零警告 |
 | `23_timing_watch` | **ISA Top 每個時序方塊都會動**：範例 21 加上畫面時序（一幀 20,000 週期、消隱 4,000）與 Main Timer；Main 收到結果 → 設 `PGL_PENDING` → Main Timer → 等 `PGL_COMMIT_ELIGIBLE` → 在視窗內一次提交四個值 → 清 `FRAME_END_EVT` 等下一幀。`fetch.source = frontend`（README 說明原因） | 成功，零警告 |
 
 `common/defs.inc` 是共用的定義檔（CSR 位址是**範例值**，規格只給名稱，不給編號），各專案用 `include_dir = ../common` 引入。
