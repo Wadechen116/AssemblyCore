@@ -16,7 +16,8 @@
 //                     csrn N               (the N-th CSR the program names: NAME=0xVV)
 //                     text "static text"
 //   wire    ID "Label" X,Y X,Y ...         (a polyline; the arrow is at the last point)
-//   path    main|peri MNEMONIC = WIRE...   (the wires lit while an instruction of that mnemonic runs; MNEMONIC is the start of the instruction text)
+//   path    main|peri MNEMONIC = WIRE...   (the wires lit while an instruction of that mnemonic runs; MNEMONIC is the start of the instruction text and
+//                                          may be several words, e.g. "EXEC_CSR READ" or "MOV MAIN_CSR_DATA_BUF"; the longest that matches wins)
 //   devslot X Y W H [cols=N] [from=BOX] ["Caption"]
 //                                         (where the device cards go, docs/EDGE_SENSORS.md 10.13: one card W x H for each kind = virtual device of the
 //                                          environment, N per row (default 4), at most 8; the canvas grows to hold them. from=BOX: a line from the bottom

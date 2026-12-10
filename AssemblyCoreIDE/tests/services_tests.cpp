@@ -1780,6 +1780,36 @@ static void t_isa_layout() {
     check(L.wiresFor(1, "EXEC_XFER READ dev=0, len=1, ptr=0, ext=[0x10]").size() >= 6, "an EXEC_XFER lights the way to the device");
     check(L.wiresFor(0, "BR.COND PERI_RESULT_VALID, take, safe") == L.wiresFor(0, "BR.IF_X"), "BR.COND and BR.* share the BR path (the longest mnemonic that starts the text)");
     check(L.wiresFor(0, "MAIN_NOTHING").empty() && L.wiresFor(1, "ALU ADD").empty(), "an instruction of no path (or of the other side) lights nothing");
+    {   // every box that holds data or does work is connected: a wire ends on its edge (MAIN_CSR_DATA_BUF had none until 2026-12-10)
+        auto touches = [](const IsaWire& w, const IsaBox& b) {
+            for (const auto* p : {&w.points.front(), &w.points.back()})
+                if (p->first >= b.x - 0.5 && p->first <= b.x + b.w + 0.5 && p->second >= b.y - 0.5 && p->second <= b.y + b.h + 0.5) return true;
+            return false;
+        };
+        std::string lonely;
+        for (const IsaBox& b : L.boxes) {
+            bool any = false;
+            for (const IsaWire& w : L.wires) any |= !w.points.empty() && touches(w, b);
+            if (!any && b.id != "dev") lonely += " " + b.id;            // dev: the device cards' line starts at i2cm_top, its bus comes from i2cm (w_i2cm_dev ends on it)
+        }
+        check(lonely.empty(), "every box has a wire ending on it", lonely);
+        const IsaBox* buf = L.box("csrbuf");
+        const IsaWire *read = L.wire("w_csr_buf"), *mov = L.wire("w_buf_scr");
+        check(buf && read && mov && touches(*read, *buf) && touches(*read, *L.box("arb")) && touches(*mov, *buf) && touches(*mov, *L.box("scratch")),
+              "MAIN_CSR_DATA_BUF: a READ wire from the arbiter and a MOV wire to the scratchpad");
+        auto has = [](const std::vector<std::string>& v, const char* id) { return std::find(v.begin(), v.end(), id) != v.end(); };
+        const auto r8 = L.wiresFor(0, "EXEC_CSR READ8 MODE -> MAIN_CSR_DATA_BUF[0]"), rb = L.wiresFor(0, "EXEC_CSR READ_BUF C, len=4, ptr=0"),
+                   w8 = L.wiresFor(0, "EXEC_CSR WRITE8 C, 1"), ws = L.wiresFor(0, "EXEC_CSR WRITE_SP C, len=2, ptr=0");
+        check(has(r8, "w_csr_buf") && r8 == rb && has(r8, "w_arb_csr") && !has(w8, "w_csr_buf") && w8 == ws,
+              "EXEC_CSR READ8 / READ_BUF light the way back into the buffer; a write does not");
+        const auto m1 = L.wiresFor(0, "MOV MAIN_CSR_DATA_BUF[0..0] -> MAIN_SCRATCHPAD[0..0]"), m2 = L.wiresFor(0, "MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA");
+        check(has(m1, "w_buf_scr") && !has(m2, "w_buf_scr") && has(m2, "w_main_scr"), "a MOV out of MAIN_CSR_DATA_BUF lights its wire; other MOVs do not");
+        check(has(L.boxesFor(0, "EXEC_CSR READ_BUF C, len=4, ptr=0"), "csrbuf") && !has(L.boxesFor(0, "EXEC_CSR WRITE_SP C, len=2, ptr=0"), "csrbuf"),
+              "READ_BUF flashes the buffer too (its text does not name it)");
+        IsaLayout m = parseIsaLayout("canvas 400 300\nbox a 0 0 100 50 data \"A\"\nwire w \"\" 1,1 2,2\npath main EXEC_CSR  READ = w\ntouch main MOV X = a\npath main = w\n");
+        check(m.errors.size() == 1 && m.wiresFor(0, "EXEC_CSR READ8 C") == std::vector<std::string>{"w"} && m.boxesFor(0, "MOV X[0..0] -> Y").size() == 1,
+              "a path / touch mnemonic of several words; a path without one is an error", m.errors.empty() ? "" : m.errors[0]);
+    }
     {   // the units an instruction uses (they flash with it)
         auto has = [](const std::vector<std::string>& v, const char* id) { return std::find(v.begin(), v.end(), id) != v.end(); };
         const auto alu = L.boxesFor(0, "ALU ADD unsigned"), cmp = L.boxesFor(0, "ALU CMP.EQ unsigned");

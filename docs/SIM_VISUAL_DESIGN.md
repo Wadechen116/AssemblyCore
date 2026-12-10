@@ -126,6 +126,7 @@ Timer 是**硬體計時 ＋ BR polling**，由 EXEC_CSR 啟動（`timer_start[:�
 - **縮放**：「整張」把整張圖放進視窗，「符合寬度」讓字比較大（其餘用捲動），「100%」，`Ctrl+滾輪`縮放，空白處雙擊 = 整張。
 - **圖是資料**：方塊、列、連線、位置、「某指令點亮哪些連線」都在一份文字檔（`services/isa_layout.cpp` 內建的預設，格式見 `services/isa_layout.h`）。ISA Top 的設計改了，改這個檔就好。要用自己的檔：設定 `isatop.layout` = 檔案路徑（格式同預設；讀不到或有錯就維持內建的圖，錯誤寫進輸出面板）。預設布局是依我手上對你的架構圖的描述排的，**方塊位置與連線若和你的圖不一樣，直接改檔**。
 - **裝置卡片**（`docs/EDGE_SENSORS.md` 10.13.6）：佈局的 `devslot X Y W H [cols=N] [from=方塊] ["標題"]` 定義卡片區（每張卡片 W×H，每列 N 張，預設 4，最多 8 張；`from=` 指定連線從哪個方塊拉出，內建是 `i2cm`）。環境裡每個 `kind = virtual` 裝置一張卡片，沒在 Debug 時也顯示（數值為「-」），新增或刪除裝置馬上反映；Debug 中硬體改了會提示重新開始。`EXEC_XFER` 交易完成時，從 i2cm_top 到該卡片的支線亮起（NACK 為紅色），卡片內的「last」列、統計列與這次讀到的欄位列閃淡黃色（和方塊的列一樣）。卡片內容：名稱、位址、sensor 定義、最近一筆交易、各欄位現在的產生值與單位、交易／NACK 次數；`EXEC_XFER` 打到哪個裝置，那張卡片閃一下；點卡片開啟硬體設計器並選到該裝置；倒轉時顯示那個時間點的內容。沒有虛擬裝置時不畫，畫布大小不變；畫布會往下延伸來放卡片。自訂佈局檔沒有 `devslot` 就沒有卡片，要的話加上這一行。
+- **MAIN_CSR_DATA_BUF 的連線**（2026-12-10 補上；之前這個方塊沒有任何連線）：方塊移到 CSR Arbiter 正下方。`READ` 線從 Arbiter 接到它（`EXEC_CSR READ8`／`READ_BUF` 讀回的位元組），`MOV` 線從它接到 MAIN_SCRATCHPAD（`MOV MAIN_CSR_DATA_BUF[..] -> …`，往 ALU 時再經 Scratchpad→ALU 的線）。亮線分得出讀寫：`EXEC_CSR READ…` 多亮 `READ` 線、方塊也閃（`READ_BUF` 的文字沒寫區域名稱，也會閃），`EXEC_CSR WRITE…` 不亮；從 buffer 搬出的 MOV 亮 `MOV` 線。佈局檔的 `path`／`touch` 的指令名稱可以是**多個字**（例如 `path main EXEC_CSR READ = …`、`path main MOV MAIN_CSR_DATA_BUF = …`），比對時最長的優先。自訂佈局檔（`isatop.layout`）不會自動得到這兩條線，要的話照內建預設加上。services 測試檢查每個方塊都有連線接到。
 - **還沒建模的**：CSR Arbiter 與 Data Xfer 的搶資源（圖上標「not modelled yet」），等你確認硬體真的有這種競爭與規則（見 §8 的問題）。
 
 ## S5 實作：Main／Peri 雙游標與各自單步（已完成）
