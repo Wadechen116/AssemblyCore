@@ -79,7 +79,9 @@ struct DeviceFieldValue {
 };
 struct DeviceStatus {
     std::string name, kind;                       // [device NAME], kind = scripted | virtual | ...
-    std::string source = "sim";                   // where the values come from: "sim" (the simulator's own model); later "ch341" ... (EDGE_SENSORS W-9)
+    std::string source = "sim";                   // where the values come from: "sim" (the simulator's own model), "ch341 #0" (a real sensor over a
+                                                  // CH341, EDGE_SENSORS W-9g), "virtual (ch341 #0 failed)" after the person chose the virtual module
+    bool reportsNack = true;                      // false: the source cannot see a NACK (a CH341 always acks, R-13), the NACK count means nothing
     int addr = 0;                                 // 7-bit I2C address
     uint64_t xfers = 0, nacks = 0;
     DeviceTransaction last;
@@ -108,6 +110,9 @@ struct I2cReply {
     bool ack = true;
     std::vector<uint8_t> data;    // for reads
     int extraCycles = 0;          // device-side delay added to the bus time
+    // Not empty: the device could not answer at all (a live connection failed: adapter unplugged, USB error; EDGE_SENSORS 10.6.1). The
+    // transaction ends as a NACK (peri.error) and run() stops with StopReason::DeviceLink, detail "<device>: <linkError>".
+    std::string linkError;
 };
 class I2cDevice {
 public:
@@ -116,6 +121,13 @@ public:
     // `reg` is the register address sent after address+W (addrLen bytes, 0 = none). Reads return `len` bytes.
     virtual I2cReply read(uint32_t reg, int addrLen, int len, std::vector<int64_t>& state, Cycle now) = 0;
     virtual I2cReply write(uint32_t reg, int addrLen, const std::vector<uint8_t>& data, std::vector<int64_t>& state, Cycle now) = 0;
+    // For the ISA Top device cards (docs/SIM.md 4c). The defaults describe the built-in virtual device and nothing for any other.
+    virtual std::string source() const { return "sim"; }
+    virtual bool reportsNack() const { return true; }
+    // The value of each field now (nothing in `state` changes).
+    virtual std::vector<DeviceFieldValue> fieldsNow(const std::vector<int64_t>& state, Cycle now) const;
+    // The fields a transaction touches, from the state BEFORE it; `start` gets the first register (the pointer for a read with addrLen = 0).
+    virtual std::vector<std::string> touchedBy(const std::vector<int64_t>& stateBefore, bool read, uint32_t reg, int addrLen, int len, uint32_t* start) const;
 };
 // The configuration lines of one [device ...] section: key -> every value given for that key, in order.
 struct DeviceSpec {
@@ -124,6 +136,13 @@ struct DeviceSpec {
     std::map<std::string, std::vector<std::string>> keys;
 };
 using DeviceFactory = std::function<std::unique_ptr<I2cDevice>(const DeviceSpec&, std::string& error)>;
+
+// The fields of a [device] description (field NAME = REG FORMAT [scale=] [offset=] [unit=], docs/SIM.md 4b) decoded from register bytes: what
+// the card of a device relayed to a real sensor shows (docs/EDGE_SENSORS.md W-9g). `regs`: register -> the byte last read there; a field with a
+// byte never read is not valid. generator = "live". Empty when the description has no fields or they do not parse.
+std::vector<DeviceFieldValue> decodeDeviceFields(const DeviceSpec& spec, const std::map<uint32_t, uint8_t>& regs);
+// The fields of the description with a byte in [start, start + n).
+std::vector<std::string> deviceFieldsIn(const DeviceSpec& spec, uint32_t start, int n);
 
 // Registries handed to a Simulator. defaults() has the built-in actions and the "scripted" device.
 class Extensions {
@@ -150,6 +169,9 @@ struct SimConfig {
     // eeprom_* addresses, as asmc --eeprom would. Given: exactly these bytes (asmsim --eeprom: a binary without its source).
     std::vector<uint8_t> eepromImage;
     EepromMap eepromMap;
+    // Device name -> the kind to build it as instead of the environment file's (the IDE relays a device to a real sensor this way,
+    // docs/EDGE_SENSORS.md W-9g: the environment file stays as it is). The factory sees the environment's kind as key "base_kind".
+    std::map<std::string, std::string> deviceKinds;
 };
 
 // ---- faults, stops, breakpoints --------------------------------------------------------------------------------------------
@@ -176,7 +198,8 @@ struct EventRecord {
     Cycle waited() const { return dispatched ? dispatchedAt - raisedAt : 0; }       // pending -> checkpoint
     Cycle handled() const { return returned ? returnedAt - dispatchedAt : 0; }      // dispatch -> ERET
 };
-enum class StopReason { None, CycleLimit, InstrLimit, Breakpoint, Watchpoint, Fault, Idle, Condition, Cancelled, TimeLimit };
+enum class StopReason { None, CycleLimit, InstrLimit, Breakpoint, Watchpoint, Fault, Idle, Condition, Cancelled, TimeLimit,
+                        DeviceLink };      // a device could not answer (I2cReply::linkError): the live connection failed
 struct RunLimits {
     Cycle maxCycles = 1000000;    // relative to the cycle at which run() starts; 0 = unlimited
     uint64_t maxInstrs = 0;       // 0 = unlimited

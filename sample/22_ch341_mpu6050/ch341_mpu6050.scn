@@ -1,0 +1,19 @@
+; Scenario for 22_ch341_mpu6050. It runs where there is no live connection (asmsim, check_samples.py): the device's virtual I2C module
+; answers (the generators of lib/sensors MPU6050: gyro X sine +-100 dps + noise 1, Y sine +-50 + noise 1, Z noise 0.5). With a real sensor in
+; the IDE the values are whatever the sensor measures; the order of the services and WHO_AM_I = 0x68 stay the same.
+run until slot.valid max 40000000
+expect slot.service_id == 1 :: first WHO_AM_I (SID_WHO_AM_I)
+expect slot[0] == 0x68 :: an MPU6050 answers 0x68
+run until !slot.valid max 1000000
+run until slot.valid max 40000000
+expect slot.service_id == 2 :: then the gyroscope (SID_GYRO_RAW)
+expect (slot[0] * 256 + slot[1]) <= 13238 || (slot[0] * 256 + slot[1]) >= 52298 :: gyro X within +-101 dps = +-13238 counts (two's complement)
+expect (slot[2] * 256 + slot[3]) <= 6685 || (slot[2] * 256 + slot[3]) >= 58851 :: gyro Y within +-51 dps
+run until !slot.valid max 1000000
+run until slot.valid max 40000000
+expect slot.service_id == 2 :: and again
+run until !slot.valid max 1000000
+run 150000
+expect csr[0x110] == 0x68 :: Main wrote WHO_AM_I to IMU_WHO_AM_I
+expect slot.overrun == 0 :: no result was dropped
+expect peri.error == 0 :: the ready bit came before the timeout

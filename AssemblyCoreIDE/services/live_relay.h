@@ -1,0 +1,126 @@
+#pragma once
+// Live relay (docs/EDGE_SENSORS.md 10.6, W-9g): a device of the simulation answers from a real sensor on a USB-to-I2C adapter.
+//
+//   .achw  [connection bench] type = ch341, speed = 400        which adapter, how fast       (the project)
+//          [datasource]       imu = live bench addr=0x68        which device goes over it      (the project)
+//   settings  live.index.<project>.<connection> = 0           which CH341 on this PC         (local, not in the project)
+//
+// The IDE builds one LiveRelay per debug session. It opens the connections, registers the device kind "live" and names the relayed devices in
+// SimConfig::deviceKinds, so the environment file stays as it is (asmsim and the samples check never see a real sensor, R-7). A relayed device
+// keeps the device it would have been (its virtual module or scripted model) next to it: when its connection fails and the person chooses to
+// go on with the virtual module (10.6.1, F-1..F-7), that one answers from its own initial state for the rest of this session.
+//
+// A CH341 cannot see a NACK (R-13): every transfer that reaches the bus "succeeds", a missing sensor reads 0xFF. The link says so
+// (reportsNack) and the card shows it. Only USB failures (unplugged, the DLL refused) count as a failed connection.
+//
+// Standard C++17; the CH341 driver uses CH341DLLA64.DLL through LoadLibrary on Windows and reports "not supported" elsewhere.
+#include <atomic>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "asmcore/hardware.h"
+#include "asmcore/sim.h"
+
+namespace acide {
+
+// One adapter between the PC and a real I2C bus. Implementations are safe to call from several threads (one transfer at a time).
+class I2cLink {
+public:
+    virtual ~I2cLink() {}
+    virtual bool open(std::string& error) = 0;
+    virtual void close() = 0;
+    virtual bool isOpen() const = 0;
+    virtual bool setSpeed(int khz) = 0;
+    // One transaction: START, address+W, `wr` (may be empty), then -- rdLen > 0 -- repeated START, address+R, rdLen bytes; STOP.
+    // false + error: the transfer failed (USB, unplugged). ack = false: the device did not answer (only a link that reportsNack()).
+    virtual bool xfer(int addr7, const std::vector<uint8_t>& wr, int rdLen, std::vector<uint8_t>& rd, bool& ack, std::string& error) = 0;
+    virtual std::string label() const = 0;            // "CH341 #0"
+    virtual bool reportsNack() const = 0;
+};
+
+// A CH341 (index 0..3 as the WCH driver numbers them). The DLL is loaded the first time one is opened.
+std::unique_ptr<I2cLink> makeCh341Link(int index, int khz);
+// Whether CH341 support can work on this PC: "" = yes, otherwise why not (not Windows, CH341DLLA64.DLL not found).
+std::string ch341Unavailable();
+
+// For tests and for trying the IDE without hardware: registers per 7-bit address, write-then-read like a register sensor.
+class FakeLink : public I2cLink {
+public:
+    explicit FakeLink(std::string label = "fake #0", bool nack = true) : label_(std::move(label)), nack_(nack) {}
+    std::map<int, std::map<uint8_t, uint8_t>> regs;    // address -> register -> value (an address not here does not answer)
+    bool failOpen = false;
+    int failAfter = -1;                                // the transfer after this many fails (USB error), -1 = never
+    int transfers = 0;
+    std::vector<std::string> log;                      // "W 68 6B 00", "R 68 43 /6"
+    bool open(std::string& error) override;
+    void close() override { open_ = false; }
+    bool isOpen() const override { return open_; }
+    bool setSpeed(int) override { return true; }
+    bool xfer(int addr7, const std::vector<uint8_t>& wr, int rdLen, std::vector<uint8_t>& rd, bool& ack, std::string& error) override;
+    std::string label() const override { return label_; }
+    bool reportsNack() const override { return nack_; }
+private:
+    std::string label_;
+    bool nack_;
+    bool open_ = false;
+    std::map<int, uint8_t> ptr_;
+};
+
+// Who makes the link of a connection. The default makes the real driver of the connection's type; tests put fakes in its place.
+using LinkMaker = std::function<std::shared_ptr<I2cLink>(const asmcore::HwConnection& c, int index)>;
+void setLinkMakerForTests(LinkMaker m);                // empty = the real drivers
+
+// The local setting that says which adapter a connection uses on this PC.
+std::string liveIndexKey(const std::string& projectFile, const std::string& connection);
+
+class LiveRelay : public std::enable_shared_from_this<LiveRelay> {
+public:
+    struct Connection {
+        std::string name, type;
+        int index = 0, speed = 100;
+        std::shared_ptr<I2cLink> link;
+        std::atomic<bool> useVirtual{false};           // the person chose the virtual module after a failure (this session only, F-3)
+        std::string failure;                           // why it failed (shown in the log and on the card)
+    };
+    struct Device {
+        std::string device, connection;
+        int addr = -1;                                 // on the real bus (the device's own address unless [datasource] says addr=)
+        bool hasVirtual = false;                       // kind = virtual: there is a virtual I2C module to go on with (F-4)
+    };
+
+    // The devices the description relays and their connections; `index` gives each connection's adapter index (local setting). Null when
+    // the description relays nothing.
+    static std::shared_ptr<LiveRelay> fromHardware(const asmcore::Hardware& hw, std::function<int(const std::string& connection)> index);
+
+    // Opens every connection that is not open yet; the ones that failed: connection -> why.
+    std::vector<std::pair<std::string, std::string>> openAll();
+    void closeAll();
+    // From now on the devices of this connection answer from their virtual module (or simulator model) -- 10.6.1 "use the virtual I2C module".
+    void useVirtual(const std::string& connection, const std::string& why);
+    bool usingVirtual(const std::string& connection) const;
+    // True while some device still answers from a real sensor (a restart or rewind would read and write it again).
+    bool anyLive() const;
+
+    std::vector<std::string> devicesOn(const std::string& connection) const;
+    std::string connectionOf(const std::string& device) const;
+    Connection* connection(const std::string& name);
+    const std::vector<std::unique_ptr<Connection>>& connections() const { return conns_; }
+    const std::vector<Device>& devices() const { return devs_; }
+
+    // What a simulator needs to relay: the device kind "live" and the device -> kind table.
+    void install(asmcore::sim::Extensions& ext, std::map<std::string, std::string>& deviceKinds);
+
+private:
+    std::vector<std::unique_ptr<Connection>> conns_;
+    std::vector<Device> devs_;
+};
+
+// A test read through a connection for the Hardware Designer's [Test connection]: open, read `len` bytes from register `reg` of `addr7`, close.
+// "" when it worked (bytes in `out`), otherwise why not.
+std::string testLinkRead(const asmcore::HwConnection& c, int index, int addr7, int reg, int len, std::vector<uint8_t>& out);
+
+}  // namespace acide

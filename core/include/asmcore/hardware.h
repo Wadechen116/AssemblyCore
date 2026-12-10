@@ -83,6 +83,22 @@ struct HwEqu {
     std::string name, value, description;
 };
 
+// Device data sources (docs/EDGE_SENSORS.md 10.3, W-9b / W-9g): where the IDE's simulation gets a device's answers from. They only change
+// how the IDE simulates; the generated .inc / environment file do not contain them, and asmsim ignores them (it has no live connections).
+// The adapter index (which CH341 on this PC) is a local setting of the IDE, not part of the file.
+struct HwConnection {                                // [connection NAME]: one adapter between the PC and a real I2C bus
+    std::string name;
+    std::string type = "ch341";                      // ch341 (the first version; serial / sc18im / ch347 later)
+    int speed = 100;                                 // I2C clock in kHz: ch341 20 / 100 / 400 / 750
+    std::string description;
+};
+struct HwDataSource {                                // one line of [datasource]:  DEVICE = live CONNECTION [addr=0x68]
+    std::string device;                              // a [device] name
+    std::string source = "live";                     // live (real sensor over a connection); the simulator's own model needs no line
+    std::string connection;
+    int addr = -1;                                   // 7-bit address on the real bus, -1 = the device's address
+};
+
 // Environment sections the designer does not model field by field ([sim] [timing] [latency] [bus] [signal] [condition] [inject]):
 // kept as written and written out again.
 struct HwSection {
@@ -103,6 +119,8 @@ struct Hardware {
     std::vector<HwSensor> sensors;
     std::vector<HwService> services;
     std::vector<HwSection> env;
+    std::vector<HwConnection> connections;
+    std::vector<HwDataSource> dataSources;
     std::vector<std::string> rawInc;                 // assembler lines the designer does not understand (kept verbatim)
 
     HwCsr* findCsr(const std::string& n);
@@ -111,11 +129,13 @@ struct Hardware {
     HwService* findService(const std::string& n);
     HwSensor* findSensor(const std::string& n);
     const HwSensor* findSensor(const std::string& n) const;
+    const HwConnection* findConnection(const std::string& n) const;
+    const HwDataSource* findDataSource(const std::string& device) const;
 };
 
 // ---- the .achw file ------------------------------------------------------------------------------------------------------------------
 // INI-like, same style as the environment file: [hardware] [csr NAME] [device NAME] [service NAME] [const NAME] [equ NAME] [raw_inc]
-// plus the environment sections above. Errors carry the line number.
+// [connection NAME] [datasource] plus the environment sections above. Errors carry the line number.
 bool parseHardware(const std::string& text, Hardware& out, std::vector<std::string>& errors);
 std::string serializeHardware(const Hardware& hw);
 

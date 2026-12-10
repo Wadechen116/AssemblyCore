@@ -30,6 +30,7 @@
 #include "asmcore/profile_info.h"
 #include "asmcore/sim.h"
 #include "hardware_link.h"
+#include "live_relay.h"
 
 namespace acide {
 
@@ -170,6 +171,7 @@ void HardwareDesigner::build() {
     pageService_ = pages_->addWidget(buildService());
     pageSensor_ = pages_->addWidget(buildSensor());
     pageEnv_ = pages_->addWidget(buildEnv());
+    pageSources_ = pages_->addWidget(buildSources());
     pageRaw_ = pages_->addWidget(buildRaw());
     pageProfile_ = pages_->addWidget(buildProfile());
     pageGroup_ = pages_->addWidget(buildGroup());
@@ -520,7 +522,13 @@ QWidget* HardwareDesigner::buildDevice() {
         store();
     });
     connect(delReg, &QPushButton::clicked, this, [this, store] { if (loading_) return; int r = dRegs_->currentRow(); if (r >= 0) { dRegs_->removeRow(r); store(); } });
-    connect(dName_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->name = s(t.trimmed()); edited(); });
+    connect(dName_, &QLineEdit::textEdited, this, [this, cur](const QString& t) {
+        if (loading_ || !cur()) return;
+        const std::string old = cur()->name;
+        cur()->name = s(t.trimmed());
+        for (asmcore::HwDataSource& d : hw_.dataSources) if (d.device == old) d.device = cur()->name;     // (its data source follows the name)
+        edited();
+    });
     connect(dSymbol_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->symbol = s(t.trimmed()); edited(); });
     connect(dDesc_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; cur()->description = s(t); edited(); });
     connect(dAddr_, &QLineEdit::textEdited, this, [this, cur](const QString& t) { if (loading_ || !cur()) return; long long a; cur()->addr = parseNumber(t, a) ? (int)a : -1; edited(); });
@@ -805,6 +813,248 @@ QWidget* HardwareDesigner::buildService() {
     connect(sWire_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, cur](int) { if (loading_ || !cur()) return; cur()->wire = sWire_->currentData().toString().at(0).toLatin1(); edited(); });
     return w;
 }
+
+// ---- device data sources (docs/EDGE_SENSORS.md 10.3.1, W-9b / W-9g) ------------------------------------------------------------------
+QWidget* HardwareDesigner::buildSources() {
+    auto* w = new QWidget;
+    auto* v = new QVBoxLayout(w);
+    auto* help = new QLabel(tr("Where the simulation gets each device's answers. 'Simulator model' is the device as described (scripted or virtual I2C module). "
+                               "'Live' sends Peri's transactions to a real sensor through a connection (a CH341 USB-to-I2C adapter, Windows). "
+                               "This only changes how the IDE simulates: the generated files and asmsim do not use it. Which adapter (index) a connection uses "
+                               "is a setting of this PC, not of the project."));
+    help->setWordWrap(true);
+    v->addWidget(help);
+    v->addWidget(new QLabel("<b>" + tr("Connections (adapters)") + "</b>"));
+    srcConns_ = new QTableWidget(0, 5);
+    srcConns_->setObjectName("hwConnections");
+    srcConns_->setHorizontalHeaderLabels({tr("Name"), tr("Type"), tr("Adapter index (this PC)"), tr("I2C kHz"), tr("Description")});
+    srcConns_->horizontalHeader()->setStretchLastSection(true);
+    srcConns_->verticalHeader()->setVisible(false);
+    srcConns_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    srcConns_->setSelectionMode(QAbstractItemView::SingleSelection);
+    v->addWidget(srcConns_, 1);
+    auto* cb = new QHBoxLayout;
+    auto* addC = new QPushButton(tr("Add connection"));
+    addC->setObjectName("hwAddConnection");
+    auto* delC = new QPushButton(tr("Remove connection"));
+    delC->setObjectName("hwRemoveConnection");
+    auto* test = new QPushButton(tr("Test connection"));
+    test->setObjectName("hwTestConnection");
+    test->setToolTip(tr("Opens the adapter and reads the identity register (WHO_AM_I) of the first device on this connection, or register 0x00"));
+    cb->addWidget(addC);
+    cb->addWidget(delC);
+    cb->addWidget(test);
+    cb->addStretch(1);
+    v->addLayout(cb);
+    srcTest_ = new QLabel;
+    srcTest_->setObjectName("hwTestResult");
+    srcTest_->setWordWrap(true);
+    srcTest_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    v->addWidget(srcTest_);
+    auto* nack = new QLabel(tr("A CH341 cannot see a NACK: a sensor that is not connected reads 0xFF and the NACK path of Peri cannot be tested with it "
+                               "(use the virtual module's fault injection for that). Set the module to I2C mode and 3.3 V for a 3.3 V sensor."));
+    nack->setWordWrap(true);
+    nack->setStyleSheet("color:#9a6700;");
+    v->addWidget(nack);
+    v->addWidget(new QLabel("<b>" + tr("Devices and their data source") + "</b>"));
+    srcDevs_ = new QTableWidget(0, 4);
+    srcDevs_->setObjectName("hwSources");
+    srcDevs_->setHorizontalHeaderLabels({tr("Device"), tr("Source"), tr("Connection"), tr("Address on the real bus")});
+    srcDevs_->horizontalHeader()->setStretchLastSection(true);
+    srcDevs_->verticalHeader()->setVisible(false);
+    v->addWidget(srcDevs_, 1);
+
+    connect(addC, &QPushButton::clicked, this, [this] { addConnection(); });
+    connect(delC, &QPushButton::clicked, this, [this] {
+        const int r = srcConns_->currentRow();
+        if (r < 0 || r >= (int)hw_.connections.size()) return;
+        const std::string n = hw_.connections[r].name;
+        hw_.connections.erase(hw_.connections.begin() + r);
+        hw_.dataSources.erase(std::remove_if(hw_.dataSources.begin(), hw_.dataSources.end(), [&](const asmcore::HwDataSource& d) { return d.connection == n; }), hw_.dataSources.end());
+        edited();
+        loadSources();
+    });
+    connect(test, &QPushButton::clicked, this, [this] { testConnection(std::max(0, srcConns_->currentRow())); });
+    connect(srcConns_, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* it) {
+        if (loading_ || !it || it->row() >= (int)hw_.connections.size()) return;
+        asmcore::HwConnection& c = hw_.connections[it->row()];
+        if (it->column() == 0) {
+            const std::string old = c.name;
+            c.name = s(it->text().trimmed());
+            for (asmcore::HwDataSource& d : hw_.dataSources) if (d.connection == old) d.connection = c.name;
+            if (ctx_.debugger.liveIndex(old) != 0) ctx_.debugger.setLiveIndex(c.name, ctx_.debugger.liveIndex(old));
+            edited();
+            QTimer::singleShot(0, this, [this] { loadSourceDevices(); });
+        } else if (it->column() == 4) {
+            c.description = s(it->text());
+            edited();
+        }
+    });
+    connect(srcDevs_, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* it) {
+        if (loading_ || !it || it->column() != 3) return;
+        const std::string dev = s(srcDevs_->item(it->row(), 0) ? srcDevs_->item(it->row(), 0)->text() : QString());
+        for (asmcore::HwDataSource& d : hw_.dataSources) {
+            if (d.device != dev) continue;
+            const QString t = it->text().trimmed();
+            bool ok = false;
+            const int a = t.startsWith("0x", Qt::CaseInsensitive) ? t.mid(2).toInt(&ok, 16) : t.toInt(&ok);
+            d.addr = t.isEmpty() || !ok ? -1 : a;
+            edited();
+        }
+    });
+    return w;
+}
+
+void HardwareDesigner::loadSources() {
+    const bool was = loading_;
+    loading_ = true;
+    srcConns_->setRowCount((int)hw_.connections.size());
+    for (size_t i = 0; i < hw_.connections.size(); i++) {
+        const asmcore::HwConnection& c = hw_.connections[i];
+        const int row = (int)i;
+        srcConns_->setItem(row, 0, new QTableWidgetItem(q(c.name)));
+        auto* type = new QComboBox;
+        type->addItem("ch341");
+        if (type->findText(q(c.type)) < 0) type->addItem(q(c.type));
+        type->setCurrentText(q(c.type));
+        srcConns_->setCellWidget(row, 1, type);
+        connect(type, &QComboBox::currentTextChanged, this, [this, row](const QString& t) {
+            if (loading_ || row >= (int)hw_.connections.size()) return;
+            hw_.connections[row].type = s(t);
+            edited();
+        });
+        auto* idx = new QSpinBox;
+        idx->setRange(0, 3);
+        idx->setValue(ctx_.debugger.liveIndex(c.name));
+        idx->setToolTip(tr("Which CH341 on this PC (0 = the first one plugged in). Kept in the IDE settings, not in the project."));
+        srcConns_->setCellWidget(row, 2, idx);
+        connect(idx, QOverload<int>::of(&QSpinBox::valueChanged), this, [this, row](int x) {
+            if (loading_ || row >= (int)hw_.connections.size()) return;
+            ctx_.debugger.setLiveIndex(hw_.connections[row].name, x);
+        });
+        auto* speed = new QComboBox;
+        for (int k : {20, 100, 400, 750}) speed->addItem(QString::number(k), k);
+        if (speed->findData(c.speed) < 0) speed->addItem(QString::number(c.speed), c.speed);
+        speed->setCurrentIndex(speed->findData(c.speed));
+        srcConns_->setCellWidget(row, 3, speed);
+        connect(speed, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, row, speed](int) {
+            if (loading_ || row >= (int)hw_.connections.size()) return;
+            hw_.connections[row].speed = speed->currentData().toInt();
+            edited();
+        });
+        srcConns_->setItem(row, 4, new QTableWidgetItem(q(c.description)));
+    }
+    srcConns_->resizeColumnsToContents();
+    loading_ = was;
+    loadSourceDevices();
+}
+
+void HardwareDesigner::loadSourceDevices() {
+    const bool was = loading_;
+    loading_ = true;
+    std::vector<const asmcore::HwDevice*> devs;
+    for (const asmcore::HwDevice& d : hw_.devices) if (d.simulated) devs.push_back(&d);       // (H-a: every device of the description that is simulated)
+    srcDevs_->setRowCount((int)devs.size());
+    for (size_t i = 0; i < devs.size(); i++) {
+        const asmcore::HwDevice& d = *devs[i];
+        const int row = (int)i;
+        const std::string name = d.name;
+        const asmcore::HwDataSource* ds = hw_.findDataSource(name);
+        auto* n = new QTableWidgetItem(q(name));
+        n->setFlags(n->flags() & ~Qt::ItemIsEditable);
+        n->setToolTip(tr("%1 at %2, kind %3").arg(q(name)).arg(hex(d.addr, 2)).arg(q(d.kind)));
+        srcDevs_->setItem(row, 0, n);
+        auto* src = new QComboBox;
+        src->addItem(d.kind == "virtual" ? tr("simulator (virtual I2C module)") : tr("simulator (scripted model)"), QString());
+        src->addItem(tr("live (real sensor)"), QString("live"));
+        src->setCurrentIndex(ds ? 1 : 0);
+        srcDevs_->setCellWidget(row, 1, src);
+        auto* conn = new QComboBox;
+        for (const asmcore::HwConnection& c : hw_.connections) conn->addItem(q(c.name));
+        if (ds && conn->findText(q(ds->connection)) < 0) conn->addItem(q(ds->connection));
+        if (ds) conn->setCurrentText(q(ds->connection));
+        conn->setEnabled(ds != nullptr);
+        srcDevs_->setCellWidget(row, 2, conn);
+        auto* addr = new QTableWidgetItem(ds && ds->addr >= 0 ? hex(ds->addr, 2) : QString());
+        addr->setToolTip(tr("Empty: the device's own address (%1). Set it when the real sensor sits at another address.").arg(hex(d.addr, 2)));
+        if (!ds) addr->setFlags(addr->flags() & ~Qt::ItemIsEditable);
+        srcDevs_->setItem(row, 3, addr);
+        connect(src, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, name, src](int) {
+            if (loading_) return;
+            const bool live = src->currentData().toString() == "live";
+            hw_.dataSources.erase(std::remove_if(hw_.dataSources.begin(), hw_.dataSources.end(), [&](const asmcore::HwDataSource& x) { return x.device == name; }), hw_.dataSources.end());
+            if (live) {
+                if (hw_.connections.empty()) addConnection();                     // (the first live device brings a connection with it)
+                asmcore::HwDataSource x;
+                x.device = name;
+                x.connection = hw_.connections.front().name;
+                hw_.dataSources.push_back(x);
+            }
+            edited();
+            QTimer::singleShot(0, this, [this] { loadSources(); });
+        });
+        connect(conn, &QComboBox::currentTextChanged, this, [this, name](const QString& t) {
+            if (loading_) return;
+            for (asmcore::HwDataSource& x : hw_.dataSources) if (x.device == name) x.connection = s(t);
+            edited();
+        });
+    }
+    srcDevs_->resizeColumnsToContents();
+    loading_ = was;
+}
+
+QString HardwareDesigner::addConnection() {
+    QString base = "bench";
+    QString n = base;
+    for (int k = 2;; k++) {
+        bool used = false;
+        for (const asmcore::HwConnection& c : hw_.connections) if (q(c.name) == n) used = true;
+        if (!used) break;
+        n = base + QString::number(k);
+    }
+    asmcore::HwConnection c;
+    c.name = s(n);
+    hw_.connections.push_back(c);
+    edited();
+    if (current().kind == Kind::Sources) loadSources();
+    return n;
+}
+
+QString HardwareDesigner::testConnection(int row) {
+    if (row < 0 || row >= (int)hw_.connections.size()) { srcTest_->setText(tr("Add a connection first.")); return srcTest_->text(); }
+    const asmcore::HwConnection c = hw_.connections[row];
+    int addr = -1, reg = 0x00, expect = -1;
+    QString what;
+    for (const asmcore::HwDataSource& d : hw_.dataSources) {
+        if (d.connection != c.name) continue;
+        const asmcore::HwDevice* dev = nullptr;
+        for (const asmcore::HwDevice& x : hw_.devices) if (x.name == d.device) dev = &x;
+        if (!dev) continue;
+        addr = d.addr >= 0 ? d.addr : dev->addr;
+        what = q(d.device);
+        if (const asmcore::HwSensor* sn = dev->sensor.empty() ? nullptr : hw_.findSensor(dev->sensor)) {
+            if (sn->idReg >= 0 && sn->idReg <= 0xFF) { reg = sn->idReg; expect = sn->idValue; }
+        }
+        break;
+    }
+    if (addr < 0) { srcTest_->setText(tr("No device uses connection %1 yet: set a device's source to live first.").arg(q(c.name))); return srcTest_->text(); }
+    const int index = ctx_.debugger.liveIndex(c.name);
+    std::vector<uint8_t> out;
+    const std::string err = testLinkRead(c, index, addr, reg, 1, out);
+    QString t;
+    if (!err.empty()) t = tr("Connection %1 (%2 #%3): %4").arg(q(c.name)).arg(q(c.type).toUpper()).arg(index).arg(q(err));
+    else {
+        const int got = out.empty() ? -1 : out[0];
+        t = tr("Connection %1 (%2 #%3): %4 at %5, register %6 reads %7").arg(q(c.name)).arg(q(c.type).toUpper()).arg(index).arg(what).arg(hex(addr, 2)).arg(hex(reg, 2)).arg(hex(got, 2));
+        if (expect >= 0) t += got == expect ? tr(" (the expected identity: OK)") : tr(" (expected %1)").arg(hex(expect, 2));
+        if (got == 0xFF) t += tr(" -- 0xFF: probably nothing answers at that address (a CH341 cannot see a NACK)");
+    }
+    srcTest_->setText(t);
+    ctx_.log.fire(t);
+    return t;
+}
+
+QString HardwareDesigner::lastTestResult() const { return srcTest_ ? srcTest_->text() : QString(); }
 
 QWidget* HardwareDesigner::buildEnv() {
     auto* w = new QWidget;
@@ -1117,6 +1367,11 @@ void HardwareDesigner::fillTree(const Sel& keep) {
     for (size_t i = 0; i < hw_.services.size(); i++) leaf(gs, Kind::Service, (int)i);
     QTreeWidgetItem* ge = group(tr("Simulator environment"));
     for (size_t i = 0; i < hw_.env.size(); i++) leaf(ge, Kind::Env, (int)i);
+    auto* src = new QTreeWidgetItem(tree_, QStringList(tr("Device data sources")));
+    src->setData(0, kKindRole, (int)Kind::Sources);
+    QFont sf = src->font(0);
+    sf.setBold(true);
+    src->setFont(0, sf);
     auto* prof = new QTreeWidgetItem(tree_, QStringList(tr("Target profile")));
     prof->setData(0, kKindRole, (int)Kind::Profile);
     QFont pf = prof->font(0);
@@ -1149,7 +1404,7 @@ HardwareDesigner::Sel HardwareDesigner::current() const {
 
 void HardwareDesigner::onSelectionChanged() {
     Sel c = current();
-    removeBtn_->setEnabled(c.kind != Kind::None && c.kind != Kind::General && c.kind != Kind::Raw && c.kind != Kind::Profile);
+    removeBtn_->setEnabled(c.kind != Kind::None && c.kind != Kind::General && c.kind != Kind::Raw && c.kind != Kind::Profile && c.kind != Kind::Sources);
     load(c);
 }
 
@@ -1293,6 +1548,7 @@ void HardwareDesigner::load(const Sel& c) {
             break;
         }
         case Kind::Profile: reloadProfile(); pages_->setCurrentIndex(pageProfile_); break;
+        case Kind::Sources: loadSources(); pages_->setCurrentIndex(pageSources_); break;
         default: pages_->setCurrentIndex(pageGroup_); break;
     }
     loading_ = false;
@@ -1455,7 +1711,14 @@ void HardwareDesigner::removeCurrent() {
         case Kind::Equ: erase(hw_.equs); break;
         case Kind::Const: erase(hw_.consts); break;
         case Kind::Csr: erase(hw_.csrs); break;
-        case Kind::Device: erase(hw_.devices); break;
+        case Kind::Device: {                                        // its data source goes with it (H-a)
+            if (c.index < (int)hw_.devices.size()) {
+                const std::string n = hw_.devices[c.index].name;
+                hw_.dataSources.erase(std::remove_if(hw_.dataSources.begin(), hw_.dataSources.end(), [&](const asmcore::HwDataSource& d) { return d.device == n; }), hw_.dataSources.end());
+            }
+            erase(hw_.devices);
+            break;
+        }
         case Kind::Service: erase(hw_.services); break;
         case Kind::Sensor: erase(hw_.sensors); break;
         case Kind::Env: erase(hw_.env); break;
@@ -1468,6 +1731,14 @@ void HardwareDesigner::removeCurrent() {
 bool HardwareDesigner::select(const QString& kind, const QString& name) {
     Kind k = Kind::None;
     int idx = -1;
+    if (kind == "sources" || kind == "connection" || kind == "datasource") {
+        QTreeWidgetItemIterator it(tree_);
+        while (*it) {
+            if ((*it)->data(0, kKindRole).toInt() == (int)Kind::Sources) { tree_->setCurrentItem(*it); return true; }
+            ++it;
+        }
+        return false;
+    }
     const std::string n = name.toStdString();
     auto find = [&](auto& v) { for (size_t i = 0; i < v.size(); i++) if (v[i].name == n) return (int)i; return -1; };
     if (kind == "csr") { k = Kind::Csr; idx = find(hw_.csrs); }

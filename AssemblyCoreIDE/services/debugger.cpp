@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <sstream>
 
+#include "hardware_link.h"
+
 using namespace asmcore;
 
 namespace acide {
@@ -55,7 +57,29 @@ bool Debugger::start(std::string& why) {
     std::string env;
     Profile pf;
     if (!inputs(prog, env, pf, why)) return false;
-    session_.load(prog, env, pf, effectiveParams(), eeprom_);
+    // devices relayed to real sensors (the description's [datasource]); a description that does not parse relays nothing (the designer shows why)
+    relay_.reset();
+    std::shared_ptr<DeviceHooks> hooks;
+    const Project& pr = ws_.project();
+    asmcore::Hardware hw;
+    std::vector<std::string> herrs;
+    if (!pr.hardware.empty() && loadHardware(ws_, pr.absolute(pr.hardware), hw, herrs)) {
+        std::shared_ptr<LiveRelay> r = LiveRelay::fromHardware(hw, [this](const std::string& c) { return liveIndex(c); });
+        if (r) {
+            const auto failed = r->openAll();
+            if (!failed.empty()) {
+                if (!onLiveFailed) {
+                    why = "connection " + failed[0].first + ": " + failed[0].second;
+                    return false;
+                }
+                if (!onLiveFailed(*r, failed, why)) return false;
+            }
+            hooks = std::make_shared<DeviceHooks>();
+            r->install(hooks->ext, hooks->kinds);
+            relay_ = r;
+        }
+    }
+    session_.load(prog, env, pf, effectiveParams(), eeprom_, hooks);
     // re-resolve every breakpoint against this program
     session_.setWatchExprs(watchExprs_);
     session_.setDataWatches(dataWatches_);
@@ -103,8 +127,16 @@ bool Debugger::environmentAndProfile(std::string& env, Profile& pf, std::string&
     return true;
 }
 
+int Debugger::liveIndex(const std::string& connection) const {
+    return settings_ ? settings_->getInt(liveIndexKey(ws_.project().file, connection), 0) : 0;
+}
+void Debugger::setLiveIndex(const std::string& connection, int index) {
+    if (settings_) settings_->setInt(liveIndexKey(ws_.project().file, connection), index);
+}
+
 void Debugger::stop() {
     session_.unload();
+    relay_.reset();                                        // (the simulator holds its devices' connections until it is gone)
     for (auto& b : bps_) b.hits = 0;
     breakpointsChanged.fire();
 }

@@ -127,6 +127,21 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
     conns_.add(ctx.build.finished, [this](SnapshotPtr s) { onSnapshot(s); });
     conns_.add(ctx.debugger.updated, [this](const SimUpdate&) { updateDebugActions(); });
     conns_.add(ctx.debugger.stopped, [this](const SimUpdate& u, const DebugLocation& w) { onStopped(u, w); });
+    // live relay (docs/EDGE_SENSORS.md 10.6.1): a connection that does not open at the start -> the person decides, one question per connection (F-2)
+    std::shared_ptr<bool> alive = hooksAlive_;
+    ctx.debugger.onLiveFailed = [this, alive](LiveRelay& relay, const std::vector<std::pair<std::string, std::string>>& failed, std::string& why) {
+        if (!*alive) { why = "no window"; return false; }
+        for (const auto& f : failed)
+            if (!askLiveFallback(relay, f.first, f.second, false)) { why = "connection " + f.first + ": " + f.second; return false; }
+        return true;
+    };
+    ctx.confirmRedo = [this, alive] {
+        if (!*alive) return true;
+        std::shared_ptr<LiveRelay> r = ctx_.debugger.liveRelay();
+        if (!r || !r->anyLive() || !ctx_.debugger.active()) return true;
+        return ask(tr("Real sensors"), tr("Devices of this simulation answer from real sensors. Going back sends their reads and writes to the sensors again "
+                                         "(there is no recording to replay yet). Go on?"), QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) == QMessageBox::Yes;
+    };
     // problems in the bytes the decoders fetch are known as soon as debugging starts: say so once, and show them in Problems
     conns_.add(ctx.debugger.runtimeProblemsChanged, [this] {
         int a = 0, b = 0;
@@ -162,7 +177,7 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
     restoreState(QByteArray::fromBase64(QByteArray::fromStdString(ctx.settings.get("window.state"))));
 }
 
-MainWindow::~MainWindow() {}
+MainWindow::~MainWindow() { *hooksAlive_ = false; }        // (a rebuilt window has set its own hooks already: these only stop calling into this one)
 
 void MainWindow::createActions() {
     auto act = [this](QMenu* m, const QString& text, const QKeySequence& key, auto fn) {
@@ -816,6 +831,39 @@ void MainWindow::warn(const QString& title, const QString& text) {
     QMessageBox::warning(this, title, text);
 }
 
+bool MainWindow::askLiveFallback(LiveRelay& relay, const std::string& connection, const std::string& why, bool midRun) {
+    QStringList devs;
+    bool noVirtual = false;
+    for (const LiveRelay::Device& d : relay.devices()) {
+        if (d.connection != connection) continue;
+        devs << QString("%1 (0x%2)").arg(fromStd(d.device)).arg(d.addr, 2, 16, QChar('0'));
+        if (!d.hasVirtual) noVirtual = true;
+    }
+    const LiveRelay::Connection* c = relay.connection(connection);
+    const QString label = c && c->link ? fromStd(c->link->label()) : (c ? fromStd(c->type) : QString());
+    QString text = tr("Connection %1 (%2): %3").arg(fromStd(connection)).arg(label).arg(fromStd(why)) + "\n" +
+                   tr("Devices on it: %1").arg(devs.join(", ")) + "\n\n" +
+                   tr("Go on with the virtual I2C module for these devices?");
+    if (noVirtual) text += "\n" + tr("(A device without a virtual module answers from its plain register table.)");
+    if (midRun) text += "\n" + tr("(What was already written to the real sensor does not carry over: the virtual module starts from its own initial state.)");
+    bool useVirtual = quietLive_;
+    if (quiet_) ctx_.log.fire(tr("Connection failed") + ": " + text);
+    else {
+        QMessageBox box(QMessageBox::Warning, tr("Connection failed"), text, QMessageBox::NoButton, this);
+        QPushButton* v = box.addButton(tr("Use the virtual I2C module"), QMessageBox::AcceptRole);
+        QPushButton* stop = box.addButton(tr("Stop the simulation"), QMessageBox::RejectRole);
+        box.setDefaultButton(stop);
+        box.exec();
+        useVirtual = box.clickedButton() == v;
+    }
+    if (useVirtual) {
+        relay.useVirtual(connection, why);
+        ctx_.log.fire(tr("[live] %1 now answer from the virtual I2C module (connection %2 failed: %3); this applies to this simulation only")
+                          .arg(devs.join(", ")).arg(fromStd(connection)).arg(fromStd(why)));
+    }
+    return useVirtual;
+}
+
 QMessageBox::StandardButton MainWindow::ask(const QString& title, const QString& text, QMessageBox::StandardButtons buttons, QMessageBox::StandardButton quietAnswer) {
     if (quiet_) { ctx_.log.fire(title + ": " + text); return quietAnswer; }
     return QMessageBox::question(this, title, text, buttons);
@@ -1295,6 +1343,7 @@ void MainWindow::startDebug(bool thenRun) {
 }
 
 void MainWindow::restartDebug() {
+    if (ctx_.confirmRedo && !ctx_.confirmRedo()) return;
     bool wasRunning = false;
     if (ctx_.debugger.active()) { wasRunning = false; ctx_.debugger.stop(); }
     startDebug(wasRunning);
@@ -1382,10 +1431,11 @@ void MainWindow::onStopped(const SimUpdate& u, const DebugLocation& where) {
         case StopReason::Cancelled: why = tr("paused"); break;
         case StopReason::Condition: why = tr("condition became true"); break;
         case StopReason::InstrLimit: why = QString(); break;           // a step: nothing to say
+        case StopReason::DeviceLink: why = tr("a live connection failed"); break;
         default: break;
     }
     QString msg = why;
-    if (u.stop.reason == StopReason::Fault || u.stop.reason == StopReason::Watchpoint) msg += ": " + fromStd(u.stop.detail);
+    if (u.stop.reason == StopReason::Fault || u.stop.reason == StopReason::Watchpoint || u.stop.reason == StopReason::DeviceLink) msg += ": " + fromStd(u.stop.detail);
     if (u.stop.reason == StopReason::Idle || u.stop.reason == StopReason::CycleLimit || u.stop.reason == StopReason::TimeLimit) msg += ": " + fromStd(u.stop.detail);
     if (!msg.isEmpty()) {
         statusBar()->showMessage(msg, 8000);
@@ -1399,6 +1449,19 @@ void MainWindow::onStopped(const SimUpdate& u, const DebugLocation& where) {
     }
     for (const std::string& m : u.messages) ctx_.log.fire(fromStd(m));
     updateDebugActions();
+    if (u.stop.reason == StopReason::DeviceLink) {               // 10.6.1: the transaction ended as a NACK; the person decides how to go on
+        const std::string detail = u.stop.detail;
+        QTimer::singleShot(0, this, [this, detail] {
+            std::shared_ptr<LiveRelay> r = ctx_.debugger.liveRelay();
+            if (!r || !ctx_.debugger.active()) return;
+            const size_t colon = detail.find(": ");
+            const std::string conn = r->connectionOf(detail.substr(0, colon));
+            if (conn.empty() || r->usingVirtual(conn)) return;
+            const std::string why = colon == std::string::npos ? detail : detail.substr(colon + 2);
+            if (askLiveFallback(*r, conn, why, true)) ctx_.debugger.runLive();
+            else ctx_.debugger.stop();
+        });
+    }
 }
 
 void MainWindow::editEnvironmentFile() {

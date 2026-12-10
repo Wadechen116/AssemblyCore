@@ -65,6 +65,7 @@
 | `sim_compare.*` | 在獨立的模擬器裡跑一段、留下軌跡，並比較兩份軌跡（基準線、標記、連結、統計） |
 | `exec_values.*` | 一道指令剛做了什麼的簡短文字（積木上的執行值） |
 | `auto_debug.*` | 自動除錯：在獨立的模擬器全速跑一段，找出 fault、overrun、空轉、I2C 無回應等 |
+| `live_relay.*` | 即時轉送（`docs/EDGE_SENSORS.md` 10.15，W-9g）：連線驅動介面 `I2cLink`（CH341 實作、測試用 `FakeLink`）、`LiveRelay`（由 `.achw` 的 `[connection]`／`[datasource]` 建立，開啟連線、註冊裝置種類 `live`、連線失敗時改用虛擬模組）。`Debugger::start` 建立它，經 `SimSession::load` 的 `DeviceHooks` 交給模擬器；連線失敗時問 `Debugger::onLiveFailed`（UI 彈出視窗） |
 | `isa_layout.*` | 架構圖（ISA Top）的**資料**：方塊、方塊內的列、連線、每種指令點亮哪些線與方塊（`touch`）、裝置卡片區（`devslot`）；預設內建，可由設定 `isatop.layout` 換成檔案 |
 
 積木（`services/blocks/`，不含 Qt、不繪圖）：
@@ -117,6 +118,6 @@
 
 - CMake：頂層 `ASMCORE_BUILD_IDE`（預設 ON）；找不到 Qt6 時只建服務層與其測試。
 - QMake：`AssemblyCoreIDE.pro` 與 `sources.pri`（檔案清單）；`tests/check_build_files.py` 檢查兩邊的清單一致。
-- 平台差異：`services/` 與 `ui/` 沒有任何 `#ifdef _WIN32`／`Q_OS_*`；唯一的編譯器條件是 `ui/msvc_stdext_compat.h`（VS 2026 的 STL 配 Qt 6.5 所需）。原先規劃的 `ui/platform/` 目錄並不存在，目前也不需要。
+- 平台差異：唯一的平台程式是 `services/live_relay.cpp` 的 CH341 驅動（`#ifdef _WIN32`：`LoadLibraryW` 載入廠商 DLL；其他平台回報「只支援 Windows」）；`ui/` 沒有 `Q_OS_*`；唯一的編譯器條件是 `ui/msvc_stdext_compat.h`（VS 2026 的 STL 配 Qt 6.5 所需）。原先規劃的 `ui/platform/` 目錄並不存在，目前也不需要。
 - 工具：`tools/md2pdf.cpp`（Markdown 轉 PDF，只用 Qt；支援圖片、表格不跨頁、`--font-size`）。
 - 測試：`tests/services_tests.cpp`、`tests/blocks_tests.cpp`（無 Qt）、`tests/ui_tests.cpp`（Qt Test，offscreen）。

@@ -100,6 +100,12 @@ struct RunSpec {
     bool live = false;                                         // no budgets, no stop when idle, paced by sim.speed, commands act while it runs
 };
 
+// Device plug-ins of one session (the live relay, live_relay.h): extra device kinds and the devices built as them (SimConfig::deviceKinds).
+struct DeviceHooks {
+    asmcore::sim::Extensions ext = asmcore::sim::Extensions::defaults();
+    std::map<std::string, std::string> kinds;
+};
+
 class SimSession {
 public:
     explicit SimSession(std::shared_ptr<IDispatcher> dispatcher);
@@ -111,7 +117,8 @@ public:
     // Starts a simulator for a built program. The program snapshot stays referenced: it is what the pcs of every view refer to.
     // `eeprom` (with its map): the burned EEPROM the decoders fetch from; null = the one the build would burn
     void load(SnapshotPtr program, const std::string& environmentText, const asmcore::Profile& profile, const asmcore::SimParams& params = asmcore::SimParams(),
-              std::shared_ptr<const std::pair<std::vector<uint8_t>, asmcore::EepromMap>> eeprom = nullptr);
+              std::shared_ptr<const std::pair<std::vector<uint8_t>, asmcore::EepromMap>> eeprom = nullptr,
+              std::shared_ptr<const DeviceHooks> hooks = nullptr);
     void unload();
     void run(const RunSpec& spec = RunSpec());
     void pause();

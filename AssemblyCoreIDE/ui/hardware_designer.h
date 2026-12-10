@@ -51,8 +51,8 @@ public:
     const asmcore::Hardware& model() const { return hw_; }
     const std::vector<asmcore::HwProblem>& problems() const { return problems_; }
 
-    enum class Kind { None, General, Equ, Const, Csr, Device, Service, Env, Raw, Profile, Sensor };
-    // Show a component ("csr", "AE_CTRL"); true if it exists.
+    enum class Kind { None, General, Equ, Const, Csr, Device, Service, Env, Raw, Profile, Sensor, Sources };
+    // Show a component ("csr", "AE_CTRL"); true if it exists. "sources" (or "connection" / "datasource" NAME) shows the device data sources page.
     bool select(const QString& kind, const QString& name);
     // Add a component of a kind ("csr", "device", "sensor", "service", "const", "equ", "env") with a free name; returns the new name.
     QString addComponent(const QString& kind);
@@ -63,6 +63,10 @@ public:
     QString sensorLibrary() const;                   // lib/sensors next to the program (or above it in a build tree); "" if none
     void removeCurrent();
     QTreeWidget* tree() const { return tree_; }
+    // Device data sources page (docs/EDGE_SENSORS.md 10.3.1): add a connection (returns its name); the result of the last [Test connection].
+    QString addConnection();
+    QString testConnection(int row);
+    QString lastTestResult() const;
     void flush();                                   // apply a pending edit now (tests, save)
 
 private slots:
@@ -84,6 +88,9 @@ private:
     void importSensorAsk();
     void exportSensorAsk();
     QWidget* buildEnv();
+    QWidget* buildSources();
+    void loadSources();
+    void loadSourceDevices();
     QWidget* buildRaw();
     QWidget* buildGroup();
     QWidget* buildProfile();
@@ -154,6 +161,9 @@ private:
     QComboBox* vKind_ = nullptr;
     QLineEdit* vName_ = nullptr;
     QPlainTextEdit* vText_ = nullptr;
+    // device data sources
+    QTableWidget *srcConns_ = nullptr, *srcDevs_ = nullptr;
+    QLabel* srcTest_ = nullptr;
     // raw
     QPlainTextEdit* rText_ = nullptr;
     // target profile
@@ -164,7 +174,7 @@ private:
     std::map<std::string, QCheckBox*> profConfirm_;     // group -> "confirmed" checkbox
     bool profLoading_ = false;
     int pageProfile_ = 0;
-    int pageGeneral_ = 0, pageEqu_ = 0, pageConst_ = 0, pageCsr_ = 0, pageDevice_ = 0, pageService_ = 0, pageSensor_ = 0, pageEnv_ = 0, pageRaw_ = 0, pageGroup_ = 0;
+    int pageGeneral_ = 0, pageEqu_ = 0, pageConst_ = 0, pageCsr_ = 0, pageDevice_ = 0, pageService_ = 0, pageSensor_ = 0, pageEnv_ = 0, pageRaw_ = 0, pageGroup_ = 0, pageSources_ = 0;
 };
 
 }  // namespace acide

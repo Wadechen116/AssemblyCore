@@ -1,0 +1,135 @@
+; AssemblyCore hardware description. Edited with the Hardware Designer (or by hand); `asmhw` generates the .inc and the environment file from it.
+
+[hardware]
+name = ch341_mpu6050_board
+description = one MPU6050 gyroscope; in the IDE it answers from a real MPU6050 on a CH341 USB-to-I2C adapter (connection bench), elsewhere from its virtual I2C module
+
+[equ POLL_CLEAR_W1P]
+value = 0x01
+
+[equ POLL_ARM_W1P]
+value = 0x02
+
+[equ PERI_DONE]
+value = 0x01
+
+[equ PERI_ERROR_SET]
+value = 0x02
+
+[equ PERI_TIMER_START]
+value = 0x08
+
+[equ PERI_RESET]
+value = 0x04
+description = clear poll / error / done latches at the start of a service (spec 13.2)
+
+[csr POLL_MASK]
+addr = 0x300
+kind = value
+bind = poll_mask
+
+[csr POLL_CTRL]
+addr = 0x301
+kind = action
+bit0 = poll_clear
+bit1 = poll_arm
+role0 = poll_clear
+role1 = poll_arm
+
+[csr PERI_CTRL]
+addr = 0x302
+kind = action
+bit0 = done_set
+bit1 = error_set
+bit2 = service_reset
+bit3 = timer_start
+role3 = timer_start
+
+[csr PERI_TPER]
+description = timer period, 2 bytes (low, high)
+addr = 0x310
+kind = value
+bind = timer_period
+bytes = 2
+
+[csr PERI_TPER_H]
+addr = 0x311
+simulated = false
+kind = ram
+
+[csr IMU_WHO_AM_I]
+description = what the MPU6050 answered at WHO_AM_I (0x75): 0x68 when it is connected, 0xFF when nothing answers on a CH341
+addr = 0x110
+kind = ram
+
+[csr GYRO_X_RAW_L]
+description = raw gyro X, little-endian (131 counts per dps)
+addr = 0x120
+kind = ram
+
+[csr GYRO_X_RAW_H]
+addr = 0x121
+kind = ram
+
+[csr GYRO_Y_RAW_L]
+description = raw gyro Y, little-endian
+addr = 0x122
+kind = ram
+
+[csr GYRO_Y_RAW_H]
+addr = 0x123
+kind = ram
+
+[csr GYRO_Z_RAW_L]
+description = raw gyro Z, little-endian
+addr = 0x124
+kind = ram
+
+[csr GYRO_Z_RAW_H]
+addr = 0x125
+kind = ram
+
+[device mpu6050]
+description = MPU6050 on the GY-521 module; without the CH341 (asmsim, the samples check, or "use the virtual I2C module") its virtual I2C module answers
+addr = 0x68
+index = 0
+kind = virtual
+sensor = MPU6050
+
+[sensor MPU6050]
+description = InvenSense MPU-6050 gyroscope, +-250 dps range (131 LSB per dps). PWR_MGMT_1 (0x6B) starts at 0x40 (sleep)
+type = 陀螺儀
+unit = dps
+addr = 0x68
+id = 0x75:0x68
+field gyro_x = 0x43 s16be scale=0.00763
+field gyro_y = 0x45 s16be scale=0.00763
+field gyro_z = 0x47 s16be scale=0.00763
+gen gyro_x = sine amp=100 period=270000 + noise amp=1
+gen gyro_y = sine amp=50 period=540000 phase=135000 + noise amp=1
+gen gyro_z = noise amp=0.5
+init 0x6b = 0x40
+measure = continuous period=27000 ready=0x3a:0
+
+
+[service SID_WHO_AM_I]
+id = 1
+len = 1
+description = the WHO_AM_I byte, once after the wake-up
+
+[service SID_GYRO_RAW]
+id = 2
+len = 6
+wire = big
+description = MPU6050: X_hi X_lo Y_hi Y_lo Z_hi Z_lo
+
+[sim]
+tie_order = main peri
+
+[connection bench]
+description = CH341A module in I2C mode (1A86:5512), I/O at 3.3 V, GY-521 on SDA / SCL / 3.3 V / GND
+type = ch341
+speed = 400
+
+[datasource]
+mpu6050 = live bench

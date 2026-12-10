@@ -47,6 +47,9 @@ struct AppContext {
     // One problem: the diagnostics on `line` of `file` (with `code`: only that one). What the editor's "Fix" menu entries call.
     std::function<AutoFixOutcome(bool apply, const std::string& file, int line, const std::string& code)> autoFixAt;
     std::function<AutoFixOutcome(bool apply)> autoFix; // the main window repairs the program (apply) or only looks at what it would repair; empty without a window
+    // Before something makes the simulator do again what it did (restart, rewind, run to a past cycle): false = do not. The main window asks when
+    // devices answer from real sensors (live relay, docs/EDGE_SENSORS.md 10.7): their transactions would be sent to the sensors again. Empty: go on.
+    std::function<bool()> confirmRedo;
     Signal<const std::string&> languageRequested;      // the user picked a language ("auto", "en", "zh_TW"); the shell rebuilds the window
 };
 

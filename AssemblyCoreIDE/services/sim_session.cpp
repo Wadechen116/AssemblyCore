@@ -196,7 +196,8 @@ struct SimSession::Worker {
         return s;
     }
 
-    void doLoad(SnapshotPtr program, const std::string& env, const Profile& profile, const SimParams& params, std::shared_ptr<const std::pair<std::vector<uint8_t>, asmcore::EepromMap>> eeprom) {
+    void doLoad(SnapshotPtr program, const std::string& env, const Profile& profile, const SimParams& params, std::shared_ptr<const std::pair<std::vector<uint8_t>, asmcore::EepromMap>> eeprom,
+                std::shared_ptr<const DeviceHooks> hooks) {
         sim.reset();
         sink.reset();
         ring.clear();
@@ -210,6 +211,7 @@ struct SimSession::Worker {
         cfg.env = env;
         cfg.params = params;
         if (eeprom) { cfg.eepromImage = eeprom->first; cfg.eepromMap = eeprom->second; }
+        if (hooks) cfg.deviceKinds = hooks->kinds;
         if (!program || !program->result.ok) {
             failed = true;
             SimSession* o = owner;
@@ -223,7 +225,7 @@ struct SimSession::Worker {
             return;
         }
         for (const SymbolInfo& s : program->result.symbols) if (s.kind == "csr") csrNames.push_back({s.name, (uint32_t)s.value});
-        sim.reset(new Simulator(program->result, cfg));
+        sim.reset(new Simulator(program->result, cfg, hooks ? &hooks->ext : nullptr));
         if (!sim->ok()) {
             std::vector<std::string> errs = sim->configErrors();
             sim.reset();
@@ -370,11 +372,12 @@ void SimSession::loop() {
 }
 
 // ---- owner-thread API ---------------------------------------------------------------------------------------------------------------
-void SimSession::load(SnapshotPtr program, const std::string& env, const Profile& profile, const SimParams& params, std::shared_ptr<const std::pair<std::vector<uint8_t>, asmcore::EepromMap>> eeprom) {
+void SimSession::load(SnapshotPtr program, const std::string& env, const Profile& profile, const SimParams& params, std::shared_ptr<const std::pair<std::vector<uint8_t>, asmcore::EepromMap>> eeprom,
+                      std::shared_ptr<const DeviceHooks> hooks) {
     program_ = program;
     view_.reset();
     state_ = SimState::Paused;
-    post([program, env, profile, params, eeprom](Worker& w) { w.doLoad(program, env, profile, params, eeprom); });
+    post([program, env, profile, params, eeprom, hooks](Worker& w) { w.doLoad(program, env, profile, params, eeprom, hooks); });
 }
 
 void SimSession::unload() {
