@@ -2358,6 +2358,7 @@ private slots:
         r.w->resize(1400, 900);
         QApplication::processEvents();
         QVERIFY(view->layout().errors.empty() && view->layout().boxes.size() >= 20);
+        view->findChild<QWidget*>("isaTopCanvas")->grab().save(outDirFree() + "/acide_isa_top.png");   // (to look at the whole drawing)
         // nothing is debugged: the boxes are there, every value is "-"
         QCOMPARE(QString::fromStdString(view->valueOf("main_dec", "PC")), QString("-"));
         QCOMPARE(QString::fromStdString(view->valueOf("main_code", "image")), QString("tables + pool"));

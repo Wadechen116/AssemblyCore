@@ -225,14 +225,17 @@ IsaLayout parseIsaLayout(const std::string& text) {
                 else { bad("devslot: unexpected '" + w[i] + "'"); ok = false; break; }
             }
             if (ok) L.devslot = d;
-        } else if (cmd == "path") {
-            if (w.size() < 5 || (w[1] != "main" && w[1] != "peri") || w[3] != "=") { bad("path needs main|peri MNEMONIC = WIRE..."); continue; }
-            std::vector<std::string> ids(w.begin() + 4, w.end());
-            L.paths[w[1] == "main" ? 0 : 1].push_back({upper(w[2]), ids});
-        } else if (cmd == "touch") {
-            if (w.size() < 5 || (w[1] != "main" && w[1] != "peri") || w[3] != "=") { bad("touch needs main|peri MNEMONIC = BOX..."); continue; }
-            std::vector<std::string> ids(w.begin() + 4, w.end());
-            L.touches[w[1] == "main" ? 0 : 1].push_back({upper(w[2]), ids});
+        } else if (cmd == "path" || cmd == "touch") {
+            // MNEMONIC may be several words ("EXEC_CSR READ", "MOV MAIN_CSR_DATA_BUF"): everything between the domain and "="
+            const auto eq = std::find(w.begin(), w.end(), std::string("="));
+            if (w.size() < 5 || (w[1] != "main" && w[1] != "peri") || eq == w.end() || eq - w.begin() < 3 || eq + 1 == w.end()) {
+                bad(cmd == "path" ? "path needs main|peri MNEMONIC = WIRE..." : "touch needs main|peri MNEMONIC = BOX...");
+                continue;
+            }
+            std::string m;
+            for (auto i = w.begin() + 2; i != eq; ++i) m += (m.empty() ? "" : " ") + upper(*i);
+            std::vector<std::string> ids(eq + 1, w.end());
+            (cmd == "path" ? L.paths : L.touches)[w[1] == "main" ? 0 : 1].push_back({m, ids});
         } else {
             bad("unknown line '" + cmd + "'");
         }
@@ -390,7 +393,7 @@ row flags "MAIN_TIMER_DONE" flag main_timer.done
 row flags "FRAME_END_EVT" flag frame_end_evt
 row flags "PGL_PENDING" flag pgl_pending
 row flags "ALU_CMP_TRUE" flag alu.cmp_true
-box csrbuf     250 330 240  72 data    "MAIN_CSR_DATA_BUF"             target=memory help="What EXEC_CSR read back."
+box csrbuf     820 332 190  72 data    "MAIN_CSR_DATA_BUF"             target=memory help="What EXEC_CSR read back."
 row csrbuf "[0..3]" region csrbuf 0..3
 row csrbuf "[4..7]" region csrbuf 4..7
 box frame       20 140 180 112 timer   "Frame Timing WCET"            target=signals help="The frame timing: blanking windows and the WCET registers. With one Timer it releases Main." params="timing.frame_cycles timing.vblank_start timing.vblank_len timing.line_cycles timing.hblank_start timing.hblank_len frame.wcet_pgl frame.wcet_ae frame.wcet_line"
@@ -473,6 +476,8 @@ wire w_xfer_i2ch   ""                980,470 1020,470
 wire w_i2ch_i2cm   ""                1100,500 1100,520 905,520 905,540
 wire w_i2cm_dev    "I2C"             980,570 1020,570
 wire w_arb_csr     ""                1010,236 1040,236
+wire w_csr_buf     "READ"            915,296 915,332
+wire w_buf_scr     "MOV"             820,388 400,388 400,302
 wire w_slot_main   "to Main"         770,640 785,640 785,290 770,290
 wire w_ptimer      "timer"           200,616 225,616 225,540 250,540
 
@@ -480,6 +485,8 @@ wire w_ptimer      "timer"           200,616 225,616 225,540 250,540
 path main MOV       = w_main_code w_main_scr w_scr_alu
 path main ALU       = w_main_code w_main_alu w_alu_flags
 path main EXEC_CSR  = w_main_code w_main_csr w_arb_csr
+path main EXEC_CSR READ = w_main_code w_main_csr w_arb_csr w_csr_buf
+path main MOV MAIN_CSR_DATA_BUF = w_main_code w_main_scr w_buf_scr w_scr_alu
 path main BR        = w_main_code w_flags_main
 path main JMP       = w_main_code
 path main CALL      = w_main_code
@@ -494,6 +501,7 @@ path peri JMP       = w_pcode
 # the units an instruction uses (they flash with it, like its decoder); the regions a MOV names are found from its text
 touch main ALU       = alu flags
 touch main EXEC_CSR  = arb csr
+touch main EXEC_CSR READ = arb csr csrbuf
 touch main BR        = flags
 touch main CASCADE   = flags
 touch peri EXEC_XFER = xfer i2ch i2cm dev rx
