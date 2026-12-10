@@ -20,6 +20,8 @@
 #include <QHBoxLayout>
 #include <QHelpEvent>
 #include <QKeyEvent>
+#include <QCursor>
+#include <QScrollBar>
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QToolButton>
@@ -96,9 +98,9 @@ protected:
         const IsaLayout& L = v_.layout_;
         if (v_.editing_) {                                                                  // Edit layout: the grid boxes snap to
             p.setPen(QPen(dark ? QColor(255, 255, 255, 18) : QColor(0, 0, 0, 18), 1));
-            const double h = v_.canvasHeight();
-            for (double x = 0; x <= L.width; x += 20) p.drawLine(QPointF(x, -kTopRoom), QPointF(x, h));
-            for (double y = 0; y <= h; y += 20) p.drawLine(QPointF(0, y), QPointF(L.width, y));
+            const double h = v_.fullHeight(), cw = v_.canvasWidth();
+            for (double x = 0; x <= cw; x += 20) p.drawLine(QPointF(x, -kTopRoom), QPointF(x, h));
+            for (double y = 0; y <= h; y += 20) p.drawLine(QPointF(0, y), QPointF(cw, y));
         }
         // wires
         const QColor wire = dark ? QColor("#8794a6") : QColor("#6b7686");
@@ -407,6 +409,7 @@ protected:
         v_.dragOk_ = true;
         v_.dragMoved_ = false;
         v_.pressAt_ = e->pos();
+        v_.scrollTimer_.start();
         e->accept();
     }
     void mouseMoveEvent(QMouseEvent* e) override {
@@ -414,12 +417,7 @@ protected:
             if (!v_.drag_.empty()) {
                 if ((e->pos() - v_.pressAt_).manhattanLength() >= 4) v_.dragMoved_ = true;
                 if (!v_.dragMoved_) return;
-                const double s = scale();
-                const QPointF at(e->pos().x() / s, e->pos().y() / s - kTopRoom);
-                const QPointF tl = at - v_.dragGrab_;
-                v_.dragAt_ = QPointF(std::round(tl.x() / 10) * 10, std::round(tl.y() / 10) * 10);   // (snapped to the grid of 10)
-                v_.dragOk_ = isaPlacementOk(v_.layout_, v_.drag_, v_.dragAt_.x(), v_.dragAt_.y());
-                update();
+                v_.dragTo(e->pos());
                 return;
             }
             QPointF at;
@@ -441,6 +439,7 @@ protected:
             const bool moved = v_.dragMoved_ && v_.dragOk_ && v_.dragAt_ != v_.dragFrom_;
             const QPointF to = v_.dragAt_;
             v_.drag_.clear();
+            v_.scrollTimer_.stop();
             v_.dragMoved_ = false;
             if (moved) v_.moveBox(id, to.x(), to.y());
             update();
@@ -455,6 +454,7 @@ protected:
     void keyPressEvent(QKeyEvent* e) override {
         if (v_.editing_ && e->key() == Qt::Key_Escape && !v_.drag_.empty()) {               // the drag is called off
             v_.drag_.clear();
+            v_.scrollTimer_.stop();
             v_.dragMoved_ = false;
             update();
             return;
@@ -574,6 +574,11 @@ IsaTopView::IsaTopView(AppContext& ctx, QWidget* parent) : QScrollArea(parent), 
     setWidgetResizable(false);
     setFrameShape(QFrame::NoFrame);
     setMinimumHeight(120);
+    scrollTimer_.setInterval(30);
+    connect(&scrollTimer_, &QTimer::timeout, this, [this] {
+        if (drag_.empty()) { scrollTimer_.stop(); return; }
+        autoScrollStep(viewport()->mapFromGlobal(QCursor::pos()));
+    });
     timer_.setInterval(40);
     connect(&timer_, &QTimer::timeout, this, [this] { tick(); });
     conns_.add(ctx.debugger.updated, [this](const SimUpdate& u) { feed(u); });
@@ -678,8 +683,9 @@ void IsaTopView::setEditing(bool on) {
     dragMoved_ = false;
     canvas_->setCursor(Qt::ArrowCursor);
     canvas_->setFocusPolicy(on ? Qt::ClickFocus : Qt::NoFocus);
+    scrollTimer_.stop();
     if (hint_) hint_->setVisible(!live_ && !editing_);
-    canvas_->update();
+    rescale();                                                                            // (the room to drag into comes and goes)
     if (onEdited) onEdited();
 }
 
@@ -741,11 +747,11 @@ void IsaTopView::setZoom(double z) {
 
 void IsaTopView::rescale() {
     if (fit_) {
-        double z = (double)(viewport()->width() - 2) / layout_.width;
-        if (fitAll_) z = std::min(z, (double)(viewport()->height() - 2) / (canvasHeight() + kTopRoom));
+        double z = (double)(viewport()->width() - 2) / canvasWidth();
+        if (fitAll_) z = std::min(z, (double)(viewport()->height() - 2) / (fullHeight() + kTopRoom));
         zoom_ = std::max(0.2, std::min(1.5, z));
     }
-    canvas_->resize((int)(layout_.width * zoom_), (int)((canvasHeight() + kTopRoom) * zoom_));
+    canvas_->resize((int)(canvasWidth() * zoom_), (int)((fullHeight() + kTopRoom) * zoom_));
     canvas_->update();
 }
 
@@ -1114,6 +1120,53 @@ double IsaTopView::canvasHeight() const {
     const IsaDevSlot& S = layout_.devslot;
     if (!S.present || cards_.empty()) return layout_.height;
     return std::max(layout_.height, S.cardY((int)cards_.size() - 1) + S.h + 20);
+}
+
+double IsaTopView::canvasWidth() const {
+    double w = base_.width > 0 ? base_.width : layout_.width;                           // (never narrower than the layout as drawn)
+    for (const IsaBox& b : layout_.boxes) w = std::max(w, b.x + b.w + 20);
+    for (const IsaWire& x : layout_.wires) for (const auto& q : x.points) w = std::max(w, q.first + 20);
+    if (layout_.devslot.present) {
+        const IsaRect a = isaDevslotArea(layout_);
+        w = std::max(w, a.x + a.w + 20);
+    }
+    return w + (editing_ ? kRoomW : 0);
+}
+
+double IsaTopView::fullHeight() const {
+    double h = std::max(canvasHeight(), base_.height);
+    for (const IsaBox& b : layout_.boxes) h = std::max(h, b.y + b.h + 20);
+    for (const IsaWire& x : layout_.wires) for (const auto& q : x.points) h = std::max(h, q.second + 20);
+    if (editing_ && layout_.devslot.present) {                                            // (the whole cards' area can be taken and dragged)
+        const IsaRect a = isaDevslotArea(layout_);
+        h = std::max(h, a.y + a.h + 20);
+    }
+    return h + (editing_ ? kRoomH : 0);
+}
+
+void IsaTopView::dragTo(const QPoint& canvasPos) {
+    if (drag_.empty()) return;
+    const QPointF at(canvasPos.x() / zoom_, canvasPos.y() / zoom_ - kTopRoom);
+    const QPointF tl = at - dragGrab_;
+    dragAt_ = QPointF(std::round(tl.x() / 10) * 10, std::round(tl.y() / 10) * 10);       // (snapped to the grid of 10)
+    dragOk_ = isaPlacementOk(layout_, drag_, dragAt_.x(), dragAt_.y());
+    canvas_->update();
+}
+
+bool IsaTopView::autoScrollStep(const QPoint& vp) {
+    if (drag_.empty()) return false;
+    const int edge = 30, step = 20;
+    const int dx = vp.x() < edge ? -step : vp.x() > viewport()->width() - edge ? step : 0;
+    const int dy = vp.y() < edge ? -step : vp.y() > viewport()->height() - edge ? step : 0;
+    const int h0 = horizontalScrollBar()->value(), v0 = verticalScrollBar()->value();
+    if (dx) horizontalScrollBar()->setValue(h0 + dx);
+    if (dy) verticalScrollBar()->setValue(v0 + dy);
+    const bool moved = horizontalScrollBar()->value() != h0 || verticalScrollBar()->value() != v0;
+    if (moved) {                                                                          // the mouse stands still over the canvas that moved under it
+        dragMoved_ = true;
+        dragTo(canvas_->mapFrom(viewport(), vp));
+    }
+    return moved;
 }
 
 void IsaTopView::activateCard(const std::string& device) { ctx_.showDevice.fire(device); }

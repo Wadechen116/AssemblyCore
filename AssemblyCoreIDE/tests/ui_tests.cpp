@@ -2636,6 +2636,57 @@ private slots:
         edit->click();
         QVERIFY(!view->editing() && !hint->isVisibleTo(page));
     }
+    // while editing there is room to drag into (Fit shows it too) and it moves out as boxes go there; near an edge of the view it scrolls
+    void theIsaTopGivesRoomToDragInto() {
+        Rig r(".main\ns: JMP s\n.peri\np: JMP p\n");
+        QWidget* page = r.w->openSimulator();
+        auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+        auto* edit = page->findChild<QPushButton*>("isaTopEdit");
+        QVERIFY(view && edit);
+        r.w->resize(1400, 900);
+        auto* timeline = page->findChild<QPushButton*>("isaTopTimeline");
+        if (timeline && timeline->isChecked()) timeline->click();                     // (the whole page for the diagram: Fit has room to show it)
+        QApplication::processEvents();
+        page->findChild<QPushButton*>("isaTopFit")->click();
+        QApplication::processEvents();
+        const double w0 = view->canvasWidth(), h0 = view->fullHeight();
+        edit->click();
+        QApplication::processEvents();
+        QCOMPARE(view->canvasWidth(), w0 + IsaTopView::kRoomW);
+        QVERIFY(view->fullHeight() >= h0 + IsaTopView::kRoomH);                                 // (the whole cards' area may add more)
+        QVERIFY2(view->canvas()->width() <= view->viewport()->width() && view->canvas()->height() <= view->viewport()->height(),
+                 qPrintable(QString("Fit shows the room too: canvas %1x%2 view %3x%4 zoom %5").arg(view->canvas()->width()).arg(view->canvas()->height()).arg(view->viewport()->width()).arg(view->viewport()->height()).arg(view->zoom())));
+        // at Fit, the buffer dragged into the room right of the drawing: it goes there, and the room moves out
+        const double z = view->zoom();
+        const IsaBox* b = view->layout().box("csrbuf");
+        const QPoint from((int)((b->x + b->w / 2) * z), (int)((b->y + b->h / 2 + 16) * z));
+        const QPoint to((int)((w0 + 100 + b->w / 2) * z), (int)((b->y + b->h / 2 + 16) * z));
+        QWidget* canvas = view->canvas();
+        QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, from);
+        for (int k = 1; k <= 8; k++) QTest::mouseMove(canvas, from + (to - from) * k / 8);
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, to);
+        QVERIFY2(view->layout().box("csrbuf")->x > w0, qPrintable(QString::number(view->layout().box("csrbuf")->x)));
+        QVERIFY(view->canvasWidth() >= view->layout().box("csrbuf")->x + 190 + IsaTopView::kRoomW);
+        canvas->grab().save(outDirFree() + "/acide_isa_top_room.png");                         // (to look at)
+        // at 100 %: a drag held at the right edge of the view scrolls it
+        page->findChild<QPushButton*>("isaTopActual")->click();
+        QApplication::processEvents();
+        view->horizontalScrollBar()->setValue(0);
+        const IsaBox* alu = view->layout().box("alu");
+        const QPoint a((int)(alu->x + alu->w / 2), (int)(alu->y + alu->h / 2 + 16));
+        QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, a);
+        QTest::mouseMove(canvas, a + QPoint(10, 0));
+        const int before = view->horizontalScrollBar()->value();
+        for (int k = 0; k < 5; k++) view->autoScrollStep(QPoint(view->viewport()->width() - 5, 100));
+        QVERIFY(view->horizontalScrollBar()->value() > before && view->dragging() == "alu");
+        QTest::keyClick(canvas, Qt::Key_Escape);
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, a);
+        QCOMPARE(view->layout().box("alu")->x, 540.0);
+        // editing off: no room
+        edit->click();
+        QApplication::processEvents();
+        QVERIFY(view->canvasWidth() < view->layout().box("csrbuf")->x + 190 + IsaTopView::kRoomW);
+    }
     // the edits are kept (local settings) and come back; reset, export, import, the built-in layout again
     void theIsaTopKeepsItsLayoutEditsAndExportsThem() {
         Rig r(".main\ns: JMP s\n.peri\np: JMP p\n");

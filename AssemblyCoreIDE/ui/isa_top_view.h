@@ -51,6 +51,13 @@ public:
     // the cards' line (devslot from=) lit now: "trunk", "bus", "branch:<device>"; " nack" appended when that transaction was not acknowledged
     std::vector<std::string> litDeviceWires() const;
     double canvasHeight() const;                              // the layout's height, or more to hold the cards
+    // The size of the drawing surface: everything drawn, and while editing the layout room to the right (kRoomW) and below (kRoomH) of it to drag
+    // boxes into -- the room moves out as boxes are put there. Fit / Fit width / 100 % count the room too.
+    static constexpr double kRoomW = 400, kRoomH = 300;
+    double canvasWidth() const;
+    double fullHeight() const;
+    // While a box is dragged near an edge of the view, the view scrolls that way (every 30 ms). One step at viewport point `vp`; true if it scrolled.
+    bool autoScrollStep(const QPoint& vp);
     void activateCard(const std::string& device);             // what a click on a card does
     QWidget* canvas() const;
     void feed(const SimUpdate& u);                            // what Debugger::updated delivers
@@ -110,6 +117,8 @@ private:
     // editing the layout
     void changed(IsaLayout before);                           // keep `before` for undo, redraw, tell the page
     void saveEdits();                                         // into the local settings
+    void dragTo(const QPoint& canvasPos);                     // the dragged thing follows the mouse (snapped; red where it may not go)
+    QTimer scrollTimer_;                                      // auto scroll while dragging
     void loadBase(const IsaLayout& base, const std::string& key);   // a layout as loaded, and the edits kept for it
     IsaLayout base_;                                          // the layout as loaded (built-in or file), before any edit
     std::string key_;                                         // "builtin", a layout file's path, or "" (setLayout: nothing kept)
