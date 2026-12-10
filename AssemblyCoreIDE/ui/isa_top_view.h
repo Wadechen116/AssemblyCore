@@ -17,6 +17,7 @@
 
 #include "app_context.h"
 #include "isa_layout.h"
+#include "isa_route.h"
 
 namespace acide {
 
@@ -56,7 +57,21 @@ public:
     void refreshValues();                                     // read every row again from the simulator's current state
     // the parameters of a box (its params) in a small window near globalPos; "" = the overall ones (instr_params.h: globalParamKeys)
     void editParams(const std::string& boxId, const QPoint& globalPos);
-    void setHint(QWidget* w) { hint_ = w; if (w) w->setVisible(!live_); }   // shown while nothing is debugged (the panel's header has it)
+    void setHint(QWidget* w) { hint_ = w; if (w) w->setVisible(!live_ && !editing_); }   // shown while nothing is debugged (the panel's header has it)
+
+    // Edit layout (docs/SIM_VISUAL_DESIGN.md S4): while on, a box (or the cards' area) is dragged to another place, snapped to 10 units, and the wires
+    // that touch it are routed again (services/isa_route.h); a click opens nothing. Where it may not go (closer than 20 to another box, into the
+    // cards' area, off the left or top) its outline is red and it stays where it was.
+    void setEditing(bool on);
+    bool editing() const { return editing_; }
+    bool moveBox(const std::string& id, double x, double y);  // "devslot" = the cards' area; false (nothing changes) where it may not go
+    bool undoMove();                                          // back to before the last change; false if there is none
+    bool canUndo() const { return !undo_.empty(); }
+    void rerouteAll();                                        // every wire routed again (can be undone)
+    std::string dragging() const { return drag_; }            // what is being dragged now ("" none), for tests
+    bool dragAllowed() const { return dragOk_; }              // where it is being dragged to may take it, for tests
+    std::vector<std::string> unroutedWires() const { return unrouted_; }   // no course was found after the last change (drawn straight)
+    std::function<void()> onEdited;                           // after the layout changed by editing, and when editing turns on or off
 
 protected:
     void resizeEvent(QResizeEvent* e) override;
@@ -85,6 +100,16 @@ private:
 
     AppContext& ctx_;
     IsaLayout layout_;
+    // editing the layout
+    void changed(IsaLayout before);                           // keep `before` for undo, redraw, tell the page
+    bool editing_ = false;
+    IsaEnds ends_;                                            // what each wire connects, read when the layout was set
+    std::vector<IsaLayout> undo_;
+    std::string drag_;
+    QPointF dragGrab_, dragAt_, dragFrom_;                    // where in the thing it was taken; the top left it would go to; where it is
+    bool dragOk_ = true, dragMoved_ = false;
+    QPoint pressAt_;
+    std::vector<std::string> unrouted_;
     IsaCanvas* canvas_ = nullptr;
     QElapsedTimer clock_;
     QTimer timer_;

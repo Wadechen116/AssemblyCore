@@ -1980,6 +1980,42 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <source>This connection cannot see a NACK (CH341): a sensor that is not connected reads 0xFF.</source>
         <translation>這條連線無法偵測 NACK（CH341）：沒接上的 sensor 會讀到 0xFF。</translation>
     </message>
+    <message>
+        <source>No course around the boxes was found: drawn straight</source>
+        <translation>找不到繞開方塊的路線：先畫成直線</translation>
+    </message>
+    <message>
+        <source>ISA Top: no course around the boxes for %1 (drawn straight)</source>
+        <translation>ISA Top：%1 找不到繞開方塊的路線（先畫成直線）</translation>
+    </message>
+    <message>
+        <source>Edit layout</source>
+        <translation>編輯版面</translation>
+    </message>
+    <message>
+        <source>Drag the boxes (and the device cards) to other places; the wires go around them. A click opens nothing while it is on. Ctrl+Z undoes a move, Esc calls a drag off</source>
+        <translation>拖曳方塊（以及裝置卡片區）到其他位置，連線會自動繞開方塊。開啟時點擊方塊不會開啟面板。Ctrl+Z 復原移動，Esc 取消拖曳</translation>
+    </message>
+    <message>
+        <source>Layout</source>
+        <translation>版面</translation>
+    </message>
+    <message>
+        <source>Undo the last change</source>
+        <translation>復原上一個變更</translation>
+    </message>
+    <message>
+        <source>Route every wire again</source>
+        <translation>全部重新繞線</translation>
+    </message>
+    <message>
+        <source>Every wire takes the course the router finds, not only those that touch a moved box</source>
+        <translation>每條線都改走自動繞線找到的路線，不只是和移動過的方塊相連的線</translation>
+    </message>
+    <message>
+        <source>Editing the layout: drag a box; Ctrl+Z undoes; Edit layout again to finish</source>
+        <translation>編輯版面中：拖曳方塊即可移動；Ctrl+Z 復原；再按一次「編輯版面」結束</translation>
+    </message>
 </context>
 <context>
     <name>ListingPanel</name>

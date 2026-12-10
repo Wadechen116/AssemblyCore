@@ -19,6 +19,8 @@
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QHelpEvent>
+#include <QKeyEvent>
+#include <QToolButton>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -52,6 +54,11 @@ QColor kindColour(const QString& kind, int domain) {
     return QColor("#5e4a3a");                                                // device
 }
 QColor domainColour(bool peri) { return peri ? QColor("#19c8e0") : QColor("#ffb300"); }
+std::string joinWords(const std::vector<std::string>& v) {
+    std::string s;
+    for (const std::string& x : v) s += (s.empty() ? "" : ", ") + x;
+    return s;
+}
 
 }  // namespace
 
@@ -85,8 +92,15 @@ protected:
         p.translate(0, kTopRoom);                                                          // (room above the diagram: see kTopRoom)
         const qint64 now = v_.clock_.elapsed();
         const IsaLayout& L = v_.layout_;
+        if (v_.editing_) {                                                                  // Edit layout: the grid boxes snap to
+            p.setPen(QPen(dark ? QColor(255, 255, 255, 18) : QColor(0, 0, 0, 18), 1));
+            const double h = v_.canvasHeight();
+            for (double x = 0; x <= L.width; x += 20) p.drawLine(QPointF(x, -kTopRoom), QPointF(x, h));
+            for (double y = 0; y <= h; y += 20) p.drawLine(QPointF(0, y), QPointF(L.width, y));
+        }
         // wires
         const QColor wire = dark ? QColor("#8794a6") : QColor("#6b7686");
+        const std::map<std::string, IsaRect> labels = isaLabelPlaces(L);
         for (const IsaWire& w : L.wires) {
             QPainterPath path;
             for (size_t i = 0; i < w.points.size(); i++) {
@@ -98,21 +112,13 @@ protected:
             p.drawPath(path);
             const QPointF a(w.points[w.points.size() - 2].first, w.points[w.points.size() - 2].second), b(w.points.back().first, w.points.back().second);
             arrow(p, a, b, wire);
-            if (!w.label.empty()) {
-                size_t best = 0;
-                double len = -1;
-                for (size_t i = 0; i + 1 < w.points.size(); i++) {
-                    const double l = std::abs(w.points[i + 1].first - w.points[i].first) + std::abs(w.points[i + 1].second - w.points[i].second);
-                    if (l > len) { len = l; best = i; }
-                }
-                const bool horizontal = std::abs(w.points[best + 1].second - w.points[best].second) < 1;
-                if (len < (horizontal ? 90 : 34)) continue;                                  // no room for the text between two boxes
+            const auto lab = labels.find(w.id);                                          // (where: services/isa_route.h isaLabelPlaces)
+            if (lab != labels.end()) {
                 QFont f = ui_;
                 f.setPixelSize(10);
                 p.setFont(f);
                 p.setPen(dark ? QColor("#b4bdc9") : QColor("#4b5563"));
-                const QPointF mid((w.points[best].first + w.points[best + 1].first) / 2, (w.points[best].second + w.points[best + 1].second) / 2);
-                p.drawText(QRectF(mid.x() + 3, mid.y() - 14, 120, 12), Qt::AlignLeft | Qt::AlignVCenter, QString::fromUtf8(w.label.c_str()));
+                p.drawText(QRectF(lab->second.x, lab->second.y, lab->second.w + 40, lab->second.h), Qt::AlignLeft | Qt::AlignVCenter, QString::fromUtf8(w.label.c_str()));
             }
         }
         for (const auto& kv : v_.lit_) {                                                   // the wires of the instruction that runs
@@ -213,6 +219,22 @@ protected:
             }
         }
         drawCards(p, now, dark);
+        if (v_.editing_ && !v_.drag_.empty() && v_.dragMoved_) {                               // where the dragged thing would go
+            QRectF r;
+            if (v_.drag_ == "devslot") {
+                IsaLayout c = L;
+                c.devslot.x = v_.dragAt_.x();
+                c.devslot.y = v_.dragAt_.y();
+                const IsaRect a = isaDevslotArea(c);
+                r = QRectF(a.x, a.y, a.w, a.h);
+            } else if (const IsaBox* b = L.box(v_.drag_)) r = QRectF(v_.dragAt_.x(), v_.dragAt_.y(), b->w, b->h);
+            const QColor c = v_.dragOk_ ? QColor("#3fd27a") : QColor("#ff4d4d");
+            QColor f = c;
+            f.setAlphaF(0.18);
+            p.setPen(QPen(c, 2, Qt::DashLine));
+            p.setBrush(f);
+            p.drawRoundedRect(r, 6, 6);
+        }
     }
     // the device cards (docs/EDGE_SENSORS.md 10.13)
     void drawCards(QPainter& p, qint64 now, bool dark) {
@@ -357,7 +379,52 @@ protected:
         }
     }
     int cardAtPoint(const QPoint& pt) const { const double s = scale(); return v_.cardAt(pt.x() / s, pt.y() / s - kTopRoom); }
+    // Edit layout: what is under p that can be dragged ("devslot" = the cards' area), and where (canvas units)
+    std::string draggableAt(const QPoint& pt, QPointF& at) const {
+        const double s = scale();
+        at = QPointF(pt.x() / s, pt.y() / s - kTopRoom);
+        if (const IsaBox* b = boxAtPoint(pt)) return b->id;
+        if (v_.layout_.devslot.present) {
+            const IsaRect a = isaDevslotArea(v_.layout_);
+            if (at.x() >= a.x && at.x() <= a.x + a.w && at.y() >= a.y && at.y() <= a.y + a.h) return "devslot";
+        }
+        return std::string();
+    }
+    void mousePressEvent(QMouseEvent* e) override {
+        if (!v_.editing_ || e->button() != Qt::LeftButton) { QWidget::mousePressEvent(e); return; }
+        setFocus(Qt::MouseFocusReason);                                                    // (Esc and Ctrl+Z come here)
+        QPointF at;
+        const std::string id = draggableAt(e->pos(), at);
+        if (id.empty()) return;
+        const QPointF from = id == "devslot" ? QPointF(v_.layout_.devslot.x, v_.layout_.devslot.y)
+                                             : QPointF(v_.layout_.box(id)->x, v_.layout_.box(id)->y);
+        v_.drag_ = id;
+        v_.dragFrom_ = from;
+        v_.dragAt_ = from;
+        v_.dragGrab_ = at - from;
+        v_.dragOk_ = true;
+        v_.dragMoved_ = false;
+        v_.pressAt_ = e->pos();
+        e->accept();
+    }
     void mouseMoveEvent(QMouseEvent* e) override {
+        if (v_.editing_) {
+            if (!v_.drag_.empty()) {
+                if ((e->pos() - v_.pressAt_).manhattanLength() >= 4) v_.dragMoved_ = true;
+                if (!v_.dragMoved_) return;
+                const double s = scale();
+                const QPointF at(e->pos().x() / s, e->pos().y() / s - kTopRoom);
+                const QPointF tl = at - v_.dragGrab_;
+                v_.dragAt_ = QPointF(std::round(tl.x() / 10) * 10, std::round(tl.y() / 10) * 10);   // (snapped to the grid of 10)
+                v_.dragOk_ = isaPlacementOk(v_.layout_, v_.drag_, v_.dragAt_.x(), v_.dragAt_.y());
+                update();
+                return;
+            }
+            QPointF at;
+            setCursor(draggableAt(e->pos(), at).empty() ? Qt::ArrowCursor : Qt::SizeAllCursor);
+            if (!hover_.empty() || hoverCard_ >= 0) { hover_.clear(); hoverCard_ = -1; update(); }
+            return;
+        }
         const int card = cardAtPoint(e->pos());
         const IsaBox* b = card >= 0 ? nullptr : boxAtPoint(e->pos());
         const std::string id = b ? b->id : std::string();
@@ -366,12 +433,45 @@ protected:
     void leaveEvent(QEvent*) override { if (!hover_.empty() || hoverCard_ >= 0) { hover_.clear(); hoverCard_ = -1; update(); } }
     void mouseReleaseEvent(QMouseEvent* e) override {
         if (e->button() != Qt::LeftButton) return;
+        if (v_.editing_) {                                                                 // a drop; a click opens nothing while editing
+            if (v_.drag_.empty()) return;
+            const std::string id = v_.drag_;
+            const bool moved = v_.dragMoved_ && v_.dragOk_ && v_.dragAt_ != v_.dragFrom_;
+            const QPointF to = v_.dragAt_;
+            v_.drag_.clear();
+            v_.dragMoved_ = false;
+            if (moved) v_.moveBox(id, to.x(), to.y());
+            update();
+            return;
+        }
         const int card = cardAtPoint(e->pos());
         if (card >= 0) v_.activateCard(v_.cards_[(size_t)card].name);
         else if (const IsaBox* b = boxAtPoint(e->pos())) v_.activate(*b);
         else if (e->type() == QEvent::MouseButtonDblClick) v_.fit();
     }
-    void mouseDoubleClickEvent(QMouseEvent* e) override { if (!boxAtPoint(e->pos()) && cardAtPoint(e->pos()) < 0) v_.fit(); }
+    void mouseDoubleClickEvent(QMouseEvent* e) override { if (!v_.editing_ && !boxAtPoint(e->pos()) && cardAtPoint(e->pos()) < 0) v_.fit(); }
+    void keyPressEvent(QKeyEvent* e) override {
+        if (v_.editing_ && e->key() == Qt::Key_Escape && !v_.drag_.empty()) {               // the drag is called off
+            v_.drag_.clear();
+            v_.dragMoved_ = false;
+            update();
+            return;
+        }
+        if (v_.editing_ && e->matches(QKeySequence::Undo)) { v_.undoMove(); return; }
+        QWidget::keyPressEvent(e);
+    }
+    // the wire under a point (within 5 units of it), for its name as a tool tip
+    const IsaWire* wireAtPoint(const QPoint& pt) const {
+        const double s = scale();
+        const double x = pt.x() / s, y = pt.y() / s - kTopRoom;
+        for (const IsaWire& w : v_.layout_.wires)
+            for (size_t k = 0; k + 1 < w.points.size(); k++) {
+                const double x0 = std::min(w.points[k].first, w.points[k + 1].first), x1 = std::max(w.points[k].first, w.points[k + 1].first);
+                const double y0 = std::min(w.points[k].second, w.points[k + 1].second), y1 = std::max(w.points[k].second, w.points[k + 1].second);
+                if (x >= x0 - 5 && x <= x1 + 5 && y >= y0 - 5 && y <= y1 + 5) return &w;
+            }
+        return nullptr;
+    }
     // the right button: a box -> its parameters (and what a click does); the empty canvas -> the parameters of no box, every parameter
     void contextMenuEvent(QContextMenuEvent* e) override {
         QMenu m(this);
@@ -399,6 +499,10 @@ protected:
         e->accept();
     }
     bool event(QEvent* e) override {
+        if (e->type() == QEvent::ShortcutOverride && v_.editing_) {                         // Ctrl+Z and Esc belong to the drawing while editing it
+            auto* k = static_cast<QKeyEvent*>(e);
+            if (k->matches(QKeySequence::Undo) || k->key() == Qt::Key_Escape) { e->accept(); return true; }
+        }
         if (e->type() == QEvent::ToolTip) {
             const auto* he = static_cast<QHelpEvent*>(e);
             const int card = cardAtPoint(he->pos());
@@ -413,6 +517,13 @@ protected:
                     const QString more = QCoreApplication::translate("IsaTopView", "Right button: Set parameters... (parameters: %1)").arg((int)b->params.size());
                     t += t.isEmpty() ? more : "\n" + more;
                 }
+                QToolTip::showText(he->globalPos(), t, this);
+            }
+            else if (const IsaWire* w = wireAtPoint(he->pos())) {                          // a wire: its name (also when there is no room to write it)
+                QString t = QString::fromUtf8(w->label.c_str());
+                if (t.isEmpty()) t = QString::fromUtf8(w->id.c_str());
+                if (std::find(v_.unrouted_.begin(), v_.unrouted_.end(), w->id) != v_.unrouted_.end())
+                    t += "\n" + QCoreApplication::translate("IsaTopView", "No course around the boxes was found: drawn straight");
                 QToolTip::showText(he->globalPos(), t, this);
             }
             else QToolTip::hideText();
@@ -453,6 +564,7 @@ IsaTopView::IsaTopView(AppContext& ctx, QWidget* parent) : QScrollArea(parent), 
         if (in && l.errors.empty() && !l.boxes.empty()) layout_ = l;
         else ctx.log.fire(QString("isatop.layout %1: %2").arg(fromStd(file), l.errors.empty() ? QString("cannot be read") : fromStd(l.errors[0])));
     }
+    ends_ = isaWireEnds(layout_);
     canvas_ = new IsaCanvas(*this);
     canvas_->setObjectName("isaTopCanvas");
     setWidget(canvas_);
@@ -477,6 +589,10 @@ QWidget* IsaTopView::canvas() const { return canvas_; }
 
 void IsaTopView::setLayout(const IsaLayout& l) {
     layout_ = l;
+    ends_ = isaWireEnds(layout_);
+    undo_.clear();
+    unrouted_.clear();
+    drag_.clear();
     lit_.clear();
     pulse_.clear();
     values_.clear();
@@ -485,6 +601,53 @@ void IsaTopView::setLayout(const IsaLayout& l) {
     cardFlash_.clear();
     refreshValues();
     rescale();
+}
+
+void IsaTopView::setEditing(bool on) {
+    if (on == editing_) return;
+    editing_ = on;
+    drag_.clear();
+    dragMoved_ = false;
+    canvas_->setCursor(Qt::ArrowCursor);
+    canvas_->setFocusPolicy(on ? Qt::ClickFocus : Qt::NoFocus);
+    if (hint_) hint_->setVisible(!live_ && !editing_);
+    canvas_->update();
+    if (onEdited) onEdited();
+}
+
+void IsaTopView::changed(IsaLayout before) {
+    undo_.push_back(std::move(before));
+    if (undo_.size() > 50) undo_.erase(undo_.begin());
+    rescale();                                                                            // (the canvas may have grown)
+    if (onEdited) onEdited();
+}
+
+bool IsaTopView::moveBox(const std::string& id, double x, double y) {
+    if (!isaPlacementOk(layout_, id, x, y)) return false;
+    IsaLayout before = layout_;
+    IsaPositions p;
+    p[id] = {x, y};
+    unrouted_ = applyIsaPositions(layout_, ends_, p);
+    if (!unrouted_.empty()) ctx_.log.fire(QCoreApplication::translate("IsaTopView", "ISA Top: no course around the boxes for %1 (drawn straight)").arg(fromStd(joinWords(unrouted_))));
+    changed(std::move(before));
+    return true;
+}
+
+bool IsaTopView::undoMove() {
+    if (undo_.empty()) return false;
+    layout_ = undo_.back();
+    undo_.pop_back();
+    unrouted_.clear();
+    rescale();
+    if (onEdited) onEdited();
+    return true;
+}
+
+void IsaTopView::rerouteAll() {
+    IsaLayout before = layout_;
+    unrouted_ = routeAllIsaWires(layout_, ends_);
+    if (!unrouted_.empty()) ctx_.log.fire(QCoreApplication::translate("IsaTopView", "ISA Top: no course around the boxes for %1 (drawn straight)").arg(fromStd(joinWords(unrouted_))));
+    changed(std::move(before));
 }
 
 void IsaTopView::fit() {
@@ -825,7 +988,9 @@ bool IsaTopView::cardLines(std::vector<std::vector<QPointF>>& lines, std::vector
     const IsaDevSlot& S = layout_.devslot;
     const IsaBox* from = S.present && !S.from.empty() ? layout_.box(S.from) : nullptr;
     if (!from || cards_.empty()) return false;
-    const double busY = S.y - IsaDevSlot::kBusAbove, fx = from->x + from->w / 2;
+    const double busY = S.y - IsaDevSlot::kBusAbove;
+    const bool routed = S.trunk.size() >= 2;                                              // Edit layout routed it around boxes
+    const double fx = routed ? S.trunk.back().first : from->x + from->w / 2;
     double lo = fx, hi = fx;
     std::pair<qint64, bool> any{-1000000, false};
     std::vector<std::pair<qint64, bool>> branch;
@@ -837,7 +1002,11 @@ bool IsaTopView::cardLines(std::vector<std::vector<QPointF>>& lines, std::vector
         branch.push_back(f == cardFlash_.end() ? std::make_pair((qint64)-1000000, false) : f->second);
         if (branch.back().first > any.first) any = branch.back();
     }
-    lines.push_back({QPointF(fx, from->y + from->h), QPointF(fx, busY)});
+    if (routed) {
+        std::vector<QPointF> t;
+        for (const auto& q : S.trunk) t.push_back(QPointF(q.first, q.second));
+        lines.push_back(t);
+    } else lines.push_back({QPointF(fx, from->y + from->h), QPointF(fx, busY)});
     lines.push_back({QPointF(lo, busY), QPointF(hi, busY)});
     when.push_back(any);
     when.push_back(any);
@@ -939,6 +1108,33 @@ QWidget* createIsaTopPanel(AppContext& ctx) {
     timeline->setCheckable(true);
     timeline->setChecked(ctx.settings.get("simulator.timeline", "1") != "0");
     timeline->setToolTip(QCoreApplication::translate("IsaTopView", "Show or hide what is under the diagram: the run controls, the cycle slider and the sequencers. Hidden, the diagram has the whole page"));
+    // Edit layout (docs/SIM_VISUAL_DESIGN.md S4): drag the boxes; the menu next to it has what goes with it
+    auto* edit = new QPushButton(QCoreApplication::translate("IsaTopView", "Edit layout"));
+    edit->setObjectName("isaTopEdit");
+    edit->setCheckable(true);
+    edit->setToolTip(QCoreApplication::translate("IsaTopView", "Drag the boxes (and the device cards) to other places; the wires go around them. A click opens nothing while it is on. Ctrl+Z undoes a move, Esc calls a drag off"));
+    auto* layoutMenu = new QToolButton;
+    layoutMenu->setObjectName("isaTopLayoutMenu");
+    layoutMenu->setText(QCoreApplication::translate("IsaTopView", "Layout"));
+    layoutMenu->setPopupMode(QToolButton::InstantPopup);
+    auto* menu = new QMenu(layoutMenu);
+    QAction* undoAct = menu->addAction(QCoreApplication::translate("IsaTopView", "Undo the last change"));
+    undoAct->setObjectName("isaTopUndo");
+    undoAct->setShortcut(QKeySequence::Undo);
+    undoAct->setShortcutContext(Qt::WidgetShortcut);                                       // (shown in the menu; the drawing handles Ctrl+Z itself)
+    QAction* rerouteAct = menu->addAction(QCoreApplication::translate("IsaTopView", "Route every wire again"));
+    rerouteAct->setObjectName("isaTopReroute");
+    rerouteAct->setToolTip(QCoreApplication::translate("IsaTopView", "Every wire takes the course the router finds, not only those that touch a moved box"));
+    layoutMenu->setMenu(menu);
+    auto* editHint = new QLabel(QCoreApplication::translate("IsaTopView", "Editing the layout: drag a box; Ctrl+Z undoes; Edit layout again to finish"));
+    editHint->setObjectName("isaTopEditHint");
+    editHint->setStyleSheet("color: #3fa06a;");
+    editHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    editHint->setVisible(false);
+    top->insertWidget(top->indexOf(hint) + 1, editHint, 1);
+    top->addWidget(edit);
+    top->addWidget(layoutMenu);
+    top->addSpacing(12);
     top->addWidget(timeline);
     top->addWidget(params);
     top->addSpacing(12);
@@ -953,6 +1149,16 @@ QWidget* createIsaTopPanel(AppContext& ctx) {
     QObject::connect(wide, &QPushButton::clicked, view, [view] { view->fitWidth(); });
     QObject::connect(one, &QPushButton::clicked, view, [view] { view->setZoom(1.0); });
     QObject::connect(params, &QPushButton::clicked, view, [&ctx, view] { showAllParams(ctx, view); });
+    QObject::connect(edit, &QPushButton::toggled, view, [view](bool on) { view->setEditing(on); });
+    QObject::connect(undoAct, &QAction::triggered, view, [view] { view->undoMove(); });
+    QObject::connect(rerouteAct, &QAction::triggered, view, [view] { view->rerouteAll(); });
+    auto sync = [view, undoAct, editHint, edit] {
+        undoAct->setEnabled(view->canUndo());
+        editHint->setVisible(view->editing());
+        if (edit->isChecked() != view->editing()) edit->setChecked(view->editing());
+    };
+    view->onEdited = sync;
+    sync();
     return page;
 }
 

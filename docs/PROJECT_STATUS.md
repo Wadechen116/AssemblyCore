@@ -329,12 +329,13 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
   * 情境 7 項檢查，零警告。
 * `docs/ASM_SYNTAX.md` 的 CSR 讀回說明指向這個範例。
 
-### 2.31 ISA Top 編輯版面：繞線核心（2026-12-10，進行中）
+### 2.31 ISA Top 編輯版面：繞線核心與拖曳（2026-12-10，進行中）
 
 * 新增 `AssemblyCoreIDE/services/isa_route.h/.cpp`，負責移動方塊、自動繞線、擺放規則、位置設定、匯出版面檔和標籤位置。細節見 `docs/SIM_VISUAL_DESIGN.md` S4 的「編輯版面」。
 * 版面格式：`devslot` 多一個 `trunk=` 選項。
 * services 測試新增 42 項，總共 587 項。
-* IDE 介面（第 2、3 段）還沒做。
+* 第 2 段已完成：IDE 的「編輯版面」開關、拖曳（對齊格線、紅綠預覽框、`Esc` 取消）、`Ctrl+Z` 復原、全部重新繞線、標籤避開線段、滑鼠停在線上顯示名稱。新增 9 段介面文字的繁中翻譯。UI 測試新增 `theIsaTopLayoutIsEditedByDraggingTheBoxes`。
+* 第 3 段還沒做：本機儲存、匯出／匯入、重設。
 
 ## 3. 後續計畫與未完成項目
 

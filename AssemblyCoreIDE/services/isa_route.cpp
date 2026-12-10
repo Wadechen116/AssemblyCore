@@ -15,9 +15,9 @@ namespace {
 using Pt = std::pair<double, double>;
 const double kTol = 1.5;            // an end this close to an edge / a wire is on it
 const double kGrid = 10;            // the routing grid (and the snap of a dragged box)
-const double kMargin = 5;           // room kept around a box
+const double kMargin = 10;          // room kept around a box (with boxes at least 20 apart, the line half way between them is still free)
 const double kPortGap = 12;         // ends of two wires on one side of a box at least this far apart; none this close to a corner
-const double kBend = 40, kCross = 25, kAlong = 400, kAwayFromFacing = 30, kBackSide = 120;
+const double kBend = 60, kCross = 25, kAlong = 400, kAwayFromFacing = 30, kBackSide = 120;
 
 bool near(double a, double b) { return std::abs(a - b) <= kTol; }
 
@@ -747,15 +747,28 @@ std::map<std::string, IsaRect> isaLabelPlaces(const IsaLayout& L) {
         for (size_t i : segs) {
             const bool horizontal = std::abs(w.points[i + 1].second - w.points[i].second) < 1;
             if (len(i) < (horizontal ? 90 : 34)) continue;
-            // the middle first (where it always was), then further along the segment, then (a vertical one) on its left
+            // the middle first (where it always was), then further along the segment in steps of 5 %, then (a vertical one) on its left
             bool done = false;
             for (int side = 0; side < (horizontal ? 1 : 2) && !done; side++)
-                for (double t : {0.5, 0.35, 0.65, 0.25, 0.75}) {
+                for (int step = 0; step <= 16; step++) {                       // 0.5, 0.45, 0.55, 0.4, 0.6 ... 0.1, 0.9
+                    const double t = 0.5 + (step % 2 ? -1 : 1) * 0.05 * (double)((step + 1) / 2);
                     const double mx = w.points[i].first + t * (w.points[i + 1].first - w.points[i].first), my = w.points[i].second + t * (w.points[i + 1].second - w.points[i].second);
                     const double x0 = side == 0 ? mx + 3 : mx - 3 - tw;
                     const R r{x0, my - 14, x0 + tw, my - 14 + th};
                     bool free = true;
                     for (const R& k : taken) if (overlaps(r, k)) free = false;
+                    for (const IsaWire& o : L.wires)                                // nor over a line (another wire, or another segment of its own)
+                        for (size_t k = 0; free && k + 1 < o.points.size(); k++) {
+                            if (&o == &w && k == i) continue;
+                            const R seg{std::min(o.points[k].first, o.points[k + 1].first) - 2, std::min(o.points[k].second, o.points[k + 1].second) - 2,
+                                        std::max(o.points[k].first, o.points[k + 1].first) + 2, std::max(o.points[k].second, o.points[k + 1].second) + 2};
+                            if (overlaps(r, seg)) free = false;
+                        }
+                    for (size_t k = 0; free && k + 1 < L.devslot.trunk.size(); k++) {
+                        const auto& a = L.devslot.trunk[k];
+                        const auto& b = L.devslot.trunk[k + 1];
+                        if (overlaps(r, {std::min(a.first, b.first) - 2, std::min(a.second, b.second) - 2, std::max(a.first, b.first) + 2, std::max(a.second, b.second) + 2})) free = false;
+                    }
                     if (!free) continue;
                     out[w.id] = {r.x0, r.y0, tw, th};
                     taken.push_back(r);

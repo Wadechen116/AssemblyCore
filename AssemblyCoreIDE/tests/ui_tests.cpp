@@ -42,6 +42,7 @@
 #include "app_shell.h"
 #include "block_editor.h"
 #include "isa_top_view.h"
+#include "isa_route.h"
 #include "live_relay.h"
 #include "hardware_designer.h"
 #include "sim_panels.h"
@@ -2567,6 +2568,74 @@ private slots:
         r.f.dbg.stop();
     }
 
+    // Edit layout (docs/SIM_VISUAL_DESIGN.md S4): drag a box, its wires go around; a red outline where it may not go; Esc, Ctrl+Z, route all
+    void theIsaTopLayoutIsEditedByDraggingTheBoxes() {
+        Rig r(".main\ns: JMP s\n.peri\np: JMP p\n");
+        QWidget* page = r.w->openSimulator();
+        auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+        auto* edit = page->findChild<QPushButton*>("isaTopEdit");
+        auto* hint = page->findChild<QLabel*>("isaTopEditHint");
+        QVERIFY(view && edit && hint && page->findChild<QToolButton*>("isaTopLayoutMenu"));
+        r.w->resize(1400, 900);
+        view->setZoom(1.0);
+        QApplication::processEvents();
+        QWidget* canvas = view->canvas();
+        const IsaLayout before = view->layout();
+        auto centre = [&](const std::string& id) {                                   // (zoom 1; the canvas has 16 units of room above the diagram)
+            const IsaBox* b = view->layout().box(id);
+            return QPoint((int)(b->x + b->w / 2), (int)(b->y + b->h / 2 + 16));
+        };
+        auto drag = [&](const QPoint& from, const QPoint& to, bool release = true) {
+            QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, from);
+            for (int k = 1; k <= 6; k++) QTest::mouseMove(canvas, from + (to - from) * k / 6);
+            if (release) QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, to);
+        };
+        // off: a drag moves nothing
+        drag(centre("csrbuf"), centre("csrbuf") + QPoint(400, -2));
+        QCOMPARE(view->layout().box("csrbuf")->x, before.box("csrbuf")->x);
+        edit->click();
+        QVERIFY(view->editing() && hint->isVisibleTo(page));
+        // the buffer to an empty place right of the diagram: it moves (snapped to 10; the canvas grows) and its two wires follow; a wire it has
+        // nothing to do with stays
+        drag(centre("csrbuf"), centre("csrbuf") + QPoint(400, -2));
+        QCOMPARE(view->layout().box("csrbuf")->x, 1220.0);
+        QCOMPARE(view->layout().box("csrbuf")->y, 330.0);
+        QVERIFY(view->layout().width >= 1430);
+        QVERIFY(view->layout().wire("w_csr_buf")->points != before.wire("w_csr_buf")->points);
+        QVERIFY(view->layout().wire("w_main_alu")->points == before.wire("w_main_alu")->points);
+        QVERIFY(view->unroutedWires().empty() && view->canUndo());
+        QVERIFY2(isaWireProblems(view->layout(), isaWireEnds(before)).empty(), "the wires go round the boxes");
+        canvas->grab().save(outDirFree() + "/acide_isa_top_edit.png");                       // (to look at)
+        // onto the CSR arbiter: red while dragged, and it stays where it was
+        drag(centre("csrbuf"), centre("arb"), false);
+        QCOMPARE(QString::fromStdString(view->dragging()), QString("csrbuf"));
+        QVERIFY(!view->dragAllowed());
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, centre("arb"));
+        QCOMPARE(view->layout().box("csrbuf")->x, 1220.0);
+        // Esc calls a drag off
+        drag(centre("csrbuf"), centre("csrbuf") + QPoint(0, 200), false);
+        QTest::keyClick(canvas, Qt::Key_Escape);
+        QVERIFY(view->dragging().empty());
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, centre("csrbuf") + QPoint(0, 200));
+        QCOMPARE(view->layout().box("csrbuf")->y, 330.0);
+        // Ctrl+Z: back where it was, wires and all
+        QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(view->layout().box("csrbuf")->x, before.box("csrbuf")->x);
+        QVERIFY(view->layout().wire("w_csr_buf")->points == before.wire("w_csr_buf")->points);
+        QVERIFY(!view->canUndo());
+        // the cards' area moves too, and every wire can be routed again (that can be undone as well)
+        QVERIFY(view->moveBox("devslot", 40, 840));
+        QVERIFY(view->layout().devslot.trunk.size() >= 2);
+        view->rerouteAll();
+        QVERIFY(view->unroutedWires().empty());
+        QVERIFY2(isaWireProblems(view->layout(), isaWireEnds(before)).empty(), "every wire routed clear of the boxes");
+        canvas->grab().save(outDirFree() + "/acide_isa_top_reroute.png");
+        QVERIFY(view->undoMove() && view->undoMove() && !view->canUndo());
+        QCOMPARE(formatIsaLayout(view->layout()), formatIsaLayout(before));
+        // off again: clicks open panels as before
+        edit->click();
+        QVERIFY(!view->editing() && !hint->isVisibleTo(page));
+    }
     void theIsaTopShowsACardForEachVirtualDevice() {
         {   // no virtual device: the diagram is as it was
             Rig r(".main\nh: JMP h\n.peri\np: JMP p\n");
