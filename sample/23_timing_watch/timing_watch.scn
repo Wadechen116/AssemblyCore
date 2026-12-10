@@ -1,0 +1,33 @@
+; Scenario for 23_timing_watch: the timing blocks are used as intended - every result goes through PGL_PENDING, the Main timer and the
+; blanking window, and the commit lands inside the window. The generators change, so the values are checked against their ranges (README).
+run until slot.valid max 2000000
+expect slot.service_id == 1 :: first the gyroscope (SID_GYRO_RAW)
+run until pgl_pending max 100000
+expect !slot.valid :: Main took the result and raised PGL_PENDING
+run until !pgl_pending max 100000
+expect vblank_open == 1 :: the commit (and the clear right after it) happened inside the vertical blanking window
+expect main_timer.gen >= 1 :: Main started its timer before the commit
+expect (csr[0x121] * 256 + csr[0x120]) <= 13106 || (csr[0x121] * 256 + csr[0x120]) >= 52430 :: gyro X within +-100 dps, little-endian
+run until slot.valid max 2000000
+expect slot.service_id == 2 :: then the temperature (SID_TEMP_RAW)
+run until pgl_pending max 100000
+run until !pgl_pending max 100000
+expect vblank_open == 1 :: inside the window again
+expect (csr[0x123] * 256 + csr[0x122]) >= 320 && (csr[0x123] * 256 + csr[0x122]) <= 560 :: TMP102 20..35 degC in 0.0625 degC steps
+run until slot.valid max 4000000
+expect slot.service_id == 3 :: then the humidity sensor (SID_HUM_RAW)
+run until pgl_pending max 100000
+run until !pgl_pending max 100000
+expect vblank_open == 1 :: inside the window again
+expect (csr[0x125] * 256 + csr[0x124]) >= 23831 && (csr[0x125] * 256 + csr[0x124]) <= 27803 :: HDC1080 temp 20..30 degC
+expect (csr[0x127] * 256 + csr[0x126]) >= 19005 && (csr[0x127] * 256 + csr[0x126]) <= 46531 :: HDC1080 hum 29..71 %RH
+expect main_timer.gen >= 3 :: one Main timer run per result
+run until !frame_end_evt max 100000
+expect vblank_open == 1 :: Main cleared FRAME_END_EVT right after the commit, still in the window
+run until frame_end_evt max 100000
+expect vblank_open == 0 :: FRAME_END_EVT latched again at the frame boundary, where the window closes
+run until slot.valid max 2000000
+expect slot.service_id == 1 :: and round again
+run 2000000
+expect slot.overrun == 0 :: no result was dropped: Main commits within a frame or two, Peri rests far longer
+expect peri.error == 0 :: the gyroscope's ready bit came before the timeout

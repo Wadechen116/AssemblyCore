@@ -315,6 +315,11 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 核心：`SimConfig::deviceKinds`（裝置改用別的種類，環境檔不變）、`I2cReply::linkError` → NACK＋`StopReason::DeviceLink`、`I2cDevice` 的卡片介面（`source`、`reportsNack`、`fieldsNow`、`touchedBy`）、`decodeDeviceFields`（`docs/SIM.md` 4c、4d）。
 * IDE：`services/live_relay.*`（`I2cLink`、CH341 驅動〔動態載入 `CH341DLLA64.DLL`，Windows〕、`FakeLink`、`LiveRelay`）；`Debugger::start` 開啟連線，失敗時彈出「改用虛擬 I2C 模組／停止模擬」；模擬中途失敗時停下並詢問，改用虛擬後自動繼續；有裝置由真實 sensor 回答時，重新開始與倒轉先確認。硬體設計器新增「裝置資料來源」頁（連線表、本機 index、[測試連線]、裝置來源表）。ISA Top 卡片：真實 sensor 綠色 `CH341 #0`、改用虛擬後琥珀色、`NACK -`、欄位值是讀到的 byte 換算。
 * 範例 `sample/22_ch341_mpu6050`（接線與實機檢查清單在 README）。**尚未接實機**：CH341 驅動只在沒有硬體的情況下建置與測試（假連線）。
+### 2.29 範例 23：ISA Top 每個時序方塊都會動（2026-12-10）
+
+* `sample/23_timing_watch`：範例 21 的三顆 sensor，加上畫面時序（`[timing]` 一幀 20,000 週期、消隱 4,000）、Main Timer（`MAIN_TPER`、`MAIN_CTRL`）與 PGL 提交流程：Main 收到結果 → 設 `PGL_PENDING`（`set:pgl_pending`）→ Main Timer → 等 `PGL_COMMIT_ELIGIBLE` → 一次提交四個值（`.wcet commit_write`，22 週期）→ 清 `PGL_PENDING` 與 `FRAME_END_EVT`（`clr:pgl_pending`、`frame_end_clear`）→ 等下一幀。Frame Timing、Main Timer、Main Status Flag 的列都會動；只有 `wcet_pgl`、`wcet_ae`（固定參數）與 Main Timer 的 `period` 不動。
+* `timing_watch.simparams`：`fetch.source = frontend`（經 EEPROM 抓指令一條約 7,000 週期，提交會落到 4,000 週期的視窗外）、`frame.wcet_pgl = 22`。
+* `check_samples.py` 跑情境時改為套用專案的 `.simparams`（`--params`，和 IDE 一致）；範例 14、17、21 結果不變。
 
 ## 3. 後續計畫與未完成項目
 

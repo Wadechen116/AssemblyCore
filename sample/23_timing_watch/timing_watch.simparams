@@ -1,0 +1,14 @@
+; 模擬器的硬體參數：只列出與初始值（規劃值）不同的項目。
+; 每個參數上方的註解說明它的用途；註解在每次存檔時重新寫入。
+; 在 FPGA 上量測之後：KEY.status = measured（或 confirmed）　KEY.note = 量測方式
+[params]
+; IDE 讓模擬器以真實時間每秒幾個 ISA 週期執行（只影響畫面跑多快，不影響程式的行為與時間）
+; (單位： ISA cycles per second; 初始值： 1000; 範圍： 0 .. 1000000000)
+sim.speed = 100000
+sim.speed.note = 範例 23：每秒 10 萬週期，一幀 20000 週期＝0.2 秒，看得到消隱視窗一開一關（README）
+; 兩個解碼器從哪裡讀程式：eeprom（經 I2C 從 EEPROM 抓，一條指令約 7,000 週期）、frontend（開機時載入程式 SRAM，一條指令幾個週期）
+fetch.source = frontend
+fetch.source.note = 範例 23：一幀只有 20000 週期，經 EEPROM 抓指令時一條就佔掉三分之一幀，提交會落到視窗外；改用 frontend（README「為什麼用 frontend」）
+; Frame Timing 的 WCET：PGL 提交最壞要花的時間（消隱視窗剩餘時間不少於它，PGL_COMMIT_ELIGIBLE 才成立）
+frame.wcet_pgl = 22
+frame.wcet_pgl.note = asmc 算出 commit_write 的 WCET：22 週期（18 執行＋4 抓指令，fetch.source = frontend）

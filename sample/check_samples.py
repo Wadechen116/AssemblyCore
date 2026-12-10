@@ -122,6 +122,8 @@ for proj in projects:
             cmd = [exe("asmsim"), "--call-model", model] + common + p["source"]
             if p.get("environment"):
                 cmd += ["--env", p["environment"]]
+            if p.get("simparams"):                                  # the project's hardware parameters, as the IDE runs it
+                cmd += ["--params", p["simparams"]]
             cmd += ["--scenario", scn]
             rc3, out3 = run([c for c in cmd if c != "--wcet" and not (":" in c and c in p["wcet"])], d)
             report(rc3 == 0 and "scenario: PASS" in out3, "%s: scenario %s" % (model, scn), out3)
