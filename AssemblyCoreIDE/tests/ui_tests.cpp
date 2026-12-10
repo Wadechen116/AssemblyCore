@@ -42,6 +42,7 @@
 #include "app_shell.h"
 #include "block_editor.h"
 #include "isa_top_view.h"
+#include "isa_route.h"
 #include "live_relay.h"
 #include "hardware_designer.h"
 #include "sim_panels.h"
@@ -2567,6 +2568,164 @@ private slots:
         r.f.dbg.stop();
     }
 
+    // Edit layout (docs/SIM_VISUAL_DESIGN.md S4): drag a box, its wires go around; a red outline where it may not go; Esc, Ctrl+Z, route all
+    void theIsaTopLayoutIsEditedByDraggingTheBoxes() {
+        Rig r(".main\ns: JMP s\n.peri\np: JMP p\n");
+        QWidget* page = r.w->openSimulator();
+        auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+        auto* edit = page->findChild<QPushButton*>("isaTopEdit");
+        auto* hint = page->findChild<QLabel*>("isaTopEditHint");
+        QVERIFY(view && edit && hint && page->findChild<QToolButton*>("isaTopLayoutMenu"));
+        r.w->resize(1400, 900);
+        view->setZoom(1.0);
+        QApplication::processEvents();
+        QWidget* canvas = view->canvas();
+        const IsaLayout before = view->layout();
+        auto centre = [&](const std::string& id) {                                   // (zoom 1; the canvas has 16 units of room above the diagram)
+            const IsaBox* b = view->layout().box(id);
+            return QPoint((int)(b->x + b->w / 2), (int)(b->y + b->h / 2 + 16));
+        };
+        auto drag = [&](const QPoint& from, const QPoint& to, bool release = true) {
+            QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, from);
+            for (int k = 1; k <= 6; k++) QTest::mouseMove(canvas, from + (to - from) * k / 6);
+            if (release) QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, to);
+        };
+        // off: a drag moves nothing
+        drag(centre("csrbuf"), centre("csrbuf") + QPoint(400, -2));
+        QCOMPARE(view->layout().box("csrbuf")->x, before.box("csrbuf")->x);
+        edit->click();
+        QVERIFY(view->editing() && hint->isVisibleTo(page));
+        // the buffer to an empty place right of the diagram: it moves (snapped to 10; the canvas grows) and its two wires follow; a wire it has
+        // nothing to do with stays
+        drag(centre("csrbuf"), centre("csrbuf") + QPoint(400, -2));
+        QCOMPARE(view->layout().box("csrbuf")->x, 1220.0);
+        QCOMPARE(view->layout().box("csrbuf")->y, 330.0);
+        QVERIFY(view->layout().width >= 1430);
+        QVERIFY(view->layout().wire("w_csr_buf")->points != before.wire("w_csr_buf")->points);
+        QVERIFY(view->layout().wire("w_main_alu")->points == before.wire("w_main_alu")->points);
+        QVERIFY(view->unroutedWires().empty() && view->canUndo());
+        QVERIFY2(isaWireProblems(view->layout(), isaWireEnds(before)).empty(), "the wires go round the boxes");
+        canvas->grab().save(outDirFree() + "/acide_isa_top_edit.png");                       // (to look at)
+        // onto the CSR arbiter: red while dragged, and it stays where it was
+        drag(centre("csrbuf"), centre("arb"), false);
+        QCOMPARE(QString::fromStdString(view->dragging()), QString("csrbuf"));
+        QVERIFY(!view->dragAllowed());
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, centre("arb"));
+        QCOMPARE(view->layout().box("csrbuf")->x, 1220.0);
+        // Esc calls a drag off
+        drag(centre("csrbuf"), centre("csrbuf") + QPoint(0, 200), false);
+        QTest::keyClick(canvas, Qt::Key_Escape);
+        QVERIFY(view->dragging().empty());
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, centre("csrbuf") + QPoint(0, 200));
+        QCOMPARE(view->layout().box("csrbuf")->y, 330.0);
+        // Ctrl+Z: back where it was, wires and all
+        QTest::keyClick(canvas, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(view->layout().box("csrbuf")->x, before.box("csrbuf")->x);
+        QVERIFY(view->layout().wire("w_csr_buf")->points == before.wire("w_csr_buf")->points);
+        QVERIFY(!view->canUndo());
+        // the cards' area moves too, and every wire can be routed again (that can be undone as well)
+        QVERIFY(view->moveBox("devslot", 40, 840));
+        QVERIFY(view->layout().devslot.trunk.size() >= 2);
+        view->rerouteAll();
+        QVERIFY(view->unroutedWires().empty());
+        QVERIFY2(isaWireProblems(view->layout(), isaWireEnds(before)).empty(), "every wire routed clear of the boxes");
+        canvas->grab().save(outDirFree() + "/acide_isa_top_reroute.png");
+        QVERIFY(view->undoMove() && view->undoMove() && !view->canUndo());
+        QCOMPARE(formatIsaLayout(view->layout()), formatIsaLayout(before));
+        // off again: clicks open panels as before
+        edit->click();
+        QVERIFY(!view->editing() && !hint->isVisibleTo(page));
+    }
+    // while editing there is room to drag into (Fit shows it too) and it moves out as boxes go there; near an edge of the view it scrolls
+    void theIsaTopGivesRoomToDragInto() {
+        Rig r(".main\ns: JMP s\n.peri\np: JMP p\n");
+        QWidget* page = r.w->openSimulator();
+        auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+        auto* edit = page->findChild<QPushButton*>("isaTopEdit");
+        QVERIFY(view && edit);
+        r.w->resize(1400, 900);
+        auto* timeline = page->findChild<QPushButton*>("isaTopTimeline");
+        if (timeline && timeline->isChecked()) timeline->click();                     // (the whole page for the diagram: Fit has room to show it)
+        QApplication::processEvents();
+        page->findChild<QPushButton*>("isaTopFit")->click();
+        QApplication::processEvents();
+        const double w0 = view->canvasWidth(), h0 = view->fullHeight();
+        edit->click();
+        QApplication::processEvents();
+        QCOMPARE(view->canvasWidth(), w0 + IsaTopView::kRoomW);
+        QVERIFY(view->fullHeight() >= h0 + IsaTopView::kRoomH);                                 // (the whole cards' area may add more)
+        QVERIFY2(view->canvas()->width() <= view->viewport()->width() && view->canvas()->height() <= view->viewport()->height(),
+                 qPrintable(QString("Fit shows the room too: canvas %1x%2 view %3x%4 zoom %5").arg(view->canvas()->width()).arg(view->canvas()->height()).arg(view->viewport()->width()).arg(view->viewport()->height()).arg(view->zoom())));
+        // at Fit, the buffer dragged into the room right of the drawing: it goes there, and the room moves out
+        const double z = view->zoom();
+        const IsaBox* b = view->layout().box("csrbuf");
+        const QPoint from((int)((b->x + b->w / 2) * z), (int)((b->y + b->h / 2 + 16) * z));
+        const QPoint to((int)((w0 + 100 + b->w / 2) * z), (int)((b->y + b->h / 2 + 16) * z));
+        QWidget* canvas = view->canvas();
+        QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, from);
+        for (int k = 1; k <= 8; k++) QTest::mouseMove(canvas, from + (to - from) * k / 8);
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, to);
+        QVERIFY2(view->layout().box("csrbuf")->x > w0, qPrintable(QString::number(view->layout().box("csrbuf")->x)));
+        QVERIFY(view->canvasWidth() >= view->layout().box("csrbuf")->x + 190 + IsaTopView::kRoomW);
+        canvas->grab().save(outDirFree() + "/acide_isa_top_room.png");                         // (to look at)
+        // at 100 %: a drag held at the right edge of the view scrolls it
+        page->findChild<QPushButton*>("isaTopActual")->click();
+        QApplication::processEvents();
+        view->horizontalScrollBar()->setValue(0);
+        const IsaBox* alu = view->layout().box("alu");
+        const QPoint a((int)(alu->x + alu->w / 2), (int)(alu->y + alu->h / 2 + 16));
+        QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, a);
+        QTest::mouseMove(canvas, a + QPoint(10, 0));
+        const int before = view->horizontalScrollBar()->value();
+        for (int k = 0; k < 5; k++) view->autoScrollStep(QPoint(view->viewport()->width() - 5, 100));
+        QVERIFY(view->horizontalScrollBar()->value() > before && view->dragging() == "alu");
+        QTest::keyClick(canvas, Qt::Key_Escape);
+        QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, a);
+        QCOMPARE(view->layout().box("alu")->x, 540.0);
+        // editing off: no room
+        edit->click();
+        QApplication::processEvents();
+        QVERIFY(view->canvasWidth() < view->layout().box("csrbuf")->x + 190 + IsaTopView::kRoomW);
+    }
+    // the edits are kept (local settings) and come back; reset, export, import, the built-in layout again
+    void theIsaTopKeepsItsLayoutEditsAndExportsThem() {
+        Rig r(".main\ns: JMP s\n.peri\np: JMP p\n");
+        QWidget* page = r.w->openSimulator();
+        auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+        QVERIFY(view && page->findChild<QAction*>("isaTopReset") && page->findChild<QAction*>("isaTopExport") && page->findChild<QAction*>("isaTopImport"));
+        QVERIFY(!view->edited() && view->layoutFile().empty());
+        QVERIFY(view->moveBox("csrbuf", 1220, 330));
+        QVERIFY(view->edited() && !page->findChild<QAction*>("isaTopBuiltin")->isEnabled() && page->findChild<QAction*>("isaTopReset")->isEnabled());
+        QVERIFY(r.f.ctx.settings.get("isatop.edits.builtin").find("b:csrbuf=1220,330") != std::string::npos);
+        {   // the next time the IDE starts: the same layout
+            IsaTopView again(r.f.ctx);
+            QCOMPARE(again.layout().box("csrbuf")->x, 1220.0);
+            QCOMPARE(formatIsaLayout(again.layout()), formatIsaLayout(view->layout()));
+        }
+        // reset: as drawn; it can be undone
+        view->resetLayout();
+        QVERIFY(!view->edited() && r.f.ctx.settings.get("isatop.edits.builtin").empty());
+        QVERIFY(view->undoMove() && view->layout().box("csrbuf")->x == 1220.0);
+        // export, then import that file: it is the layout from now on (with no edits of its own)
+        const std::string path = outDirFree().toStdString() + "/acide_isa_top_test.layout";
+        std::string err;
+        QVERIFY2(view->exportLayout(path, err), err.c_str());
+        QVERIFY2(view->importLayout(path, err), err.c_str());
+        QCOMPARE(QString::fromStdString(view->layoutFile()), QString::fromStdString(path));
+        QCOMPARE(QString::fromStdString(r.f.ctx.settings.get("isatop.layout")), QString::fromStdString(path));
+        QVERIFY(!view->edited() && view->layout().box("csrbuf")->x == 1220.0 && page->findChild<QAction*>("isaTopBuiltin")->isEnabled());
+        // a file that is not a layout is refused; the layout stays
+        const std::string bad = outDirFree().toStdString() + "/acide_isa_top_bad.layout";
+        { std::ofstream o(bad); o << "box x\n"; }
+        QVERIFY(!view->importLayout(bad, err) && !err.empty());
+        QCOMPARE(QString::fromStdString(view->layoutFile()), QString::fromStdString(path));
+        // the built-in layout again, with the edits kept for it
+        view->useBuiltinLayout();
+        QVERIFY(view->layoutFile().empty() && r.f.ctx.settings.get("isatop.layout").empty());
+        QCOMPARE(view->layout().box("csrbuf")->x, 1220.0);
+        std::remove(path.c_str());
+        std::remove(bad.c_str());
+    }
     void theIsaTopShowsACardForEachVirtualDevice() {
         {   // no virtual device: the diagram is as it was
             Rig r(".main\nh: JMP h\n.peri\np: JMP p\n");

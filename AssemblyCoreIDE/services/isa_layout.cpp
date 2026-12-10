@@ -221,6 +221,15 @@ IsaLayout parseIsaLayout(const std::string& text) {
                 else if (w[i].compare(0, 5, "cols=") == 0) {
                     if (!number(w[i].substr(5), c) || c < 1 || c > IsaDevSlot::kMaxCards) { bad("devslot cols must be 1.." + std::to_string(IsaDevSlot::kMaxCards)); ok = false; break; }
                     d.cols = (int)c;
+                } else if (w[i].compare(0, 6, "trunk=") == 0) {
+                    std::stringstream ts(w[i].substr(6));
+                    for (std::string pt; std::getline(ts, pt, '/');) {
+                        const size_t comma = pt.find(',');
+                        double px, py;
+                        if (comma == std::string::npos || !number(pt.substr(0, comma), px) || !number(pt.substr(comma + 1), py)) { ok = false; break; }
+                        d.trunk.push_back({px, py});
+                    }
+                    if (!ok || d.trunk.size() < 2) { bad("devslot trunk= needs X,Y/X,Y..."); ok = false; break; }
                 } else if (d.caption.empty()) d.caption = w[i];
                 else { bad("devslot: unexpected '" + w[i] + "'"); ok = false; break; }
             }

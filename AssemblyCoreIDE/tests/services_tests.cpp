@@ -16,6 +16,7 @@
 #include "auto_fix.h"
 #include "exec_values.h"
 #include "isa_layout.h"
+#include "isa_route.h"
 #include "instr_params.h"
 #include "asmcore/sim_params.h"
 #include "trace_ring.h"
@@ -1848,6 +1849,197 @@ static void t_isa_layout() {
     check(isaValue(L.boxes[0].rows[0].src, nullptr, at) == "-" && isaValue(L.box("main_code")->rows[1].src, nullptr, at) == "tables + pool", "without a view every value is -, static text stays");
 }
 
+// Edit layout: what the wires connect, routing them around moved boxes, positions, export (services/isa_route.h)
+static std::string joinIds(const std::vector<std::string>& v) {
+    std::string s;
+    for (const std::string& x : v) s += (s.empty() ? "" : ", ") + x;
+    return s;
+}
+static void t_isa_route() {
+    std::printf("\nISA Top: edit layout (routing)\n");
+    const IsaLayout base = parseIsaLayout(defaultIsaLayoutText());
+    const IsaEnds ends = isaWireEnds(base);
+    {   // what every wire connects, read from where its ends are
+        bool all = ends.size() == base.wires.size();
+        std::string loose;
+        for (const auto& kv : ends)
+            for (const IsaEnd* e : {&kv.second.from, &kv.second.to}) if (e->kind == IsaEnd::Point) { all = false; loose += kv.first + " "; }
+        check(all, "every built-in wire is attached at both ends (a box, a wire, or a junction)", loose);
+        const IsaWireEnds& cb = ends.at("w_csr_buf");
+        check(cb.from.kind == IsaEnd::Box && cb.from.id == "arb" && cb.from.side == 'B' && cb.to.kind == IsaEnd::Box && cb.to.id == "csrbuf" && cb.to.side == 'T',
+              "w_csr_buf runs from the bottom of the arbiter to the top of the buffer");
+        check(ends.at("w_mtimer").to.kind == IsaEnd::Wire && ends.at("w_mtimer").to.id == "w_frame_flags", "w_mtimer joins the frame wire");
+        check(ends.at("w_peri_bus").to.kind == IsaEnd::Junction, "w_peri_bus ends in a junction");
+        check(ends.at("w_bus_arb").from.kind == IsaEnd::Wire && ends.at("w_bus_arb").from.id == "w_peri_bus" &&
+              ends.at("w_bus_xfer").from.kind == IsaEnd::Wire && ends.at("w_bus_xfer").from.id == "w_peri_bus", "the arbiter and Data Xfer branches leave w_peri_bus");
+        const std::vector<std::string> p = isaWireProblems(base, ends);
+        check(p.empty(), "the built-in wires go through no box and end where they are attached", joinIds(p));
+    }
+    {   // nothing moved: nothing changes
+        IsaLayout L = base;
+        check(applyIsaPositions(L, ends, isaPositionsOf(L)).empty() && formatIsaLayout(L) == formatIsaLayout(base), "applying the positions it already has changes nothing");
+    }
+    {   // every wire routed by the router
+        IsaLayout L = base, M = base;
+        const std::vector<std::string> f = routeAllIsaWires(L, ends);
+        check(f.empty(), "every built-in wire can be routed", joinIds(f));
+        const std::vector<std::string> p = isaWireProblems(L, ends);
+        check(p.empty(), "routed, no wire goes through a box and each ends where it belongs", joinIds(p));
+        routeAllIsaWires(M, ends);
+        check(formatIsaLayout(L) == formatIsaLayout(M), "routing is the same every time");
+        bool straight = true;
+        for (const IsaWire& w : L.wires) for (size_t k = 0; k + 1 < w.points.size(); k++)
+            straight &= std::abs(w.points[k].first - w.points[k + 1].first) < 1e-6 || std::abs(w.points[k].second - w.points[k + 1].second) < 1e-6;
+        check(straight, "routed wires are horizontal and vertical lines");
+        check(L.devslot.trunk.size() >= 2 && std::abs(L.devslot.trunk.back().second - isaDevslotBusY(L)) < 1e-6, "the cards' line is routed down to the bus");
+    }
+    {   // a moved box takes its wires with it; the others stay
+        IsaLayout L = base;
+        IsaPositions p;
+        p["csrbuf"] = {600, 400};
+        const std::vector<std::string> f = applyIsaPositions(L, ends, p);
+        check(f.empty() && L.box("csrbuf")->x == 600 && L.box("csrbuf")->y == 400, "the buffer moves", joinIds(f));
+        const std::vector<std::string> pr = isaWireProblems(L, ends);
+        check(pr.empty(), "its wires follow it and go through no box", joinIds(pr));
+        check(L.wire("w_csr_buf")->points != base.wire("w_csr_buf")->points && L.wire("w_buf_scr")->points != base.wire("w_buf_scr")->points, "both of its wires were routed again");
+        check(L.wire("w_main_alu")->points == base.wire("w_main_alu")->points && L.wire("w_rx_slot")->points == base.wire("w_rx_slot")->points, "wires it has nothing to do with keep their course");
+        const IsaWire* rd = L.wire("w_csr_buf");
+        const IsaBox* arb = L.box("arb");
+        const IsaBox* cb = L.box("csrbuf");
+        auto onEdge = [](const IsaBox* b, std::pair<double, double> q) {
+            return (std::abs(q.first - b->x) < 0.01 || std::abs(q.first - b->x - b->w) < 0.01 || std::abs(q.second - b->y) < 0.01 || std::abs(q.second - b->y - b->h) < 0.01) &&
+                   q.first >= b->x - 0.01 && q.first <= b->x + b->w + 0.01 && q.second >= b->y - 0.01 && q.second <= b->y + b->h + 0.01;
+        };
+        check(onEdge(arb, rd->points.front()) && onEdge(cb, rd->points.back()), "READ still runs from the arbiter's edge to the buffer's edge (the arrow at the buffer)");
+    }
+    {   // a box put on a wire's course: that wire goes around it
+        const IsaLayout& L = base;
+        const std::vector<std::string> touch0 = isaWiresTouching(L, ends, {});
+        check(touch0.empty(), "no box moved: no wire is touched");
+        // a test layout of its own: two boxes and a wire, then a third box dropped on the wire
+        IsaLayout S = parseIsaLayout("canvas 600 400\nbox a 20 150 100 60 data \"A\"\nbox b 460 150 100 60 data \"B\"\nbox c 20 20 100 60 data \"C\"\nwire w \"W\" 120,180 460,180\n");
+        const IsaEnds se = isaWireEnds(S);
+        IsaPositions q;
+        q["c"] = {240, 150};
+        const std::vector<std::string> f = applyIsaPositions(S, se, q);
+        const std::vector<std::string> pr = isaWireProblems(S, se);
+        check(f.empty() && pr.empty() && S.wire("w")->points.size() >= 4, "a box dropped on a wire: the wire goes around it", joinIds(f) + " / " + joinIds(pr));
+    }
+    {   // the junction: moving the Peri decoder takes the bus and both branches
+        IsaLayout L = base;
+        IsaPositions p;
+        p["peri_dec"] = {250, 470};
+        p["peri_code"] = {20, 470};
+        p["rx"] = {250, 660};
+        p["peri_timer"] = {20, 590};
+        const std::vector<std::string> touched = [&] {
+            IsaLayout c = base;
+            for (IsaBox& b : c.boxes) { const auto it = p.find(b.id); if (it != p.end()) { b.x = it->second.first; b.y = it->second.second; } }
+            return isaWiresTouching(c, ends, {"peri_dec", "peri_code", "rx", "peri_timer"});
+        }();
+        bool hasAll = true;
+        for (const char* id : {"w_peri_bus", "w_bus_arb", "w_bus_xfer", "w_pcode", "w_peri_rx", "w_ptimer", "w_poll_peri"})
+            hasAll &= std::find(touched.begin(), touched.end(), std::string(id)) != touched.end();
+        check(hasAll, "moving the Peri decoder touches its wires and the branches of its bus", joinIds(touched));
+        const std::vector<std::string> f = applyIsaPositions(L, ends, p);
+        const std::vector<std::string> pr = isaWireProblems(L, ends);
+        check(f.empty() && pr.empty(), "after the move every wire is attached and clear of the boxes", joinIds(f) + " / " + joinIds(pr));
+    }
+    {   // many random arrangements of the built-in boxes
+        unsigned seed = 12345;
+        auto rnd = [&](int n) { seed = seed * 1103515245u + 12345u; return (int)((seed >> 8) % (unsigned)n); };
+        int good = 0, tried = 0;
+        std::string first;
+        for (int t = 0; t < 12; t++) {                                // (every box moves: every wire is routed; 12 keep the test quick unoptimised)
+            IsaLayout L = base;
+            IsaPositions p;
+            p["devslot"] = {20, 1160};                              // (the cards go below the whole area)
+            L.devslot.y = 1160;
+            bool placed = true;
+            for (IsaBox& b : L.boxes) b.x = b.y = -1000;            // (placed one by one, each clear of those before it)
+            for (IsaBox& b : L.boxes) {
+                const IsaBox& orig = *base.box(b.id);
+                int k = 0;
+                for (; k < 400; k++) {
+                    const double x = 20 + 10 * rnd(130), y = 20 + 10 * rnd(95);
+                    if (isaPlacementOk(L, b.id, x, y) && x + orig.w < 1500 && y + orig.h < 1080) { b.x = x; b.y = y; p[b.id] = {x, y}; break; }
+                }
+                if (k == 400) { placed = false; break; }
+            }
+            if (!placed) continue;
+            tried++;
+            IsaLayout R = base;
+            const std::vector<std::string> f = applyIsaPositions(R, ends, p);
+            const std::vector<std::string> pr = isaWireProblems(R, ends);
+            if (pr.empty() && f.empty()) good++;
+            else if (first.empty()) first = "arrangement " + std::to_string(t) + ": " + joinIds(pr);
+        }
+        check(tried >= 10 && good == tried, "random arrangements of the boxes: every wire routed clear of every box (" + std::to_string(good) + "/" + std::to_string(tried) + ")", first);
+    }
+    {   // placement rules
+        check(!isaPlacementOk(base, "csrbuf", 830, 220), "a box may not be put on another");
+        check(!isaPlacementOk(base, "csrbuf", 820, 310), "... nor closer than 20 to one");
+        check(isaPlacementOk(base, "csrbuf", 820, 332), "where it is now is fine");
+        check(!isaPlacementOk(base, "csrbuf", -10, 332), "not off the left edge");
+        check(!isaPlacementOk(base, "csrbuf", 100, 820), "not in the cards' area");
+    }
+    {   // positions as a setting
+        IsaPositions p, q;
+        p["alu"] = {540, 20};
+        p["devslot"] = {20, 800.5};
+        check(formatIsaPositions(p) == "alu=540,20;devslot=20,800.5" && parseIsaPositions(formatIsaPositions(p), q) && q == p, "positions are written and read back");
+        check(!parseIsaPositions("alu=5", q) && q == p, "a broken setting is refused and changes nothing");
+    }
+    {   // export: the same layout read back
+        IsaLayout L = base;
+        IsaPositions p;
+        p["csrbuf"] = {600, 400};
+        p["devslot"] = {40, 820};
+        applyIsaPositions(L, ends, p);
+        const std::string text = formatIsaLayout(L);
+        const IsaLayout back = parseIsaLayout(text);
+        check(back.errors.empty() && formatIsaLayout(back) == text, "an exported layout reads back to the same layout", back.errors.empty() ? "" : back.errors[0]);
+        check(back.devslot.trunk == L.devslot.trunk && back.devslot.trunk.size() >= 2, "... with the cards' line routed around the boxes");
+        check(back.paths[0].size() == base.paths[0].size() && back.touches[1].size() == base.touches[1].size() && back.box("csr")->params == base.box("csr")->params &&
+              back.box("slot")->rows.size() == base.box("slot")->rows.size(), "... with every path, touch, parameter and row");
+        const IsaLayout b0 = parseIsaLayout(formatIsaLayout(base));
+        check(b0.wiresFor(0, "EXEC_CSR READ8 X -> MAIN_CSR_DATA_BUF[0]") == base.wiresFor(0, "EXEC_CSR READ8 X -> MAIN_CSR_DATA_BUF[0]"), "... and lights the same wires");
+    }
+    {   // the local edits: kept as one line, put back exactly; what no longer fits is routed again
+        IsaLayout L = base;
+        IsaPositions p;
+        p["csrbuf"] = {1220, 330};
+        p["devslot"] = {40, 840};
+        applyIsaPositions(L, ends, p);
+        const std::string kept = formatIsaEdits(base, L);
+        check(formatIsaEdits(base, base).empty() && kept.find("b:csrbuf=1220,330") != std::string::npos && kept.find("w:w_csr_buf=") != std::string::npos &&
+              kept.find("d=40,840") != std::string::npos && kept.find("t=") != std::string::npos && kept.find('\n') == std::string::npos,
+              "the edits are one line: moved boxes, their wires' courses, the cards", kept);
+        IsaLayout R = base;
+        check(restoreIsaEdits(R, ends, kept) && formatIsaLayout(R) == formatIsaLayout(L), "put back on the layout they were made on, the edits give the same layout");
+        IsaLayout B = base;
+        check(!restoreIsaEdits(B, ends, "b:csrbuf=12") && formatIsaLayout(B) == formatIsaLayout(base), "a broken line is refused and changes nothing");
+        IsaLayout G = base;                                         // a course that goes through a box now (the base changed since): routed again
+        check(restoreIsaEdits(G, ends, "w:w_main_alu=490,86/600,86/600,250/700,250;w:w_gone=1,1/2,2") && isaWireProblems(G, ends).empty(),
+              "a kept course that no longer fits is routed again; a wire that is gone is dropped", joinIds(isaWireProblems(G, ends)));
+        IsaLayout M = base;                                         // a box kept moved, but none of its wires' courses kept: they follow it
+        check(restoreIsaEdits(M, ends, "b:csrbuf=1220,330") && isaWireProblems(M, ends).empty() && M.wire("w_csr_buf")->points != base.wire("w_csr_buf")->points,
+              "a box kept moved without its wires: they are routed to it");
+    }
+    {   // names on the wires
+        const auto lab = isaLabelPlaces(base);
+        for (const char* id : {"w_csr_buf", "w_buf_scr", "w_main_csr", "w_frame_flags", "w_slot_main", "w_bus_arb"})
+            check(lab.count(id) == 1, std::string("the name of ") + id + " is shown");
+        bool clear = true;
+        std::string hit;
+        for (const auto& kv : lab)
+            for (const IsaBox& b : base.boxes)
+                if (kv.second.x < b.x + b.w && b.x < kv.second.x + kv.second.w && kv.second.y < b.y + b.h && b.y < kv.second.y + kv.second.h) { clear = false; hit = kv.first + " on " + b.id; }
+        check(clear, "no name is written over a box", hit);
+    }
+}
+
+
 // Where each simulator parameter is set: a box of the ISA Top diagram (right button), an instruction (the right button on a block), or the overall ones.
 // Every parameter has at least one place; every key named there is a parameter.
 static void t_param_places() {
@@ -2161,6 +2353,7 @@ int main() {
     t_auto_debug();
     t_auto_fix();
     t_isa_layout();
+    t_isa_route();
     t_param_places();
     t_exec_values();
     t_trace_ring();

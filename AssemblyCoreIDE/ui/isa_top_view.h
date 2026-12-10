@@ -17,6 +17,7 @@
 
 #include "app_context.h"
 #include "isa_layout.h"
+#include "isa_route.h"
 
 namespace acide {
 
@@ -50,13 +51,41 @@ public:
     // the cards' line (devslot from=) lit now: "trunk", "bus", "branch:<device>"; " nack" appended when that transaction was not acknowledged
     std::vector<std::string> litDeviceWires() const;
     double canvasHeight() const;                              // the layout's height, or more to hold the cards
+    // The size of the drawing surface: everything drawn, and while editing the layout room to the right (kRoomW) and below (kRoomH) of it to drag
+    // boxes into -- the room moves out as boxes are put there. Fit / Fit width / 100 % count the room too.
+    static constexpr double kRoomW = 400, kRoomH = 300;
+    double canvasWidth() const;
+    double fullHeight() const;
+    // While a box is dragged near an edge of the view, the view scrolls that way (every 30 ms). One step at viewport point `vp`; true if it scrolled.
+    bool autoScrollStep(const QPoint& vp);
     void activateCard(const std::string& device);             // what a click on a card does
     QWidget* canvas() const;
     void feed(const SimUpdate& u);                            // what Debugger::updated delivers
     void refreshValues();                                     // read every row again from the simulator's current state
     // the parameters of a box (its params) in a small window near globalPos; "" = the overall ones (instr_params.h: globalParamKeys)
     void editParams(const std::string& boxId, const QPoint& globalPos);
-    void setHint(QWidget* w) { hint_ = w; if (w) w->setVisible(!live_); }   // shown while nothing is debugged (the panel's header has it)
+    void setHint(QWidget* w) { hint_ = w; if (w) w->setVisible(!live_ && !editing_); }   // shown while nothing is debugged (the panel's header has it)
+
+    // Edit layout (docs/SIM_VISUAL_DESIGN.md S4): while on, a box (or the cards' area) is dragged to another place, snapped to 10 units, and the wires
+    // that touch it are routed again (services/isa_route.h); a click opens nothing. Where it may not go (closer than 20 to another box, into the
+    // cards' area, off the left or top) its outline is red and it stays where it was.
+    void setEditing(bool on);
+    bool editing() const { return editing_; }
+    bool moveBox(const std::string& id, double x, double y);  // "devslot" = the cards' area; false (nothing changes) where it may not go
+    bool undoMove();                                          // back to before the last change; false if there is none
+    bool canUndo() const { return !undo_.empty(); }
+    void rerouteAll();                                        // every wire routed again (can be undone)
+    std::string dragging() const { return drag_; }            // what is being dragged now ("" none), for tests
+    bool dragAllowed() const { return dragOk_; }              // where it is being dragged to may take it, for tests
+    std::vector<std::string> unroutedWires() const { return unrouted_; }   // no course was found after the last change (drawn straight)
+    std::function<void()> onEdited;                           // after the layout changed by editing, and when editing turns on or off
+    // The edits are kept in the local settings (isatop.edits.builtin, or isatop.edits.<layout file>) and put back when the IDE starts.
+    void resetLayout();                                       // back to the layout as loaded (the built-in one or the layout file); can be undone
+    bool exportLayout(const std::string& path, std::string& error) const;   // the layout as it is now, as a layout file (isa_layout.h)
+    bool importLayout(const std::string& path, std::string& error);         // use that layout file from now on (setting isatop.layout)
+    void useBuiltinLayout();                                  // the built-in layout again (with its own kept edits)
+    std::string layoutFile() const { return key_ == "builtin" ? std::string() : key_; }   // "" = the built-in layout
+    bool edited() const;                                      // differs from the layout as loaded
 
 protected:
     void resizeEvent(QResizeEvent* e) override;
@@ -85,6 +114,22 @@ private:
 
     AppContext& ctx_;
     IsaLayout layout_;
+    // editing the layout
+    void changed(IsaLayout before);                           // keep `before` for undo, redraw, tell the page
+    void saveEdits();                                         // into the local settings
+    void dragTo(const QPoint& canvasPos);                     // the dragged thing follows the mouse (snapped; red where it may not go)
+    QTimer scrollTimer_;                                      // auto scroll while dragging
+    void loadBase(const IsaLayout& base, const std::string& key);   // a layout as loaded, and the edits kept for it
+    IsaLayout base_;                                          // the layout as loaded (built-in or file), before any edit
+    std::string key_;                                         // "builtin", a layout file's path, or "" (setLayout: nothing kept)
+    bool editing_ = false;
+    IsaEnds ends_;                                            // what each wire connects, read when the layout was set
+    std::vector<IsaLayout> undo_;
+    std::string drag_;
+    QPointF dragGrab_, dragAt_, dragFrom_;                    // where in the thing it was taken; the top left it would go to; where it is
+    bool dragOk_ = true, dragMoved_ = false;
+    QPoint pressAt_;
+    std::vector<std::string> unrouted_;
     IsaCanvas* canvas_ = nullptr;
     QElapsedTimer clock_;
     QTimer timer_;

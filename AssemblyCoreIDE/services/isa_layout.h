@@ -18,11 +18,12 @@
 //   wire    ID "Label" X,Y X,Y ...         (a polyline; the arrow is at the last point)
 //   path    main|peri MNEMONIC = WIRE...   (the wires lit while an instruction of that mnemonic runs; MNEMONIC is the start of the instruction text and
 //                                          may be several words, e.g. "EXEC_CSR READ" or "MOV MAIN_CSR_DATA_BUF"; the longest that matches wins)
-//   devslot X Y W H [cols=N] [from=BOX] ["Caption"]
+//   devslot X Y W H [cols=N] [from=BOX] [trunk=X,Y/X,Y/...] ["Caption"]
 //                                         (where the device cards go, docs/EDGE_SENSORS.md 10.13: one card W x H for each kind = virtual device of the
 //                                          environment, N per row (default 4), at most 8; the canvas grows to hold them. from=BOX: a line from the bottom
 //                                          of that box to a bus above the cards, one branch per card; a transaction lights the branch of its device. A
-//                                          layout without devslot shows no cards; with no virtual device nothing is drawn there.)
+//                                          layout without devslot shows no cards; with no virtual device nothing is drawn there. trunk=: the course of the
+//                                          line from that box to the bus when it goes around boxes (written by Edit layout; the last point is on the bus))
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -64,6 +65,7 @@ struct IsaDevSlot {
     double x = 0, y = 0, w = 0, h = 0;    // the first card; the others follow to the right, then on the next row
     int cols = 4;
     std::string caption, from;            // from: the box the cards' line starts at ("" = no line)
+    std::vector<std::pair<double, double>> trunk;   // the line from that box to the bus, routed around boxes (empty: straight down from its bottom)
     static constexpr double kBusAbove = 16;   // the bus runs this far above the first row of cards
     static constexpr int kMaxCards = 8;
     static constexpr double kGap = 10;
