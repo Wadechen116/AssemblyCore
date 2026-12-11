@@ -140,7 +140,7 @@ CMake 與 QMake 都能建置、低耦合高彈性、**不做**寫入板子（F4�
 
 - 機器上有**系統層級環境變數**（`VSInstallDir`、`VCToolsInstallDir`、`WindowsSDK_Include_ucrt`、`VCInstallDir2017Cmty`）固定指向 VS2017，會讓新版 `vcvars64.bat` 失敗。建置腳本在呼叫 `vcvars64.bat` 前先 `set` 成空值即可，不必改系統設定。
 - Qt 6.5 的 `QVarLengthArray` 需要 `stdext::make_checked_array_iterator`，VS 2026 的 STL 已移除；`ui/msvc_stdext_compat.h` 只在 `_MSC_VER >= 1950` 補上，CMake 與 qmake 都用 `/FI` 強制引入。Qt 本身沒有被修改。
-- 發佈資料夾需要目標機器已安裝 VC++ 可轉散發套件（`windeployqt` 沒帶 `--compiler-runtime`）。
+- 發佈資料夾附上 VC++ 執行階段（2026-12-11 起）：`windeployqt` 之後執行 `python3 tools/check_dist.py --fix`，從本機 VS 的 `Microsoft.VC14x.CRT` 複製缺的 `msvcp140*`／`vcruntime140*`，並確認每個 exe／dll 匯入的 DLL 都在資料夾或屬於 Windows。CRT 版本要不舊於編譯器（目前編譯器 14.51、CRT 14.52）。
 
 ## 建置
 
