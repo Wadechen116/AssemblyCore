@@ -217,6 +217,25 @@ private slots:
         QVERIFY(waitBuild(f, w));
         QVERIFY2(head->text().startsWith("Build failed") && verdict->text().startsWith("The build failed"), qPrintable(head->text() + " | " + verdict->text()));
     }
+    void upgradesAProjectFromSpecV24() {
+        Fixture f;
+        f.fs->write("/w/main.asm", ".csr REG_X = 0x120\n.main\n    MOV CONST(0x1234, 2) -> MAIN_CSR_DATA_BUF[0..1]\n    EXEC_CSR WRITE_BUF REG_X, len=2, ptr=0\nh:  JMP h\n");
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        QVERIFY(w.findChild<QAction*>("upgradeV24Action"));
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(!w.upgradeFromV24("/w"));                                    // never over the project itself
+        QVERIFY(w.upgradeFromV24("/w_v31", true));
+        std::string t;
+        QVERIFY(f.fs->read("/w_v31/main.asm", t) && t.find("EXEC_CSR WRITE_SP REG_X, len=2, ptr=0") != std::string::npos && t.find("[V31-AUTO U02]") != std::string::npos);
+        QVERIFY(f.fs->exists("/w_v31/V24_UPGRADE_REPORT.txt") && f.fs->exists("/w_v31/p.acproj"));
+        QVERIFY(f.fs->read("/w/main.asm", t) && t.find("WRITE_BUF") != std::string::npos);    // the original stays
+        QCOMPARE(QString::fromStdString(f.ws.project().file), QString("/w_v31/p.acproj"));   // the copy is open,
+        QVERIFY(w.currentEditor() && w.currentEditor()->path() == "/w_v31/main.asm");         // at its first mark
+        QVERIFY(w.currentEditor()->textCursor().blockNumber() + 1 > 10);
+    }
     void draftsBringBackUnsavedWorkAfterACrash() {
         Fixture f;
         PanelRegistry panels;

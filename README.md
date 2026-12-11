@@ -32,6 +32,7 @@ cmake --build build
 ctest --test-dir build                                  # 19 項；GUI 測試需 QT_QPA_PLATFORM=offscreen
 build/asmc --list --map --dbg examples/imu_gyro.asm
 build/asmc --summary examples/imu_gyro.asm        # 建置摘要：大小、各表用量對照上限、WCET（docs/ASM_SYNTAX.md 8.1）
+build/asmc --upgrade-v24 out_v31 old.acproj       # 把 v24 寫法的程式轉成 v31，寫到另一個資料夾並加上標註（docs/V24_UPGRADE.md）
 build/asmsim examples/imu_gyro.asm --env examples/imu_env.cfg --scenario examples/imu_gyro.scn --vcd run.vcd
 build/asmsim ... --record run.rec                       # 錄下 I2C 裝置的交易；--replay DEV=run.rec 讓裝置依序由錄製回答（docs/SIM.md 4e）
 build/asmdis --main --check imu.main.bin                # 反組譯並確認重新組譯得到同一份映像

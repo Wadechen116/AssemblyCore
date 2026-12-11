@@ -66,6 +66,7 @@
 - [~] 文件：ASM_SYNTAX、SIM、DISASM、DEBUG_INFO、EXTENDING、LANG_SERVICE、IDE 文件更新 —— **現況**：ASM_SYNTAX、SIM、DISASM 已是 v31；DEBUG_INFO、EXTENDING、LANG_SERVICE 未檢查；README、PROJECT_STATUS、IDE_PLAN 於 2026-11-20 更新
 - [~] 專案記憶更新；Linux（CMake＋QMake）與 Windows MSVC 2026 全部重新驗證 —— **現況**：Linux CMake 14/14（2026-11-20）；QMake 近期未重建；Windows 零警告、核心與服務層測試通過（2026-11-19），UI 測試未重跑
 - [ ] 回到 P2（D-5～D-9、C9、C14）
+- [x] 舊程式的升級工具（A9，2026-12-11）：`asmc --upgrade-v24` 與 IDE「工具 > 從 v24 升級…」，盡量自動轉換，需要人確認的地方加上標註（`docs/V24_UPGRADE.md`）
 
 ## 貫穿所有階段：易用性（使用者要求：建置完成後要好操作、易於使用）
 每個階段的功能都要同時滿足下列項目，最後一併驗收；沒做完的不算該階段完成。

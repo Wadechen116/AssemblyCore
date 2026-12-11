@@ -2,12 +2,15 @@
 // The only file in the project that touches the file system; the core library works on text.
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <map>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 
 #include "asmcore/summary.h"
+#include "asmcore/upgrade.h"
 #include "asmcore/asmcore.h"
 #include "asmcore/eeprom.h"
 #include "asmcore/diagnostics.h"
@@ -64,6 +67,11 @@ void usage() {
         "                       L2 timing-approved, what it allows, what is missing for the next one; then exit\n"
         "  --explain CODE       what a diagnostic code means and how to fix it (e.g. E202, W514), with its spec v31 name\n"
         "  --list-codes         every diagnostic code with its spec v31 name\n"
+        "  --upgrade-v24 DIR    convert source written for spec v24 to v31 (MOV into MAIN_CSR_DATA_BUF, EXEC_CSR WRITE_BUF): the inputs\n"
+        "                       (.asm files, or one .acproj and the files it names) are written to DIR with the same relative paths --\n"
+        "                       the originals are not touched -- then assembled. Every changed line gets a mark: [V31-AUTO] mechanical,\n"
+        "                       [V31-CHECK] confirm, [V31-TODO] not converted. DIR/V24_UPGRADE_REPORT.txt lists them; docs/V24_UPGRADE.md\n"
+        "                       explains the rules. Exit status 0: converted and assembles; 1: TODO marks or assembly errors remain\n"
         "  -h, --help           this text\n"
         "Always writes PREFIX.main.bin / PREFIX.peri.bin (the LOGICAL images: code, descriptor tables, const pool / DeviceMap; no ImageLayout inside)\n"
         "and PREFIX.main.layout.json / PREFIX.peri.layout.json (the six ImageLayout offsets, delivered to the sideband latches). A .bin is meaningless\n"
@@ -81,6 +89,134 @@ void usage() {
         "profile's eeprom_*_addr.   Exit status: 0 ok, 1 assembly errors, 2 usage / I/O error.");
 }
 
+std::string today() {
+    std::time_t t = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    char b[16];
+    std::strftime(b, sizeof b, "%Y-%m-%d", &tm);
+    return b;
+}
+
+std::string trimmed(const std::string& s) {
+    const size_t b = s.find_first_not_of(" \t\r"), e = s.find_last_not_of(" \t\r");
+    return b == std::string::npos ? std::string() : s.substr(b, e - b + 1);
+}
+
+// asmc --upgrade-v24 DIR: see usage() and docs/V24_UPGRADE.md
+int upgradeV24(const std::vector<std::string>& inputs, std::vector<std::string> incDirs, std::string profilePath, asmcore::Options opt, const std::string& dirArg) {
+    fs::path base;
+    std::vector<std::string> srcFiles, otherFiles;                       // relative to base
+    std::string acproj;
+    if (inputs.size() == 1 && fs::path(inputs[0]).extension() == ".acproj") {
+        acproj = inputs[0];
+        base = fs::absolute(fs::path(acproj)).parent_path();
+        std::string text;
+        if (!readFile(acproj, text)) { std::fprintf(stderr, "asmc: cannot read %s\n", acproj.c_str()); return 2; }
+        std::istringstream in(text);
+        std::string line;
+        while (std::getline(in, line)) {
+            line = trimmed(line);
+            if (line.empty() || line[0] == '#' || line[0] == ';') continue;
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            const std::string key = trimmed(line.substr(0, eq)), val = trimmed(line.substr(eq + 1));
+            if (key == "source") srcFiles.push_back(val);
+            else if (key == "include_dir") incDirs.push_back((base / val).string());
+            else {
+                if (key == "profile" && profilePath.empty() && fs::path(val).extension() == ".profile") profilePath = (base / val).string();
+                if (fs::is_regular_file(base / val)) otherFiles.push_back(val);
+            }
+        }
+    } else {
+        base = fs::absolute(fs::path(inputs[0])).parent_path();
+        for (const std::string& in : inputs) srcFiles.push_back(fs::relative(fs::absolute(in), base).generic_string());
+    }
+    if (!profilePath.empty()) {
+        std::string text;
+        std::vector<std::string> errs;
+        if (!readFile(profilePath, text) || !opt.profile.load(text, errs)) { std::fprintf(stderr, "asmc: cannot read the profile %s\n", profilePath.c_str()); return 2; }
+    }
+    const fs::path dir = fs::absolute(fs::path(dirArg));
+    std::error_code ec;
+    if (fs::equivalent(dir, base, ec)) { std::fprintf(stderr, "asmc: --upgrade-v24 needs another folder than the sources' (%s): the originals stay as they are\n", base.string().c_str()); return 2; }
+    fs::create_directories(dir, ec);
+    if (!fs::is_directory(dir)) { std::fprintf(stderr, "asmc: cannot make %s\n", dir.string().c_str()); return 2; }
+
+    std::vector<asmcore::Source> sources;
+    for (const std::string& rel : srcFiles) {
+        asmcore::Source s;
+        s.name = (base / rel).lexically_normal().generic_string();
+        if (!readFile(s.name, s.text)) { std::fprintf(stderr, "asmc: cannot read %s\n", s.name.c_str()); return 2; }
+        sources.push_back(s);
+    }
+    auto diskResolver = [&](const std::string& from, const std::string& name, asmcore::Source& out) {
+        std::vector<fs::path> tries{fs::path(from).parent_path() / name};
+        for (auto& d : incDirs) tries.push_back(fs::path(d) / name);
+        for (auto& p : tries) if (readFile(p, out.text)) { out.name = fs::absolute(p).lexically_normal().generic_string(); return true; }
+        return false;
+    };
+    const asmcore::UpgradeResult u = asmcore::upgradeV24(sources, diskResolver, opt.profile, today());
+
+    // write: every file read (changed or not) and the project's other files, at the same place under DIR
+    std::map<std::string, std::string> upgraded;                         // original absolute name -> new absolute name
+    std::vector<std::string> notWritten;
+    bool io = true;
+    auto target = [&](const std::string& abs, fs::path& out) {
+        const fs::path rel = fs::path(abs).lexically_relative(base);
+        if (rel.empty() || *rel.begin() == "..") return false;
+        out = dir / rel;
+        return true;
+    };
+    for (const asmcore::UpgradedFile& f : u.files) {
+        fs::path out;
+        if (!target(f.name, out)) { if (f.changed) notWritten.push_back(f.name); continue; }
+        fs::create_directories(out.parent_path(), ec);
+        io &= writeText(out, f.text);
+        upgraded[f.name] = out.generic_string();
+    }
+    for (const std::string& rel : otherFiles) {
+        fs::create_directories((dir / rel).parent_path(), ec);
+        fs::copy_file(base / rel, dir / rel, fs::copy_options::overwrite_existing, ec);
+        io &= !ec;
+    }
+    if (!acproj.empty()) { fs::copy_file(acproj, dir / fs::path(acproj).filename(), fs::copy_options::overwrite_existing, ec); io &= !ec; }
+
+    // assemble what was written
+    std::vector<asmcore::Source> outSources;
+    for (const asmcore::Source& s : sources) {
+        asmcore::Source o;
+        o.name = upgraded.count(s.name) ? upgraded[s.name] : s.name;
+        readFile(o.name, o.text);
+        outSources.push_back(o);
+    }
+    std::vector<std::string> outInc;
+    for (const std::string& d : incDirs) {
+        fs::path o;
+        outInc.push_back(target(fs::absolute(d).lexically_normal().generic_string(), o) ? o.string() : d);
+    }
+    auto outResolver = [&](const std::string& from, const std::string& name, asmcore::Source& out) {
+        std::vector<fs::path> tries{fs::path(from).parent_path() / name};
+        for (auto& d : outInc) tries.push_back(fs::path(d) / name);
+        for (auto& p : tries) if (readFile(p, out.text)) { out.name = p.generic_string(); return true; }
+        return false;
+    };
+    const asmcore::Result r = asmcore::assemble(outSources, outResolver, opt);
+
+    std::string report = u.report("v24 -> v31 upgrade of " + (acproj.empty() ? base.generic_string() : acproj) + " (" + today() + ") into " + dir.generic_string());
+    for (const std::string& n : notWritten) report += "\nNOT WRITTEN (outside " + base.generic_string() + "): " + n + " - upgrade it on its own\n";
+    report += "\nAssembling the upgraded files: " + std::string(r.ok ? "OK" : "FAILED") + " (" + std::to_string(r.errorCount()) + " error(s), " + std::to_string(r.warningCount()) + " warning(s))\n";
+    report += r.diagnosticsText();
+    io &= writeText(dir / "V24_UPGRADE_REPORT.txt", report);
+    std::fputs(report.c_str(), stdout);
+    if (!io) { std::fprintf(stderr, "asmc: could not write everything to %s\n", dir.string().c_str()); return 2; }
+    return r.ok && u.count("TODO") == 0 && notWritten.empty() ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -91,6 +227,7 @@ int main(int argc, char** argv) {
     bool withParams = false;
     asmcore::SimParams params;
     bool profileGaps = false, showReadiness = false;
+    std::string upgradeDir;
     bool summary = false, list = false, map = false, dbg = false, hex = false, printProfile = false, artifacts = false, eeprom = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -111,6 +248,7 @@ int main(int argc, char** argv) {
         else if (a == "--list") list = true;
         else if (a == "--map") map = true;
         else if (a == "--summary") summary = true;
+        else if (a == "--upgrade-v24") upgradeDir = need("--upgrade-v24");
         else if (a == "--dbg") dbg = true;
         else if (a == "--hex") hex = true;
         else if (a == "--eeprom") eeprom = true;
@@ -186,6 +324,7 @@ int main(int argc, char** argv) {
     }
     if (printProfile) { std::fputs(opt.profile.dump().c_str(), stdout); return 0; }
     if (inputs.empty()) { usage(); return 2; }
+    if (!upgradeDir.empty()) return upgradeV24(inputs, incDirs, profilePath, opt, upgradeDir);
 
     std::vector<asmcore::Source> sources;
     for (auto& in : inputs) {

@@ -37,6 +37,9 @@ public:
 
     bool openProject(const QString& file);
     bool newProject(const QString& file);
+    // Tools > Upgrade from Spec v24 (A9): the project converted into `dir` (another folder); "" asks for the folder. Quiet (tests): no dialogs,
+    // the result is logged and `openAfter` decides whether the upgraded copy is opened.
+    bool upgradeFromV24(const QString& dir = QString(), bool openAfter = false);
     CodeEditor* openFile(const std::string& path);
     CodeEditor* currentEditor() const;
     HardwareDesigner* openHardware(const std::string& achwPath);       // the Hardware Designer tab of a description (created if needed)
