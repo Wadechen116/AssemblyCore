@@ -13,6 +13,7 @@ CORE_SOURCES = \
     $$ASMCORE_DIR/src/index.cpp \
     $$ASMCORE_DIR/src/sram.cpp \
     $$ASMCORE_DIR/src/summary.cpp \
+    $$ASMCORE_DIR/src/upgrade.cpp \
     $$ASMCORE_DIR/src/artifacts.cpp \
     $$ASMCORE_DIR/src/events.cpp \
     $$ASMCORE_DIR/src/diag_names.cpp \

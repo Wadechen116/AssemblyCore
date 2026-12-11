@@ -5,6 +5,7 @@ set(ACIDE_SERVICE_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/services/workspace.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/project_edit.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/drafts.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/services/v24_upgrade.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/build.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/settings.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/editing.cpp

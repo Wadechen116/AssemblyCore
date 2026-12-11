@@ -94,6 +94,7 @@ ALU 運算元長度必須為 2；兩側長度相同；範圍不得超出區域�
 **從 v24 改過來**：v24 把常數經 `MAIN_CSR_DATA_BUF` 中轉；v31 改為
 `MOV CONST(5) -> MAIN_SCRATCHPAD[20..21]` 再 `MOV MAIN_SCRATCHPAD[20..21] -> ALU_OPB`。想寫的位元組放在 scratchpad，
 `EXEC_CSR WRITE_SP` 直接從那裡寫 CSR。
+舊程式可以用升級工具轉換（`asmc --upgrade-v24`、IDE「工具 > 從 v24 升級…」），規則與標註見 `docs/V24_UPGRADE.md`。
 
 ### ALU（規格 6）
 ```

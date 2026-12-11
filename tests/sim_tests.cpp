@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "asmcore/sim.h"
+#include "asmcore/upgrade.h"
 #include "asmcore/eeprom.h"
 #include "asmcore/sram.h"
 #include "sim/impl.h"
@@ -115,6 +116,38 @@ static Result imuProgram(CallModel m = CallModel::Inline) {
     std::vector<Source> v{Source{base + "imu_gyro.asm", slurp(base + "imu_gyro.asm")}};
     auto res = [&](const std::string&, const std::string& n, Source& out) { out.name = base + n; out.text = slurp(base + n); return !out.text.empty(); };
     return assemble(v, res, o);
+}
+
+// A9: a v24 program upgraded by upgradeV24 runs and writes what the v24 program meant to write
+static void t_upgraded_runs() {
+    section("a program upgraded from spec v24 runs as intended (A9)");
+    const std::string v24 =
+        ".csr REG_X = 0x120\n.csr REG_Y = 0x130\n.csr REG_Z = 0x140\n.main\n"
+        "    MOV CONST(0x55, 2) -> MAIN_SCRATCHPAD[0..1]\n"          // the scratchpad's 0..1 are taken: csrbuf 0..1 must go elsewhere
+        "    MOV CONST(0x1234, 2) -> MAIN_CSR_DATA_BUF[0..1]\n"
+        "    MOV MAIN_CSR_DATA_BUF[0..1] -> ALU_OPA\n"
+        "    MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPB\n"
+        "    ALU ADD unsigned\n"
+        "    MOV ALU_OUT[0..1] -> MAIN_CSR_DATA_BUF[4..5]\n"
+        "    EXEC_CSR WRITE_BUF REG_X, len=2, ptr=4\n"
+        "    EXEC_CSR WRITE8 REG_Y, 0x77\n"
+        "    EXEC_CSR READ_BUF REG_Y, len=1, ptr=10\n"
+        "    EXEC_CSR WRITE_BUF REG_Z, len=1, ptr=10\n"               // sends what READ put in the csrbuf: a copy is added
+        "h:  JMP h\n";
+    UpgradeResult u = upgradeV24({Source{"v24.asm", v24}}, nullptr, Profile(), "TEST");
+    check(u.count("TODO") == 0 && u.count("CHECK") > 0, "converted with CHECK marks only", u.report("r"));
+    Result r = assemble1(u.files[0].text);
+    check(r.ok, "the upgraded program assembles", diags(r));
+    if (!r.ok) return;
+    Simulator sim(r, pinned());
+    RunLimits l;
+    l.maxCycles = 100000;
+    l.untilExpr = "csr[0x140] == 0x77";
+    RunResult rr = sim.run(l);
+    check(rr.reason == StopReason::Condition, "it reaches the last write", std::string("stopped: ") + rr.detail);
+    check(ev(sim, "csr[0x120]") == 0x89 && ev(sim, "csr[0x121]") == 0x12, "REG_X = 0x1234 + 0x55 = 0x1289 (the moved constant and the moved ALU result)",
+          std::to_string(ev(sim, "csr[0x120]")) + " " + std::to_string(ev(sim, "csr[0x121]")));
+    check(ev(sim, "csr[0x140]") == 0x77, "REG_Z = what was read back from REG_Y (through the added copy)");
 }
 
 static void t_imu() {
@@ -2181,6 +2214,7 @@ int main() {
     std::printf("AssemblyCore simulator tests\n");
     t_alu();
     t_imu();
+    t_upgraded_runs();
     t_faults();
     t_slot();
     t_same_cycle();

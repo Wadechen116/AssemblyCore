@@ -6587,6 +6587,104 @@ An IDE for the Sensor Micro-Sequencer ISA, built on the AssemblyCore assembler.<
         <source>The draft folder %1 could not be made: unsaved changes are not kept for crash recovery until it can</source>
         <translation>無法建立草稿資料夾 %1：在能建立之前，未存檔的修改不會保留給當機復原</translation>
     </message>
+    <message>
+        <source>&amp;Tools</source>
+        <translation>工具(&amp;T)</translation>
+    </message>
+    <message>
+        <source>Upgrade from Spec v24...</source>
+        <translation>從規格 v24 升級...</translation>
+    </message>
+    <message>
+        <source>Convert a program written for spec v24 (MOV into MAIN_CSR_DATA_BUF, EXEC_CSR WRITE_BUF) to v31, into a copy of the project</source>
+        <translation>把依規格 v24 寫的程式（MOV 寫進 MAIN_CSR_DATA_BUF、EXEC_CSR WRITE_BUF）轉成 v31，寫到專案的副本</translation>
+    </message>
+    <message>
+        <source>Upgrade from Spec v24</source>
+        <translation>從規格 v24 升級</translation>
+    </message>
+    <message>
+        <source>Open (or save) a project first.</source>
+        <translation>請先開啟（或儲存）專案。</translation>
+    </message>
+    <message>
+        <source>Converts this project&apos;s sources from spec v24 to v31 and writes them, with the project file and the files it names, to the folder below. The project itself is not changed (unsaved changes are included in the copy).
+
+Every changed line gets a mark in a comment above it:
+  [V31-AUTO]   converted mechanically - a glance is enough
+  [V31-CHECK]  converted, but the tool made a choice - confirm it, then delete the mark
+  [V31-TODO]   not converted - change it by hand (the file does not assemble until then)
+Search for &quot;V31-&quot; to find them. The rules (U01..U06) are explained in docs/V24_UPGRADE.md.</source>
+        <translation>把這個專案的原始碼從規格 v24 轉成 v31，連同專案檔和它列出的檔案，寫到下面的資料夾。原本的專案不會被修改（未存檔的修改會包含在副本中）。
+
+每一行改過的指令，上方都會加上註解標註：
+  [V31-AUTO]   機械式轉換 - 看一眼即可
+  [V31-CHECK]  已轉換，但工具做了選擇 - 請確認，確認後刪除標註
+  [V31-TODO]   沒有轉換 - 請手動修改（修改前檔案無法組譯）
+搜尋 &quot;V31-&quot; 可以找到全部標註。規則（U01..U06）說明在 docs/V24_UPGRADE.md。</translation>
+    </message>
+    <message>
+        <source>Browse...</source>
+        <translation>瀏覽...</translation>
+    </message>
+    <message>
+        <source>Folder for the upgraded copy</source>
+        <translation>升級副本的資料夾</translation>
+    </message>
+    <message>
+        <source>Write the copy to:</source>
+        <translation>副本寫到：</translation>
+    </message>
+    <message>
+        <source>Upgrade</source>
+        <translation>升級</translation>
+    </message>
+    <message>
+        <source>Nothing to upgrade: no MOV writes MAIN_CSR_DATA_BUF and no EXEC_CSR WRITE_BUF was found. The copy is in %1.</source>
+        <translation>沒有需要升級的內容：找不到寫入 MAIN_CSR_DATA_BUF 的 MOV，也沒有 EXEC_CSR WRITE_BUF。副本在 %1。</translation>
+    </message>
+    <message>
+        <source>Written to %1.
+
+%2 AUTO (a glance is enough), %3 CHECK (confirm), %4 TODO (change by hand).
+The copy %5.
+
+The report: %6</source>
+        <translation>已寫到 %1。
+
+AUTO %2 處（看一眼即可）、CHECK %3 處（請確認）、TODO %4 處（請手動修改）。
+副本%5。
+
+報告：%6</translation>
+    </message>
+    <message>
+        <source>assembles</source>
+        <translation>可以組譯</translation>
+    </message>
+    <message numerus="yes">
+        <source>does not assemble yet (%n error(s), listed in the report)</source>
+        <translation>
+            <numerusform>還無法組譯（%n 個錯誤，列在報告中）</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>
+
+%n changed file(s) outside the project folder were NOT written: upgrade them on their own (see the report).</source>
+        <translation>
+            <numerusform>
+
+專案資料夾外有 %n 個需要修改的檔案沒有寫出：請另外升級（見報告）。</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Open the Upgraded Project</source>
+        <translation>開啟升級後的專案</translation>
+    </message>
+    <message>
+        <source>Show the Report</source>
+        <translation>顯示報告</translation>
+    </message>
 </context>
 <context>
     <name>acide::TypeBlockBox</name>

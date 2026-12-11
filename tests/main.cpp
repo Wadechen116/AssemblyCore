@@ -1,6 +1,7 @@
 // AssemblyCore tests. Plain assertions (no framework), like the AutoDetectDevice platform tests.
 // Golden bytes below are computed BY HAND from the spec's bit layouts, not copied from the assembler's output.
 #include <cstdio>
+#include <map>
 #include <fstream>
 #include <sstream>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include "asmcore/diagnostics.h"
 #include "asmcore/sram.h"
 #include "asmcore/summary.h"
+#include "asmcore/upgrade.h"
 #include "isa.h"
 #include <set>
 
@@ -978,6 +980,110 @@ static const SummaryUse* row(const std::vector<SummaryUse>& v, const std::string
     for (const SummaryUse& u : v) if (u.id == id) return &u;
     return nullptr;
 }
+static UpgradeResult upgrade1(const std::string& src, const std::map<std::string, std::string>& incs = {}, const Profile& p = Profile()) {
+    auto res = [incs](const std::string&, const std::string& name, Source& out) {
+        auto it = incs.find(name);
+        if (it == incs.end()) return false;
+        out.name = name;
+        out.text = it->second;
+        return true;
+    };
+    return upgradeV24({Source{"a.asm", src}}, res, p, "TEST");
+}
+static bool hasMark(const UpgradeResult& u, const std::string& level, const std::string& rule) {
+    for (const UpgradeMark& m : u.marks) if (m.level == level && m.rule == rule) return true;
+    return false;
+}
+static std::string lineOf(const std::string& text, int n) {
+    std::istringstream in(text);
+    std::string l;
+    for (int i = 0; i < n && std::getline(in, l); i++) {}
+    return l;
+}
+
+static void t_upgrade() {
+    section("upgrade from spec v24 (A9)");
+    const std::string defs = ".csr REG_X = 0x120\n.csr REG_Y = 0x130\n.equ BUF = 4\n";
+    // same offsets free: every mark AUTO, and the result is exactly the v31 program written by hand
+    {
+        const std::string v24 = defs + ".main\nstart:\n    MOV CONST(0x1234, 2) -> MAIN_CSR_DATA_BUF[0..1]\n    EXEC_CSR WRITE_BUF REG_X, len=2, ptr=0\n"
+                                       "    MOV CONST(5) -> CSRBUF[BUF..BUF+1]\n    MOV CSRBUF[BUF..BUF+1] -> ALU_OPB\n    MOV CSRBUF[BUF..BUF+1] -> ALU_OPA\n    ALU ADD unsigned\nh:  JMP h\n";
+        const std::string v31 = defs + ".main\nstart:\n    MOV CONST(0x1234, 2) -> MAIN_SCRATCHPAD[0..1]\n    EXEC_CSR WRITE_SP REG_X, len=2, ptr=0\n"
+                                       "    MOV CONST(5) -> MAIN_SCRATCHPAD[BUF..BUF+1]\n    MOV MAIN_SCRATCHPAD[BUF..BUF+1] -> ALU_OPB\n    MOV MAIN_SCRATCHPAD[BUF..BUF+1] -> ALU_OPA\n    ALU ADD unsigned\nh:  JMP h\n";
+        check(!build(v24).ok, "the v24 program does not assemble under v31 (that is why the upgrade exists)");
+        UpgradeResult u = upgrade1(v24);
+        check(u.files.size() == 1 && u.files[0].changed && u.count("AUTO") == 5 && u.count("CHECK") == 0 && u.count("TODO") == 0, "same offsets free: 5 AUTO marks, nothing to check", u.report("r"));
+        Result a = build(u.files[0].text), b = build(v31);
+        check(a.ok && b.ok && a.image(Domain::Main).bytes == b.image(Domain::Main).bytes, "the upgraded program assembles to exactly the hand-written v31 image", a.diagnosticsText());
+        const std::string& t = u.files[0].text;
+        check(lineOf(t, 2).find("; UPGRADED FROM SPEC v24 TO v31") == 0 && t.find("[V31-AUTO  Uxx]") != std::string::npos && t.find("v24 was: EXEC_CSR WRITE_BUF REG_X, len=2, ptr=0") != std::string::npos,
+              "the file starts with what the marks mean; each mark keeps the v24 line");
+        bool linesOk = true;
+        for (const UpgradeMark& m : u.marks) linesOk &= lineOf(t, m.line).find("v24 was") == std::string::npos && lineOf(t, m.line).find("; [V31") == std::string::npos && lineOf(t, m.line).find_first_not_of(" \t") != std::string::npos;
+        check(linesOk, "every mark's line number points at the converted instruction");
+        check(lineOf(t, u.marks[0].line).find("MAIN_SCRATCHPAD[0..1]") != std::string::npos && u.marks[0].originalLine == 6, "mark 1: the converted MOV, line 6 in the original");
+    }
+    // the same offsets are in use: a position is picked, CHECK
+    {
+        const std::string v24 = defs + ".main\n    MOV CONST(7, 2) -> MAIN_SCRATCHPAD[0..1]\n    MOV CONST(0x1234, 2) -> MAIN_CSR_DATA_BUF[0..1]\n    EXEC_CSR WRITE_BUF REG_X, len=2, ptr=0\n"
+                                       "    MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA\nh:  JMP h\n";
+        UpgradeResult u = upgrade1(v24);
+        check(u.moves.size() == 1 && u.moves[0].csrFrom == 0 && u.moves[0].spFrom == 2 && hasMark(u, "CHECK", "U01") && hasMark(u, "CHECK", "U02") && u.count("AUTO") == 0,
+              "scratchpad 0..1 in use: csrbuf 0..1 goes to scratchpad 2..3, marked CHECK", u.report("r"));
+        const std::string& t = u.files[0].text;
+        check(t.find("EXEC_CSR WRITE_SP REG_X, len=2, ptr=2") != std::string::npos && t.find("-> MAIN_SCRATCHPAD[2..3]") != std::string::npos && t.find("CONFIRM") != std::string::npos,
+              "WRITE_SP sends 2..3; the mark says what to confirm");
+        check(build(t).ok, "and it assembles", build(t).diagnosticsText());
+    }
+    // WRITE_BUF of bytes a READ put in the csrbuf: a copy MOV is added (U04)
+    {
+        const std::string v24 = defs + ".main\n    EXEC_CSR READ_BUF REG_Y, len=2, ptr=8\n    EXEC_CSR WRITE_BUF REG_X, len=2, ptr=8\nh:  JMP h\n";
+        UpgradeResult u = upgrade1(v24);
+        const std::string& t = u.files[0].text;
+        check(hasMark(u, "CHECK", "U04") && t.find("MOV MAIN_CSR_DATA_BUF[8..9] -> MAIN_SCRATCHPAD[8..9]   ; ADDED by the v24 upgrade (U04)") != std::string::npos
+              && t.find("EXEC_CSR WRITE_SP REG_X, len=2, ptr=8") != std::string::npos, "READ then WRITE_BUF: a copy to the scratchpad is ADDED before WRITE_SP (CHECK U04)", t);
+        check(build(t).ok, "and it assembles", build(t).diagnosticsText());
+    }
+    // bytes written by a MOV and by a READ: a read of them is left as is (CHECK U05)
+    {
+        const std::string v24 = defs + ".main\n    MOV CONST(3, 2) -> MAIN_CSR_DATA_BUF[0..1]\n    EXEC_CSR READ_BUF REG_Y, len=2, ptr=0\n    MOV MAIN_CSR_DATA_BUF[0..1] -> ALU_OPA\nh:  JMP h\n";
+        UpgradeResult u = upgrade1(v24);
+        const std::string& t = u.files[0].text;
+        check(hasMark(u, "CHECK", "U05") && t.find("    MOV MAIN_CSR_DATA_BUF[0..1] -> ALU_OPA") != std::string::npos && t.find("-> MAIN_SCRATCHPAD[0..1]") != std::string::npos,
+              "MOV and READ both fill csrbuf 0..1: the MOV goes to the scratchpad, the read stays on the csrbuf, CHECK U05", t);
+    }
+    // TODO: no room, and a range that cannot be evaluated; the line is kept as it was
+    {
+        const std::string v24 = defs + ".main\n    MOV CONST(0, 32) -> MAIN_SCRATCHPAD[0..31]\n    MOV CONST(1, 2) -> MAIN_CSR_DATA_BUF[0..1]\n    EXEC_CSR WRITE_BUF REG_X, len=2, ptr=0\n"
+                                       "    MOV CONST(1, 2) -> MAIN_CSR_DATA_BUF[NOPE..NOPE+1]\nh:  JMP h\n";
+        UpgradeResult u = upgrade1(v24);
+        const std::string& t = u.files[0].text;
+        check(u.count("TODO") == 3 && t.find("    MOV CONST(1, 2) -> MAIN_CSR_DATA_BUF[0..1]") != std::string::npos && t.find("    EXEC_CSR WRITE_BUF REG_X, len=2, ptr=0") != std::string::npos,
+              "no free scratchpad / an unknown symbol: 3 TODO marks, the lines unchanged", u.report("r"));
+        check(!build(t).ok, "a file with TODO marks does not assemble (on purpose)");
+    }
+    // includes: .equ from an include, one mapping for the project, Peri untouched, CALL keeps SoftRet's bytes free
+    {
+        Profile p;
+        p.retSlotBase = 24;
+        p.retStageBase = 22;
+        const std::string inc = ".equ SP = 0\n.main\nhelper:\n    MOV CONST(1, 2) -> MAIN_SCRATCHPAD[SP..SP+1]\n";
+        const std::string v24 = ".include \"defs.inc\"\n.csr REG_X = 0x120\n.main\n    MOV CONST(2, 2) -> MAIN_CSR_DATA_BUF[0..1]\n    EXEC_CSR WRITE_BUF REG_X, len=2, ptr=0\n"
+                                "    MOV CONST(3, 20) -> MAIN_SCRATCHPAD[2..21]\n    CALL f\nh:  JMP h\n.proc f\n    RET\n.endp\n.peri\n    MOV CSRBUF[0] -> x\n";
+        UpgradeResult u = upgrade1(v24, {{"defs.inc", inc}}, p);
+        check(u.files.size() == 2 && u.files[0].changed && !u.files[1].changed && u.files[1].text == inc, "the include is read; unchanged, it is given back as it was");
+        check(u.moves.size() == 1 && u.moves[0].spFrom == -1 && u.count("TODO") == 2,
+              "scratchpad 0..21 used (one range defined in the include) and 22..31 kept for SoftRet: no room, so TODO", u.report("r"));
+        check(u.files[0].text.find("    MOV CSRBUF[0] -> x") != std::string::npos, "Peri lines are not touched");
+    }
+    // a v31 program: nothing to do, the text comes back unchanged
+    {
+        const std::string v31 = defs + ".main\n    MOV CONST(1, 2) -> MAIN_SCRATCHPAD[0..1]\n    EXEC_CSR WRITE_SP REG_X, len=2, ptr=0\nh:  JMP h\n";
+        UpgradeResult u = upgrade1(v31);
+        check(!u.anythingToDo() && !u.files[0].changed && u.files[0].text == v31 && u.report("r").find("Nothing to upgrade") != std::string::npos, "a v31 program: nothing to upgrade, unchanged");
+    }
+}
+
 static void t_summary() {
     section("build summary");
     {
@@ -1407,6 +1513,7 @@ int main() {
     t_call_rules();
     t_wcet();
     t_summary();
+    t_upgrade();
     t_readiness();
     t_misc();
     t_dataflow();

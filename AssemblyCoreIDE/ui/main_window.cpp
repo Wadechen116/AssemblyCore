@@ -1,6 +1,11 @@
 #include "main_window.h"
 
 #include <algorithm>
+#include <QHBoxLayout>
+#include <QUrl>
+#include <QDesktopServices>
+#include <QDate>
+#include <sstream>
 #include <ctime>
 #include <set>
 #include <QDateTime>
@@ -40,6 +45,7 @@
 #include "cursor_bar.h"
 #include "document_tab.h"
 #include "block_link.h"
+#include "v24_upgrade.h"
 #include "hardware_designer.h"
 #include "sim_panels.h"
 #include "eeprom_tool.h"
@@ -412,6 +418,14 @@ void MainWindow::createActions() {
     }
 
     createDebugActions();
+    QMenu* tools = menuBar()->addMenu(tr("&Tools"));
+    tools->setObjectName("toolsMenu");
+    {
+        QAction* a = tools->addAction(tr("Upgrade from Spec v24..."));
+        a->setObjectName("upgradeV24Action");
+        a->setToolTip(tr("Convert a program written for spec v24 (MOV into MAIN_CSR_DATA_BUF, EXEC_CSR WRITE_BUF) to v31, into a copy of the project"));
+        connect(a, &QAction::triggered, this, [this] { upgradeFromV24(); });
+    }
     menuBar()->addMenu(tr("&View"))->setObjectName("viewMenu");
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     act(help, tr("&About"), QKeySequence(), [this] {
@@ -753,6 +767,87 @@ bool MainWindow::maybeSaveAll() {
         std::string err;
         flushTabs();
         if (!ctx_.workspace.saveAll(err)) { warn(tr("Save"), fromStd(err)); return false; }
+    }
+    return true;
+}
+
+bool MainWindow::upgradeFromV24(const QString& dirArg, bool openAfter) {
+    if (!ctx_.workspace.hasProject() || ctx_.workspace.project().file.empty()) { warn(tr("Upgrade from Spec v24"), tr("Open (or save) a project first.")); return false; }
+    QString dir = dirArg;
+    if (dir.isEmpty()) {
+        if (quiet_) return false;
+        QDialog dlg(this);
+        dlg.setObjectName("upgradeV24Dialog");
+        dlg.setWindowTitle(tr("Upgrade from Spec v24"));
+        auto* lay = new QVBoxLayout(&dlg);
+        auto* text = new QLabel(tr("Converts this project's sources from spec v24 to v31 and writes them, with the project file and the files it names, "
+                                   "to the folder below. The project itself is not changed (unsaved changes are included in the copy).\n\n"
+                                   "Every changed line gets a mark in a comment above it:\n"
+                                   "  [V31-AUTO]   converted mechanically - a glance is enough\n"
+                                   "  [V31-CHECK]  converted, but the tool made a choice - confirm it, then delete the mark\n"
+                                   "  [V31-TODO]   not converted - change it by hand (the file does not assemble until then)\n"
+                                   "Search for \"V31-\" to find them. The rules (U01..U06) are explained in docs/V24_UPGRADE.md."));
+        text->setWordWrap(true);
+        lay->addWidget(text);
+        auto* row = new QHBoxLayout;
+        auto* edit = new QLineEdit(QDir::toNativeSeparators(fromStd(defaultUpgradeDir(ctx_.workspace))));
+        edit->setObjectName("upgradeDirEdit");
+        auto* browse = new QPushButton(tr("Browse..."));
+        connect(browse, &QPushButton::clicked, &dlg, [&] {
+            const QString d = QFileDialog::getExistingDirectory(&dlg, tr("Folder for the upgraded copy"), edit->text());
+            if (!d.isEmpty()) edit->setText(QDir::toNativeSeparators(d));
+        });
+        row->addWidget(new QLabel(tr("Write the copy to:")));
+        row->addWidget(edit, 1);
+        row->addWidget(browse);
+        lay->addLayout(row);
+        auto* box = new QDialogButtonBox(QDialogButtonBox::Cancel);
+        QPushButton* go = box->addButton(tr("Upgrade"), QDialogButtonBox::AcceptRole);
+        go->setDefault(true);
+        connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+        connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        lay->addWidget(box);
+        dlg.resize(720, 0);
+        if (dlg.exec() != QDialog::Accepted || edit->text().trimmed().isEmpty()) return false;
+        dir = edit->text().trimmed();
+    }
+    flushTabs();
+    ProjectUpgrade u;
+    std::string err;
+    const std::string stamp = toStd(QDate::currentDate().toString("yyyy-MM-dd"));
+    if (!upgradeProjectFromV24(ctx_.workspace, norm(dir), stamp, u, err)) { warn(tr("Upgrade from Spec v24"), fromStd(err)); return false; }
+    {
+        std::istringstream lines(u.report);
+        for (std::string l; std::getline(lines, l);) ctx_.log.fire(fromStd(l));
+    }
+    const asmcore::UpgradeResult& r = u.result;
+    QString summary;
+    if (!r.anythingToDo()) summary = tr("Nothing to upgrade: no MOV writes MAIN_CSR_DATA_BUF and no EXEC_CSR WRITE_BUF was found. The copy is in %1.").arg(fromStd(u.outDir));
+    else summary = tr("Written to %1.\n\n%2 AUTO (a glance is enough), %3 CHECK (confirm), %4 TODO (change by hand).\nThe copy %5.\n\nThe report: %6")
+                       .arg(fromStd(u.outDir)).arg(r.count("AUTO")).arg(r.count("CHECK")).arg(r.count("TODO"))
+                       .arg(u.assembles ? tr("assembles") : tr("does not assemble yet (%n error(s), listed in the report)", "", u.errors))
+                       .arg(fromStd(u.reportFile));
+    if (!u.notWritten.empty()) summary += tr("\n\n%n changed file(s) outside the project folder were NOT written: upgrade them on their own (see the report).", "", (int)u.notWritten.size());
+    bool open = openAfter;
+    if (!quiet_) {
+        QMessageBox mb(QMessageBox::Information, tr("Upgrade from Spec v24"), summary, QMessageBox::NoButton, this);
+        mb.setObjectName("upgradeV24Result");
+        QPushButton* o = mb.addButton(tr("Open the Upgraded Project"), QMessageBox::AcceptRole);
+        QPushButton* rep = mb.addButton(tr("Show the Report"), QMessageBox::ActionRole);
+        mb.addButton(QMessageBox::Close);
+        mb.setDefaultButton(o);
+        mb.exec();
+        open = mb.clickedButton() == o;
+        if (mb.clickedButton() == rep) QDesktopServices::openUrl(QUrl::fromLocalFile(fromStd(u.reportFile)));
+    } else {
+        ctx_.log.fire(summary);
+    }
+    const std::string origBase = ctx_.workspace.project().baseDir();
+    if (open && openProject(fromStd(u.projectFile)) && !r.marks.empty()) {   // show the first mark
+        Location l;
+        l.file = joinPath(u.outDir, relativeTo(origBase, r.marks[0].file));
+        l.line = r.marks[0].line;
+        ctx_.goTo.fire(l);
     }
     return true;
 }

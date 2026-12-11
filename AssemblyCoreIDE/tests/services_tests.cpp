@@ -11,6 +11,7 @@
 #include "block_link.h"
 #include "project_edit.h"
 #include "drafts.h"
+#include "v24_upgrade.h"
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -113,6 +114,32 @@ static std::shared_ptr<MemoryFileSystem> demoFs() {
     fs->write("/w/main.asm", ".include \"defs.inc\"\n.main\nstart: EXEC_CSR WRITE8 CTRL, 1\nh: JMP h\n");
     fs->write("/w/inc/defs.inc", ".csr CTRL = 0x120\n");
     return fs;
+}
+
+static void t_v24_upgrade() {
+    std::printf("\nUpgrade a project from spec v24 (A9)\n");
+    auto fs = std::make_shared<MemoryFileSystem>();
+    const std::string mainV24 = ".include \"defs.inc\"\n.main\n    MOV CONST(0x1234, 2) -> MAIN_CSR_DATA_BUF[0..1]\n    EXEC_CSR WRITE_BUF REG_X, len=2, ptr=0\nh:  JMP h\n";
+    fs->write("/w/p.acproj", "name = p\nsource = main.asm\nscenario = a.scn\n");
+    fs->write("/w/main.asm", mainV24);
+    fs->write("/w/defs.inc", ".csr REG_X = 0x120\n");
+    fs->write("/w/a.scn", "run 10\n");
+    Workspace ws(fs);
+    std::vector<std::string> errs;
+    check(ws.openProject("/w/p.acproj", errs), "v24 upgrade: the project opens");
+    check(defaultUpgradeDir(ws) == "/w_v31", "v24 upgrade: the default folder is next to the project's");
+    ProjectUpgrade u;
+    std::string err;
+    check(!upgradeProjectFromV24(ws, "/w", "T", u, err) && !err.empty(), "v24 upgrade: refuses to write over the project");
+    ws.setText("/w/main.asm", mainV24 + "; unsaved line\n");
+    check(upgradeProjectFromV24(ws, "/w_v31", "T", u, err), "v24 upgrade: runs", err);
+    std::string t, orig;
+    check(fs->read("/w_v31/main.asm", t) && t.find("EXEC_CSR WRITE_SP REG_X, len=2, ptr=0") != std::string::npos && t.find("[V31-AUTO U02]") != std::string::npos
+          && t.find("; unsaved line") != std::string::npos, "v24 upgrade: the copy of main.asm is converted and marked (from the unsaved buffer)", t);
+    check(fs->read("/w/main.asm", orig) && orig == mainV24, "v24 upgrade: the original file is untouched");
+    check(fs->exists("/w_v31/defs.inc") && fs->exists("/w_v31/a.scn") && fs->exists("/w_v31/p.acproj") && u.projectFile == "/w_v31/p.acproj", "v24 upgrade: the include, the scenario and the project file are copied");
+    check(u.assembles && u.errors == 0 && u.notWritten.empty(), "v24 upgrade: the copy assembles", u.diagnostics);
+    check(fs->read("/w_v31/V24_UPGRADE_REPORT.txt", t) && t.find("Assembling the upgraded project: OK") != std::string::npos && t.find("2 AUTO") != std::string::npos, "v24 upgrade: the report", t);
 }
 
 static void t_drafts() {
@@ -2596,6 +2623,7 @@ int main() {
     t_workspace();
     t_project_edit();
     t_drafts();
+    t_v24_upgrade();
     t_build();
     t_build_follows_params();
     t_fetch_default();
