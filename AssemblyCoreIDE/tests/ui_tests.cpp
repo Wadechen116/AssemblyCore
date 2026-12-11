@@ -54,6 +54,14 @@
 #include "asmcore/blocks.h"
 #include "asmcore/blocks_edit.h"
 #include "code_editor.h"
+#include "new_project_wizard.h"
+#include "welcome_page.h"
+#include "help_windows.h"
+#include <QPushButton>
+#include <QLabel>
+#include <QWizard>
+#include "help_windows.h"
+#include "welcome_page.h"
 #include "i18n.h"
 #include "editing.h"
 #include "hardware_designer.h"
@@ -169,6 +177,28 @@ private slots:
 
 class WindowTests : public QObject {
     Q_OBJECT
+    // ---- New Project wizard (IDE_PLAN A5) ----
+    // The two static helpers below take arguments, so Qt Test never runs them; if moc objects to static members under `private slots:`,
+    // move them next to waitBuild() above it.
+    // A small sample tree on the memory file system, named in the settings the way a user would point the IDE at another sample folder.
+    static void writeWizardSamples(Fixture& f) {
+        f.settings.set("paths.samples", "/samples");
+        f.fs->write("/samples/01_x/01_x.acproj", "name = 01_x\nsource = main.asm\n");
+        f.fs->write("/samples/01_x/README.md", "# T\n\nFirst para.\n");
+        f.fs->write("/samples/01_x/main.asm", ".main\nh: JMP h\n");
+        f.fs->write("/samples/01_x/out_x/junk.bin", "junk");
+        f.fs->write("/samples/01_x/a.bak", "old");
+    }
+    static QStringList wizardStarterIds(NewProjectWizard& w) {
+        QStringList ids;
+        auto* list = w.findChild<QTreeWidget*>("starterList");
+        if (!list) return ids;
+        for (QTreeWidgetItemIterator it(list); *it; ++it) {
+            const QString id = (*it)->data(0, Qt::UserRole).toString();
+            if (!id.isEmpty()) ids << id;
+        }
+        return ids;
+    }
     static bool waitBuild(Fixture& f, MainWindow& w) {
         w.flushBuildTimer();
         for (int i = 0; i < 600; i++) { QTest::qWait(10); if (f.ctx.snapshot && !f.build.busy() && f.ctx.snapshot->revision == f.ws.revision()) return true; }
@@ -216,6 +246,256 @@ private slots:
         f.ws.setText("/w/main.asm", ".main\nstart: FROBNICATE 1\nh: JMP h\n");
         QVERIFY(waitBuild(f, w));
         QVERIFY2(head->text().startsWith("Build failed") && verdict->text().startsWith("The build failed"), qPrintable(head->text() + " | " + verdict->text()));
+    }
+    void theNewProjectWizardMakesAProjectFromATemplate() {
+        Fixture f;
+        writeWizardSamples(f);
+        NewProjectWizard w(f.ctx, nullptr);
+        QCOMPARE(w.objectName(), QString("newProjectWizard"));
+        QVERIFY(w.findChild<QWizardPage*>("starterPage") && w.findChild<QWizardPage*>("namePage") && w.findChild<QWizardPage*>("summaryPage"));
+        const QStringList ids = wizardStarterIds(w);
+        QCOMPARE(ids, QStringList({"minimal", "peri_main", "events", "01_x"}));         // 3 templates, then the one sample
+        QVERIFY(!w.select("no_such_starter"));
+        QVERIFY(w.select("minimal"));
+        auto* desc = w.findChild<QLabel*>("starterDescription");
+        QVERIFY(desc && !desc->text().isEmpty());
+        w.restart();                                       // what show() does: page 1 becomes the current page
+        w.next();
+        QCOMPARE(w.currentPage()->objectName(), QString("namePage"));
+        QCOMPARE(w.findChild<QLineEdit*>("projectName")->text(), QString("minimal"));   // the default name: the template id
+        QVERIFY(w.findChild<QLineEdit*>("projectLocation")->text().isEmpty());           // no recent project: no guessed location
+        w.setNameAndLocation("p1", "/new");
+        QVERIFY(w.findChild<QLabel*>("projectFolderPreview")->text().contains("/new/p1"));
+        w.next();
+        QCOMPARE(w.currentPage()->objectName(), QString("summaryPage"));
+        const QString files = w.findChild<QPlainTextEdit*>("summaryFiles")->toPlainText();
+        QVERIFY2(files.contains("p1.acproj") && files.contains("main.asm"), qPrintable(files));
+        QVERIFY(!f.fs->exists("/new/p1/p1.acproj"));       // nothing is written before Finish
+        QCOMPARE(w.button(QWizard::FinishButton)->text(), QString("Create"));
+        w.accept();                                        // what the Finish button does: QWizard::done asks validateCurrentPage first
+        QCOMPARE(w.result(), (int)QDialog::Accepted);
+        QVERIFY(f.fs->exists("/new/p1/p1.acproj"));
+        QVERIFY(f.fs->exists("/new/p1/main.asm"));
+        QCOMPARE(w.createdProject(), QString("/new/p1/p1.acproj"));
+    }
+    void theNewProjectWizardCopiesASample() {
+        Fixture f;
+        writeWizardSamples(f);
+        f.settings.setList("recent.projects", {"/home/me/projects/old/old.acproj"});
+        NewProjectWizard w(f.ctx, nullptr, "01_x");       // preselected, as the Welcome page does
+        auto* list = w.findChild<QTreeWidget*>("starterList");
+        QVERIFY(list && list->currentItem() && list->currentItem()->data(0, Qt::UserRole).toString() == "01_x");
+        QCOMPARE(w.findChild<QLabel*>("starterDescription")->text(), QString("First para."));
+        w.restart();
+        w.next();
+        QCOMPARE(w.findChild<QLineEdit*>("projectName")->text(), QString("01_x"));
+        QCOMPARE(w.findChild<QLineEdit*>("projectLocation")->text(), QString("/home/me/projects"));   // beside the most recent project
+        w.setNameAndLocation("copy", "/new");
+        w.next();
+        QCOMPARE(w.currentPage()->objectName(), QString("summaryPage"));
+        w.accept();
+        QCOMPARE(w.result(), (int)QDialog::Accepted);
+        QCOMPARE(w.createdProject(), QString("/new/copy/01_x.acproj"));
+        QVERIFY(f.fs->exists("/new/copy/01_x.acproj") && f.fs->exists("/new/copy/main.asm"));
+        QVERIFY(!f.fs->exists("/new/copy/out_x/junk.bin") && !f.fs->exists("/new/copy/a.bak"));   // build output and backups stay behind
+        QVERIFY(f.fs->exists("/samples/01_x/out_x/junk.bin"));                                    // the sample itself is not changed
+    }
+    void theNewProjectWizardRefusesAFolderInUse() {
+        Fixture f;
+        writeWizardSamples(f);
+        f.fs->write("/w/nonempty/x", "taken");
+        NewProjectWizard w(f.ctx, nullptr);
+        QVERIFY(w.select("minimal"));
+        w.restart();
+        w.next();
+        auto* err = w.findChild<QLabel*>("planError");
+        QVERIFY(err && err->isHidden());
+        w.setNameAndLocation("nonempty", "/w");
+        w.next();
+        QCOMPARE(w.currentPage()->objectName(), QString("namePage"));      // stays on the page, the error shown on it (no message box)
+        QVERIFY(!err->isHidden() && !err->text().isEmpty());
+        QVERIFY(w.createdProject().isEmpty());
+        w.setNameAndLocation("fresh", "/w");                                   // changing the fields clears it, and the wizard goes on
+        QVERIFY(err->isHidden());
+        w.next();
+        QCOMPARE(w.currentPage()->objectName(), QString("summaryPage"));
+    }
+    void theNewProjectWizardWorksWithoutTheSamples() {
+        Fixture f;
+        f.settings.set("paths.samples", "/no_samples_here");
+        NewProjectWizard w(f.ctx, nullptr);
+        QCOMPARE(wizardStarterIds(w), QStringList({"minimal", "peri_main", "events"}));
+        auto* list = w.findChild<QTreeWidget*>("starterList");
+        QCOMPARE(list->topLevelItemCount(), 2);
+        QTreeWidgetItem* samples = list->topLevelItem(1);
+        QCOMPARE(samples->childCount(), 1);
+        QTreeWidgetItem* none = samples->child(0);
+        QVERIFY(!none->text(0).isEmpty() && !(none->flags() & Qt::ItemIsEnabled) && !(none->flags() & Qt::ItemIsSelectable));
+        QVERIFY(none->data(0, Qt::UserRole).toString().isEmpty());
+        w.restart();
+        QCOMPARE(list->currentItem()->data(0, Qt::UserRole).toString(), QString("minimal"));   // the first template, chosen for the user
+        w.next();
+        w.setNameAndLocation("t", "/new");
+        w.next();
+        w.accept();
+        QCOMPARE(w.createdProject(), QString("/new/t/t.acproj"));
+        QVERIFY(f.fs->exists("/new/t/main.asm"));
+    }
+    // ---- A5: Welcome page, instruction quick reference, keyboard shortcuts (needs welcome_page.h, help_windows.h)
+    void welcomePageListsRecentSamplesAndDocuments() {
+        Fixture f;
+        f.settings.setList("recent.projects", {"/r/a/a.acproj", "/r/b/b.acproj"});
+        f.fs->write("/samples/01_x/01_x.acproj", "name = 01_x\nsource = main.asm\n");
+        f.fs->write("/samples/01_x/main.asm", ".main\nh: JMP h\n");
+        f.fs->write("/samples/01_x/README.md", "# T\n\nFirst para.\n");
+        f.fs->write("/docs/ASM_SYNTAX.md", "# Assembly syntax\n");
+        f.settings.set("paths.samples", "/samples");
+        f.settings.set("paths.docs", "/docs");
+        QStringList calls;
+        WelcomeActions a;
+        a.newProject = [&] { calls << "new"; };
+        a.openProject = [&] { calls << "open"; };
+        a.openRecent = [&](const QString& p) { calls << "recent:" + p; };
+        a.fromSample = [&](const QString& id) { calls << "sample:" + id; };
+        a.openDocument = [&](const QString& p) { calls << "doc:" + p; };
+        std::unique_ptr<QWidget> page(makeWelcomePage(f.ctx, a));
+        QCOMPARE(page->objectName(), QString("welcomePage"));
+        // recent projects: newest first, activating opens that one
+        auto* recent = page->findChild<QListWidget*>("welcomeRecent");
+        QVERIFY(recent);
+        QCOMPARE(recent->count(), 2);
+        QCOMPARE(recent->item(0)->text(), QString("a.acproj"));
+        emit recent->itemActivated(recent->item(1));
+        QCOMPARE(calls.last(), QString("recent:/r/b/b.acproj"));
+        // samples: the sample with its description, activating starts the wizard with it
+        auto* samples = page->findChild<QListWidget*>("welcomeSamples");
+        QVERIFY(samples);
+        QListWidgetItem* s = nullptr;
+        for (int i = 0; i < samples->count(); i++) if (samples->item(i)->data(Qt::UserRole).toString() == "01_x") s = samples->item(i);
+        QVERIFY(s);
+        QVERIFY2(s->toolTip().contains("First para."), qPrintable(s->toolTip()));
+        emit samples->itemActivated(s);
+        QCOMPARE(calls.last(), QString("sample:01_x"));
+        // New / Open
+        page->findChild<QPushButton*>("welcomeNew")->click();
+        QCOMPARE(calls.last(), QString("new"));
+        page->findChild<QPushButton*>("welcomeOpen")->click();
+        QCOMPARE(calls.last(), QString("open"));
+        // documents: only those that exist
+        auto* docs = page->findChild<QWidget*>("welcomeDocs");
+        QVERIFY(docs);
+        QPushButton* syntax = nullptr;
+        for (QPushButton* b : docs->findChildren<QPushButton*>()) {
+            const QString p = b->property("docPath").toString();
+            QVERIFY2(!p.endsWith("V24_UPGRADE.md") && !p.endsWith("SPEC_V24_VS_V31.md") && !p.endsWith("QUICK_START.md"), qPrintable(p));
+            if (p == "/docs/ASM_SYNTAX.md") syntax = b;
+        }
+        QVERIFY(syntax);
+        syntax->click();
+        QCOMPARE(calls.last(), QString("doc:/docs/ASM_SYNTAX.md"));
+        // show at startup
+        auto* show = page->findChild<QCheckBox*>("welcomeShowAtStart");
+        QVERIFY(show && show->isChecked());
+        show->setChecked(false);
+        QVERIFY(!f.settings.getBool("welcome.show", true));
+    }
+    void welcomePageSaysWhatIsMissing() {
+        Fixture f;
+        f.settings.set("paths.samples", "/nowhere");
+        f.settings.set("paths.docs", "/nowhere");
+        f.settings.setBool("welcome.show", false);
+        std::unique_ptr<QWidget> page(makeWelcomePage(f.ctx, WelcomeActions()));
+        QVERIFY(!page->findChild<QListWidget*>("welcomeRecent"));
+        QVERIFY(!page->findChild<QListWidget*>("welcomeSamples"));
+        QString all;
+        for (QLabel* l : page->findChildren<QLabel*>()) all += l->text() + "\n";
+        QVERIFY2(all.contains("No recent projects yet"), qPrintable(all));
+        QVERIFY2(all.contains("sample projects were not found"), qPrintable(all));
+        QVERIFY(page->findChild<QWidget*>("welcomeDocs")->findChildren<QPushButton*>().isEmpty());
+        QVERIFY(!page->findChild<QCheckBox*>("welcomeShowAtStart")->isChecked());
+        page->findChild<QPushButton*>("welcomeNew")->click();     // no action set: nothing happens, no crash
+    }
+    void instructionReferenceFollowsTheLanguageTable() {
+        Fixture f;
+        QWidget host;
+        QWidget* w = makeInstructionReference(f.ctx, &host);
+        QCOMPARE(w->objectName(), QString("instructionReference"));
+        QVERIFY(w->isWindow() && w->testAttribute(Qt::WA_DeleteOnClose));
+        auto* tree = w->findChild<QTreeWidget*>("refTree");
+        QVERIFY(tree && tree->topLevelItemCount() > 1 && tree->topLevelItem(0)->childCount() > 0);
+        QVERIFY(!tree->findItems("MOV", Qt::MatchExactly | Qt::MatchRecursive, 0).isEmpty());
+        QVERIFY(!tree->findItems("EXEC_CSR", Qt::MatchExactly | Qt::MatchRecursive, 0).isEmpty());
+        auto visible = [](QTreeWidgetItem* it) { for (; it; it = it->parent()) if (it->isHidden()) return false; return true; };
+        w->findChild<QLineEdit*>("refFilter")->setText("write_sp");                // case does not matter
+        int shown = 0;
+        bool aluShown = false;
+        for (QTreeWidgetItemIterator i(tree); *i; ++i) {
+            QTreeWidgetItem* it = *i;
+            if (!it->parent() || !visible(it)) continue;
+            shown++;
+            bool mentions = false;
+            for (int c = 0; c < tree->columnCount(); c++) mentions = mentions || it->text(c).contains("WRITE_SP");
+            QVERIFY2(mentions, qPrintable(it->text(0)));
+            if (it->text(0) == "ALU" || it->text(0) == "ADD") aluShown = true;
+        }
+        QVERIFY(shown >= 1);
+        QVERIFY(!aluShown);
+        for (int i = 0; i < tree->topLevelItemCount(); i++) {                       // no empty group stays
+            QTreeWidgetItem* g = tree->topLevelItem(i);
+            if (g->isHidden()) continue;
+            bool any = false;
+            for (int j = 0; j < g->childCount(); j++) any = any || !g->child(j)->isHidden();
+            QVERIFY2(any, qPrintable(g->text(0)));
+        }
+        w->findChild<QLineEdit*>("refFilter")->clear();
+        QVERIFY(visible(tree->findItems("MOV", Qt::MatchExactly | Qt::MatchRecursive, 0).first()));
+    }
+    void shortcutTableListsTheActionsWithShortcuts() {
+        QWidget host;
+        auto* menu = new QMenu("&File", &host);
+        auto* open = new QAction("&Open...", menu);
+        open->setShortcut(QKeySequence("Ctrl+O"));
+        menu->addAction(open);
+        menu->addAction(new QAction("&Close", menu));                             // no shortcut: not listed
+        QWidget* w = makeShortcutTable(&host, &host);
+        QCOMPARE(w->objectName(), QString("shortcutTable"));
+        QVERIFY(w->isWindow() && w->testAttribute(Qt::WA_DeleteOnClose));
+        auto* list = w->findChild<QTreeWidget*>("shortcutList");
+        QVERIFY(list);
+        QCOMPARE(list->topLevelItemCount(), 1);
+        QTreeWidgetItem* r = list->topLevelItem(0);
+        QCOMPARE(r->text(0), QString("File"));
+        QCOMPARE(r->text(1), QString("Open"));
+        QCOMPARE(r->text(2), QKeySequence("Ctrl+O").toString(QKeySequence::NativeText));
+    }
+    void theMainWindowShowsTheWelcomePageAndHelp() {
+        Fixture f;
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        for (const char* n : {"welcomeAction", "instructionReferenceAction", "shortcutTableAction", "specDiffAction", "upgradeDocAction", "docsFolderAction"})
+            QVERIFY2(w.findChild<QAction*>(n), n);
+        w.showWelcomePage();
+        QVERIFY(w.welcomePage() && w.currentEditor() == nullptr);
+        w.showWelcomePage();                                                  // shown once, brought to the front
+        QVERIFY(w.welcomePage());
+        // opening a project closes the Welcome page (a tab that is no document) without asking anything
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(!w.welcomePage());
+        // closing the project brings it back (welcome.show defaults to true); not when it is switched off
+        w.endProject();
+        QVERIFY(w.welcomePage());
+        f.settings.setBool("welcome.show", false);
+        QVERIFY(w.openProject("/w/p.acproj"));
+        w.endProject();
+        QVERIFY(!w.welcomePage());
+        // Help windows open once each
+        w.findChild<QAction*>("instructionReferenceAction")->trigger();
+        w.findChild<QAction*>("instructionReferenceAction")->trigger();
+        w.findChild<QAction*>("shortcutTableAction")->trigger();
+        QCOMPARE((int)w.findChildren<QWidget*>("instructionReference").size(), 1);
+        QVERIFY(w.findChild<QWidget*>("shortcutTable"));
     }
     void upgradesAProjectFromSpecV24() {
         Fixture f;
@@ -647,7 +927,8 @@ private slots:
         QVERIFY(w.windowTitle().startsWith("p - "));
         closeAct->trigger();
         QVERIFY(!f.ws.hasProject());
-        QCOMPARE(w.tabs()->count(), 0);
+        QCOMPARE(w.tabs()->count(), 1);                                       // only the Welcome page (A5: shown after closing a project)
+        QVERIFY(w.welcomePage() && w.tabs()->widget(0) == w.welcomePage());
         QCOMPARE(w.windowTitle(), QString("AssemblyCoreIDE"));
         QVERIFY(!closeAct->isEnabled());
         QVERIFY(f.ws.openPaths().empty());
@@ -1013,7 +1294,8 @@ private slots:
         QVERIFY(w.currentDesigner());
         w.endProject();
         QVERIFY(!f.ws.hasProject());
-        QCOMPARE(w.tabs()->count(), 0);
+        QCOMPARE(w.tabs()->count(), 1);                                       // only the Welcome page (A5: shown after closing a project)
+        QVERIFY(w.welcomePage() && w.tabs()->widget(0) == w.welcomePage());
         QVERIFY(w.openProject("/w/p.acproj"));
         bool designer = false;
         for (int i = 0; i < w.tabs()->count(); i++) if (qobject_cast<HardwareDesigner*>(w.tabs()->widget(i))) designer = true;
@@ -1455,6 +1737,8 @@ private slots:
         QStringList seen;
         std::vector<quint64> instrs;
         for (int c = 1; c <= 6; c++) {
+            // the button is enabled again only after the previous step's state reached the UI: a click before that is ignored
+            QVERIFY(r.until([&] { return stepBtn->isEnabled(); }));
             stepBtn->click();
             QVERIFY(r.until([&] { const ViewPtr v = r.f.dbg.session().view(); return v && v->cycle == (asmcore::sim::Cycle)c && !r.f.dbg.running(); }));
             QVERIFY(r.until([&] { return !current().isEmpty(); }));
@@ -6559,6 +6843,14 @@ int runAll(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
+#ifdef Q_OS_WIN
+    // The offscreen platform on Windows finds no fonts by itself: every text is drawn as boxes, widths change and the layout tests fail (seen
+    // 2026-12-11: 5 failures). Point it at the system fonts unless the caller chose a folder.
+    if (qgetenv("QT_QPA_PLATFORM").startsWith("offscreen") && qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR")) {
+        const QByteArray windir = qgetenv("WINDIR");
+        qputenv("QT_QPA_FONTDIR", (windir.isEmpty() ? QByteArray("C:\\Windows") : windir) + "\\Fonts");
+    }
+#endif
     QApplication app(argc, argv);
     return runAll(argc, argv);
 }

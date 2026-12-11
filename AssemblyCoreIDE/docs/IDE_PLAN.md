@@ -30,8 +30,8 @@ CMake 與 QMake 都能建置、低耦合高彈性、**不做**寫入板子（F4�
 | A5 | 未存檔緩衝區直接建置 | ✅ | 當機復原 ✅（2026-12-11）：未存檔的檔案每 30 秒存草稿到 `<專案資料夾>/.acide/drafts/`（設定 `recovery.draftSeconds`，0 = 關閉；不放使用者設定資料夾，它在系統磁碟）；建立專案時就建好這個資料夾，舊專案在第一次存草稿時才建。存檔或正常關閉（存檔或選擇不存）會刪掉草稿；開專案時還有草稿就是上次沒正常關閉，列出讓人勾選復原（復原後仍是未存檔）或捨棄，存草稿之後硬碟上又被改過的檔案預設不勾。程式 `services/drafts.*`、`MainWindow::offerDrafts` |
 | B1 | 專案檔 `.acproj` | ✅ | 解析／序列化往返、未知鍵保留、行號錯誤 |
 | B2 | 專案樹 | ✅ | 檢視、開啟、未存檔標記；右鍵選單（2026-12-11，A4）：新增檔案、加入現有檔案、從專案移除（不刪檔）、重新命名（硬碟、專案、開啟的分頁一起改；仍引用舊檔名的 `.include` 列在「輸出」，不自動改）、原始碼上移／下移與拖曳（組譯順序）、硬體描述／模擬器參數／profile／環境的設定與更換、複製路徑、開啟所在資料夾。積木產生的原始碼不能改名或移除；積木檔不能在 IDE 內改名。不做：搬到其他資料夾、刪除檔案。程式在 `ui/project_panel.cpp`、`services/project_edit.*`、`Workspace::renameFile` |
-| B3 | 新增專案範本 | 🟡 | 一個範本（零警告）；範例專案挑選尚未 |
-| B4 | 最近專案、工作階段還原 | ✅ | 歡迎頁 ⬜ |
+| B3 | 新增專案範本 | ✅ | 新專案精靈（2026-12-11，A5）：3 個範本（最小程式、Peri 讀取＋Main 使用、硬體事件，皆零警告）或複製範例專案（不含建置輸出、`.bak`；`include_dir = ../common` 的共用資料夾一併複製並改寫，副本可獨立建置）；歡迎頁；說明選單的指令速查（F1）、快捷鍵表、v24／v31 文件。程式 `services/new_project.*`、`ui/new_project_wizard.*`、`ui/welcome_page.*`、`ui/help_windows.*`、`ui/resource_dirs.*` |
+| B4 | 最近專案、工作階段還原 | ✅ | 歡迎頁（最近專案、範例、文件）已在 2026-12-11 完成（A5，見 B3） |
 | B4a | File → Close Project（Ctrl+Shift+W） | ✅ | 先問未存檔內容（可取消）、存工作階段、停止除錯、關閉分頁；之後再開同一專案會還原；沒有專案時停用 |
 | B5 | 外部變更偵測、CRLF／BOM 保留 | ✅ | 編碼選擇 UI ⬜ |
 | B6 | `.inc` 被誰含入的專案層檢查 | ⬜ | |
@@ -133,7 +133,7 @@ CMake 與 QMake 都能建置、低耦合高彈性、**不做**寫入板子（F4�
 |---|---|---|
 | Linux（WSL Ubuntu） | GCC 13、Qt 6.5.3；CMake **與** QMake | CMake：`ctest` 19/19 通過（2026-11-23）。QMake：檔案清單與 CMake 一致（檢查腳本通過），近期未實際用 QMake 重建 |
 | Windows | MinGW 11.2、Qt 6.5.3 MinGW 版、CMake | 2026-10-19 全部通過，之後未再驗證；GUI 測試需 `ACIDE_TEST_OUT=<目錄>` 才讀得到結果（GUI 子系統無主控台） |
-| Windows（MSVC 2026） | Visual Studio Community 2026（工具集 14.51），Qt 6.5.3 `msvc2019_64`，CMake＋Ninja | 零警告，核心與服務層測試通過（2026-11-19）；UI 測試自 2026-11-18 起未重跑；需 `ui/msvc_stdext_compat.h`（見下）；發佈資料夾在 `dist/msvc2026/` |
+| Windows（MSVC 2026） | Visual Studio Community 2026（工具集 14.51），Qt 6.5.3 `msvc2019_64`，CMake＋Ninja | 零警告，核心與服務層測試通過；UI 測試 offscreen 168 項通過（2026-12-11；offscreen 需要系統字型，測試程式在 Windows 會自動指到 `%WINDIR%\Fonts`，見 PROJECT_STATUS 第 5 節）；需 `ui/msvc_stdext_compat.h`（見下）；發佈資料夾在 `dist/msvc2026/` |
 | macOS | — | **尚未驗證**（此環境沒有 macOS）；程式碼未使用平台 API，檔案存取用 `std::filesystem`，預期只需 Qt 6 與 CMake／qmake |
 
 ### MSVC 2026 的注意事項

@@ -78,12 +78,28 @@ bool RealFileSystem::remove(const std::string& path) {
     return !fsys::exists(toPath(path), ec);
 }
 
+bool RealFileSystem::isDir(const std::string& path) {
+    std::error_code ec;
+    return fsys::is_directory(toPath(path), ec);
+}
+
 bool MemoryFileSystem::makeDir(const std::string& dir) {
     std::lock_guard<std::mutex> l(m_);
     std::string d = dir;
     while (!d.empty() && d.back() == '/') d.pop_back();
     for (size_t i = 1; i <= d.size(); i++) if (i == d.size() || d[i] == '/') dirs_.insert(d.substr(0, i));
     return true;
+}
+
+// A directory is one made with makeDir, or the folder of some file (write() makes no entry for the folders of a path).
+bool MemoryFileSystem::isDir(const std::string& path) {
+    std::lock_guard<std::mutex> l(m_);
+    std::string d = path;
+    while (d.size() > 1 && d.back() == '/') d.pop_back();
+    if (dirs_.count(d)) return true;
+    std::string prefix = d + "/";
+    auto it = files_.lower_bound(prefix);
+    return it != files_.end() && it->first.compare(0, prefix.size(), prefix) == 0;
 }
 
 bool MemoryFileSystem::remove(const std::string& path) {

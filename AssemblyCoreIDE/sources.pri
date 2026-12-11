@@ -11,6 +11,7 @@ SERVICE_SOURCES = \
     $$IDE_DIR/services/project_edit.cpp \
     $$IDE_DIR/services/drafts.cpp \
     $$IDE_DIR/services/v24_upgrade.cpp \
+    $$IDE_DIR/services/new_project.cpp \
     $$IDE_DIR/services/build.cpp \
     $$IDE_DIR/services/settings.cpp \
     $$IDE_DIR/services/editing.cpp \
@@ -46,6 +47,10 @@ UI_SOURCES = \
     $$IDE_DIR/ui/debug_panels.cpp \
     $$IDE_DIR/ui/build_summary_panel.cpp \
     $$IDE_DIR/ui/project_panel.cpp \
+    $$IDE_DIR/ui/resource_dirs.cpp \
+    $$IDE_DIR/ui/new_project_wizard.cpp \
+    $$IDE_DIR/ui/welcome_page.cpp \
+    $$IDE_DIR/ui/help_windows.cpp \
     $$IDE_DIR/ui/templates.cpp \
     $$IDE_DIR/ui/find_bar.cpp \
     $$IDE_DIR/ui/main_window.cpp \

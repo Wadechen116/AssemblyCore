@@ -37,6 +37,12 @@ public:
 
     bool openProject(const QString& file);
     bool newProject(const QString& file);
+    // File > New Project... (A5): the wizard; `preselect` = a template or sample id to select. True when a project was made and opened.
+    bool showNewProjectWizard(const QString& preselect = QString());
+    // The Welcome page tab (A5): shown (or brought to the front) on request, at start without a project (setting welcome.show), and after
+    // closing a project.
+    void showWelcomePage();
+    QWidget* welcomePage() const;
     // Tools > Upgrade from Spec v24 (A9): the project converted into `dir` (another folder); "" asks for the folder. Quiet (tests): no dialogs,
     // the result is logged and `openAfter` decides whether the upgraded copy is opened.
     bool upgradeFromV24(const QString& dir = QString(), bool openAfter = false);
@@ -125,6 +131,7 @@ private:
     QTimer draftTimer_;                                    // writes the drafts of unsaved files (recovery.draftSeconds, 0 = off)
     std::function<std::vector<bool>(const std::vector<Draft>&)> draftChooser_;
     void offerDrafts();
+    void openHelpDocument(const QString& name);          // a file of the docs folder ("" = the folder) with the system's viewer
     QLabel *buildLabel_, *caretLabel_;
     QMap<QString, QDockWidget*> docks_;
     QMenu* recentMenu_ = nullptr;

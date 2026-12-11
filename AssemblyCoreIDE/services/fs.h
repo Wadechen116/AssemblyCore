@@ -23,6 +23,8 @@ public:
     virtual bool makeDir(const std::string& dir) = 0;
     // Delete a file (not a directory). true when it is gone afterwards (also when it was not there).
     virtual bool remove(const std::string& path) = 0;
+    // true when `path` is a directory (false for a file and for nothing there).
+    virtual bool isDir(const std::string& path) = 0;
 };
 
 class RealFileSystem : public IFileSystem {
@@ -35,6 +37,7 @@ public:
     bool rename(const std::string& from, const std::string& to) override;
     bool makeDir(const std::string& dir) override;
     bool remove(const std::string& path) override;
+    bool isDir(const std::string& path) override;
 };
 
 class MemoryFileSystem : public IFileSystem {
@@ -47,6 +50,7 @@ public:
     bool rename(const std::string& from, const std::string& to) override;
     bool makeDir(const std::string& dir) override;
     bool remove(const std::string& path) override;
+    bool isDir(const std::string& path) override;
 private:
     std::set<std::string> dirs_;
     std::mutex m_;

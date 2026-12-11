@@ -39,6 +39,7 @@ int main(int argc, char** argv) {
         AppShell shell(ctx, panels);
         shell.show();
         if (argc > 1 && shell.window()) shell.window()->openProject(QString::fromLocal8Bit(argv[1]));
+        if (shell.window() && !workspace.hasProject() && settings.getBool("welcome.show", true)) shell.window()->showWelcomePage();   // A5
         rc = app.exec();
     }
     settings.save(*fs, settingsPath);

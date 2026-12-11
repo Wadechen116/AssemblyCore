@@ -6,6 +6,7 @@ set(ACIDE_SERVICE_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/services/project_edit.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/drafts.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/v24_upgrade.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/services/new_project.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/build.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/settings.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/editing.cpp
@@ -42,6 +43,10 @@ set(ACIDE_UI_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/ui/debug_panels.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/build_summary_panel.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/project_panel.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/ui/resource_dirs.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/ui/new_project_wizard.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/ui/welcome_page.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/ui/help_windows.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/templates.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/find_bar.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/main_window.cpp
