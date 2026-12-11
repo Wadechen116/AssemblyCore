@@ -65,6 +65,33 @@ bool RealFileSystem::rename(const std::string& from, const std::string& to) {
     return !ec;
 }
 
+bool RealFileSystem::makeDir(const std::string& dir) {
+    std::error_code ec;
+    fsys::create_directories(toPath(dir), ec);
+    return fsys::is_directory(toPath(dir), ec);
+}
+
+bool RealFileSystem::remove(const std::string& path) {
+    std::error_code ec;
+    if (fsys::is_directory(toPath(path), ec)) return false;
+    fsys::remove(toPath(path), ec);
+    return !fsys::exists(toPath(path), ec);
+}
+
+bool MemoryFileSystem::makeDir(const std::string& dir) {
+    std::lock_guard<std::mutex> l(m_);
+    std::string d = dir;
+    while (!d.empty() && d.back() == '/') d.pop_back();
+    for (size_t i = 1; i <= d.size(); i++) if (i == d.size() || d[i] == '/') dirs_.insert(d.substr(0, i));
+    return true;
+}
+
+bool MemoryFileSystem::remove(const std::string& path) {
+    std::lock_guard<std::mutex> l(m_);
+    files_.erase(path);
+    return true;
+}
+
 bool MemoryFileSystem::rename(const std::string& from, const std::string& to) {
     std::lock_guard<std::mutex> l(m_);
     auto it = files_.find(from);
@@ -81,7 +108,7 @@ bool MemoryFileSystem::write(const std::string& path, const std::string& text) {
 }
 bool MemoryFileSystem::exists(const std::string& path) {
     std::lock_guard<std::mutex> l(m_);
-    return files_.count(path) != 0;
+    return files_.count(path) != 0 || dirs_.count(path) != 0;
 }
 std::vector<std::string> MemoryFileSystem::list(const std::string& dir) {
     std::lock_guard<std::mutex> l(m_);

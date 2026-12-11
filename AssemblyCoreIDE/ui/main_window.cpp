@@ -1,6 +1,12 @@
 #include "main_window.h"
 
 #include <algorithm>
+#include <ctime>
+#include <set>
+#include <QDateTime>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QTreeWidget>
 
 #include <QTabBar>
 #include <QAction>
@@ -101,6 +107,15 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
     buildTimer_.setSingleShot(true);
     buildTimer_.setInterval(ctx.settings.getInt("build.debounceMs", 300));
     connect(&buildTimer_, &QTimer::timeout, this, [this] { flushTabs(); ctx_.build.request(ctx_.workspace.snapshot()); buildLabel_->setText(tr("Building...")); });
+    if (const int s = ctx.settings.getInt("recovery.draftSeconds", 30); s > 0) {
+        draftTimer_.setInterval(s * 1000);
+        connect(&draftTimer_, &QTimer::timeout, this, [this] { saveDraftsNow(); });
+        draftTimer_.start();
+    }
+    conns_.add(ctx.workspace.documentChanged, [this](const std::string& path) {          // saved (or changed back): its draft is not needed
+        const Document* d = ctx_.workspace.find(path);
+        if (d && !d->dirty) removeDraft(ctx_.workspace, path);
+    });
 
     createActions();
     createPanels(panels);
@@ -742,8 +757,79 @@ bool MainWindow::maybeSaveAll() {
     return true;
 }
 
+void MainWindow::saveDraftsNow() {
+    if (!ctx_.workspace.hasProject()) return;
+    flushTabs();                                                            // the designers' and block editors' text into the workspace
+    std::set<std::string> skip;
+    for (const auto& kv : generatedFiles(ctx_.workspace)) skip.insert(kv.first);   // made again from the blocks
+    saveDrafts(ctx_.workspace, std::time(nullptr), skip);
+}
+
+void MainWindow::offerDrafts() {
+    const std::vector<Draft> drafts = pendingDrafts(ctx_.workspace);
+    if (drafts.empty()) return;
+    std::vector<bool> pick;
+    if (draftChooser_) {
+        pick = draftChooser_(drafts);
+    } else {
+        QDialog dlg(this);
+        dlg.setObjectName("recoverDialog");
+        dlg.setWindowTitle(tr("Recover unsaved changes"));
+        auto* lay = new QVBoxLayout(&dlg);
+        auto* text = new QLabel(tr("The IDE did not close normally last time. These files had changes that were not saved. "
+                                   "Checked files get their unsaved text back (still unsaved: look at it, then save); the others are discarded."));
+        text->setWordWrap(true);
+        lay->addWidget(text);
+        auto* list = new QTreeWidget;
+        list->setObjectName("recoverList");
+        list->setRootIsDecorated(false);
+        list->setHeaderLabels({tr("File"), tr("Draft saved"), tr("Note")});
+        for (const Draft& d : drafts) {
+            auto* it = new QTreeWidgetItem(list);
+            it->setText(0, fromStd(relativeTo(ctx_.workspace.project().baseDir(), d.file)));
+            it->setText(1, QDateTime::fromSecsSinceEpoch(d.savedAt).toString("yyyy-MM-dd HH:mm:ss"));
+            if (d.fileChanged) it->setText(2, tr("The file changed on disk after this draft: restoring replaces that newer text in the editor"));
+            it->setCheckState(0, d.fileChanged ? Qt::Unchecked : Qt::Checked);
+        }
+        list->resizeColumnToContents(0);
+        list->resizeColumnToContents(1);
+        lay->addWidget(list);
+        auto* box = new QDialogButtonBox;
+        QPushButton* restore = box->addButton(tr("Restore Checked"), QDialogButtonBox::AcceptRole);
+        QPushButton* discard = box->addButton(tr("Discard All"), QDialogButtonBox::DestructiveRole);
+        restore->setDefault(true);
+        bool discardAll = false;
+        connect(restore, &QPushButton::clicked, &dlg, &QDialog::accept);
+        connect(discard, &QPushButton::clicked, &dlg, [&] {
+            if (QMessageBox::question(&dlg, tr("Recover unsaved changes"), tr("Discard every draft? Their unsaved changes are lost."),
+                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+            discardAll = true;
+            dlg.accept();
+        });
+        lay->addWidget(box);
+        dlg.resize(760, 320);
+        dlg.exec();                                                         // closing the window = Restore Checked: nothing is lost that way
+        for (int i = 0; i < list->topLevelItemCount(); i++) pick.push_back(!discardAll && list->topLevelItem(i)->checkState(0) == Qt::Checked);
+    }
+    int restored = 0;
+    for (size_t i = 0; i < drafts.size(); i++) {
+        if (i < pick.size() && pick[i]) {
+            restoreDraft(ctx_.workspace, drafts[i]);
+            openFile(drafts[i].file);
+            restored++;
+            ctx_.log.fire(tr("Restored the unsaved changes of %1 (draft of %2); save it to keep them")
+                              .arg(fromStd(drafts[i].file), QDateTime::fromSecsSinceEpoch(drafts[i].savedAt).toString("yyyy-MM-dd HH:mm:ss")));
+        } else {
+            ctx_.workspace.fileSystem()->remove(drafts[i].draftPath);
+            ctx_.log.fire(tr("Discarded the draft of %1").arg(fromStd(drafts[i].file)));
+        }
+    }
+    if (restored) updateTitle();
+}
+
 bool MainWindow::closeProject() {
     if (!maybeSaveAll()) return false;
+    if (ctx_.workspace.hasProject()) clearDrafts(ctx_.workspace);         // closed normally: saved or discarded on purpose
     ctx_.debugger.saveBreakpoints();
     ctx_.debugger.stop();
     while (tabs_->count()) {
@@ -794,6 +880,7 @@ bool MainWindow::openProject(const QString& file) {
     refreshReadiness(nullptr);
     ctx_.debugger.loadBreakpoints();
     restoreSession();
+    offerDrafts();                                                          // what a crash left behind
     if (tabs_->count() == 0 && !ctx_.workspace.project().sources.empty()) openFile(ctx_.workspace.project().absolute(ctx_.workspace.project().sources[0]));
     ctx_.log.fire(tr("Opened project %1").arg(fromStd(path)));
     // the project may name the burned image its debugging fetches from (debug_eeprom); otherwise the build's
@@ -825,6 +912,7 @@ bool MainWindow::newProject(const QString& file) {
     }
     ctx_.workspace.projectEdited();
     if (!ctx_.workspace.saveProject(err)) { warn(tr("New project"), fromStd(err)); return false; }
+    if (!ensureDraftDir(ctx_.workspace)) ctx_.log.fire(tr("The draft folder %1 could not be made: unsaved changes are not kept for crash recovery until it can").arg(fromStd(draftDir(ctx_.workspace.project()))));
     ctx_.settings.pushRecent("recent.projects", path);
     updateRecentMenu();
     ctx_.snapshot.reset();

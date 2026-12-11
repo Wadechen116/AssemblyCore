@@ -217,6 +217,61 @@ private slots:
         QVERIFY(waitBuild(f, w));
         QVERIFY2(head->text().startsWith("Build failed") && verdict->text().startsWith("The build failed"), qPrintable(head->text() + " | " + verdict->text()));
     }
+    void draftsBringBackUnsavedWorkAfterACrash() {
+        Fixture f;
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        std::vector<Draft> offered;
+        std::vector<bool> answer;
+        w.setDraftChooser([&](const std::vector<Draft>& d) { offered = d; return answer; });
+        // a new project gets its draft folder at once
+        QVERIFY(w.newProject("/n/q.acproj"));
+        QVERIFY(f.fs->exists("/n/.acide/drafts"));
+        // the timer's work: an unsaved file gets a draft, saving it removes the draft
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(w.openFile("/w/main.asm"));
+        f.ws.setText("/w/main.asm", "; edited\n");
+        w.saveDraftsNow();
+        QVERIFY(f.fs->exists("/w/.acide/drafts/main.asm.draft"));
+        std::string err;
+        QVERIFY(f.ws.save("/w/main.asm", err));
+        QVERIFY(!f.fs->exists("/w/.acide/drafts/main.asm.draft"));
+        // a normal close removes the drafts (the quiet answer to "save all?" is Discard)
+        f.ws.setText("/w/main.asm", "; edited again\n");
+        w.saveDraftsNow();
+        QVERIFY(f.fs->exists("/w/.acide/drafts/main.asm.draft"));
+        w.endProject();
+        QVERIFY(f.fs->list("/w/.acide/drafts").empty());
+        // what a crash leaves: drafts for main.asm (open again from the session) and for a file changed on disk since
+        f.fs->write("/w/other.asm", "other new\n");
+        f.fs->write("/w/.acide/drafts/main.asm.draft", formatDraft("main.asm", 1700000000, f.fs->modified("/w/main.asm"), "; from the crash\n"));
+        f.fs->write("/w/.acide/drafts/other.asm.draft", formatDraft("other.asm", 1700000000, 1, "other draft\n"));
+        answer = {true, true};
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QCOMPARE((int)offered.size(), 2);
+        int changed = 0;
+        for (const Draft& d : offered) changed += d.fileChanged;
+        QCOMPARE(changed, 1);
+        const Document* m = f.ws.find("/w/main.asm");
+        QVERIFY(m && m->dirty && m->text == "; from the crash\n");
+        QVERIFY(w.currentEditor() != nullptr);
+        std::string disk;
+        QVERIFY(f.fs->read("/w/main.asm", disk) && disk.find("from the crash") == std::string::npos);    // restored as unsaved, the file untouched
+        QVERIFY(!f.fs->exists("/w/.acide/drafts/main.asm.draft") && !f.fs->exists("/w/.acide/drafts/other.asm.draft"));
+        // the restored text keeps a draft while it stays unsaved; refusing a draft deletes it
+        w.saveDraftsNow();
+        QVERIFY(f.fs->exists("/w/.acide/drafts/main.asm.draft"));
+        w.endProject();
+        f.fs->write("/w/.acide/drafts/main.asm.draft", formatDraft("main.asm", 1700000000, f.fs->modified("/w/main.asm"), "; refused\n"));
+        answer = {false};
+        offered.clear();
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QCOMPARE((int)offered.size(), 1);
+        QVERIFY(!f.ws.find("/w/main.asm") || f.ws.find("/w/main.asm")->text.find("refused") == std::string::npos);
+        QVERIFY(f.fs->list("/w/.acide/drafts").empty());
+    }
     void theProjectTreeEditsTheProject() {
         Fixture f;
         PanelRegistry panels;

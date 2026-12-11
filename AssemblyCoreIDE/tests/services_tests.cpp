@@ -10,6 +10,7 @@
 #include "artifacts.h"
 #include "block_link.h"
 #include "project_edit.h"
+#include "drafts.h"
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -74,6 +75,8 @@ static void t_realfs() {
     fs.write(dir + "/sub/dir/b.txt", "b");
     check(fs.rename(f, dir + "/sub/dir/c.txt") && !fs.exists(f) && fs.read(dir + "/sub/dir/c.txt", back) && back.size() == 3, "rename");
     check(!fs.rename(dir + "/sub/dir/c.txt", dir + "/sub/dir/b.txt") && !fs.rename(dir + "/none", dir + "/x"), "rename refuses an existing target and a missing file");
+    check(fs.makeDir(dir + "/m/n") && fs.exists(dir + "/m/n") && fs.makeDir(dir + "/m/n"), "makeDir (also when it is there)");
+    check(fs.remove(dir + "/sub/dir/c.txt") && !fs.exists(dir + "/sub/dir/c.txt") && fs.remove(dir + "/none") && !fs.remove(dir + "/m"), "remove: a file, a missing one; not a folder");
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
 }
@@ -110,6 +113,73 @@ static std::shared_ptr<MemoryFileSystem> demoFs() {
     fs->write("/w/main.asm", ".include \"defs.inc\"\n.main\nstart: EXEC_CSR WRITE8 CTRL, 1\nh: JMP h\n");
     fs->write("/w/inc/defs.inc", ".csr CTRL = 0x120\n");
     return fs;
+}
+
+static void t_drafts() {
+    std::printf("\nDrafts (crash recovery)\n");
+    // the file format round-trips, text kept exactly (also a header-looking first line and no final newline)
+    {
+        std::string rel, text;
+        long long at = 0, base = 0;
+        check(parseDraft(formatDraft("src/a b.asm", 1700000000, 42, "#---\nx"), rel, at, base, text) && rel == "src/a b.asm" && at == 1700000000 && base == 42 && text == "#---\nx", "drafts 1");
+        check(!parseDraft("hello", rel, at, base, text) && !parseDraft("#acide-draft 1\n#file=a\n", rel, at, base, text), "drafts 2");
+    }
+    auto fs = std::make_shared<MemoryFileSystem>();
+    fs->write("/w/p.acproj", "name = p\nsource = main.asm\nsource = sub/util.asm\n");
+    fs->write("/w/main.asm", "main\n");
+    fs->write("/w/sub/util.asm", "util\n");
+    fs->write("/elsewhere/x.asm", "x\n");
+    Workspace ws(fs);
+    std::vector<std::string> errs;
+    check(ws.openProject("/w/p.acproj", errs), "drafts 3");
+    check(draftDir(ws.project()) == "/w/.acide/drafts" && !fs->exists("/w/.acide/drafts"), "drafts 4");
+    check(saveDrafts(ws, 100) == 0 && !fs->exists("/w/.acide/drafts"), "drafts 5");                 // nothing unsaved: an older project gets no folder
+    check(ensureDraftDir(ws) && fs->exists("/w/.acide/drafts"), "drafts 6");
+    // unsaved buffers get drafts (not files outside the project, not skipped ones); unchanged ones are not written again
+    ws.setText("/w/main.asm", "main 2\n");
+    ws.setText("/w/sub/util.asm", "util 2\n");
+    ws.setText("/elsewhere/x.asm", "x 2\n");
+    check(saveDrafts(ws, 100, {"/w/sub/util.asm"}) == 1, "drafts 7");
+    check(saveDrafts(ws, 110) == 1, "drafts 8");                                                     // util now; main unchanged
+    check(fs->list("/w/.acide/drafts").size() == 2 && fs->exists("/w/.acide/drafts/sub%2Futil.asm.draft"), "drafts 9");
+    check(saveDrafts(ws, 120) == 0, "drafts 10");
+    ws.setText("/w/main.asm", "main 3\n");
+    check(saveDrafts(ws, 130) == 1, "drafts 11");
+    // what a crash leaves: a fresh workspace finds both drafts
+    {
+        Workspace ws2(fs);
+        check(ws2.openProject("/w/p.acproj", errs), "drafts 12");
+        std::vector<Draft> v = pendingDrafts(ws2);
+        check(v.size() == 2, "drafts 13");
+        const Draft* m = nullptr;
+        for (const Draft& d : v) if (d.file == "/w/main.asm") m = &d;
+        check(m && m->text == "main 3\n" && m->savedAt == 130 && !m->fileChanged, "drafts 14");
+        // the file changed on disk after the draft was taken: flagged
+        fs->write("/w/sub/util.asm", "util edited elsewhere\n");
+        for (const Draft& d : pendingDrafts(ws2)) if (d.file == "/w/sub/util.asm") check(d.fileChanged, "drafts 15");
+        // restoring puts the text back as unsaved and deletes that draft
+        restoreDraft(ws2, *m);
+        const Document* doc = ws2.find("/w/main.asm");
+        check(doc && doc->dirty && doc->text == "main 3\n" && pendingDrafts(ws2).size() == 1, "drafts 16");
+        std::string disk;
+        check(fs->read("/w/main.asm", disk) && disk == "main\n", "drafts 17");                        // the file itself untouched until saved
+    }
+    // saving drops the draft at the next save of drafts; a draft equal to the file is dropped when listed
+    std::string err;
+    check(ws.save("/w/main.asm", err), "drafts 18");
+    fs->write("/w/.acide/drafts/main.asm.draft", formatDraft("main.asm", 1, 0, "main 3\n"));
+    check(pendingDrafts(ws).size() == 1 && !fs->exists("/w/.acide/drafts/main.asm.draft"), "drafts 19");
+    saveDrafts(ws, 140);
+    check(fs->list("/w/.acide/drafts").size() == 1, "drafts 20");
+    removeDraft(ws, "/w/sub/util.asm");
+    check(fs->list("/w/.acide/drafts").empty(), "drafts 21");
+    ws.setText("/w/main.asm", "main 4\n");
+    saveDrafts(ws, 150);
+    fs->write("/w/.acide/drafts/notes.txt", "not a draft");
+    clearDrafts(ws);
+    check(fs->list("/w/.acide/drafts") == std::vector<std::string>({"notes.txt"}) && pendingDrafts(ws).empty(), "drafts 22");
+    // the file system pieces
+    check(fs->makeDir("/a/b/c") && fs->exists("/a/b") && fs->remove("/w/main.asm") && !fs->exists("/w/main.asm") && fs->remove("/nothing"), "drafts 23");
 }
 
 static void t_workspace() {
@@ -2525,6 +2595,7 @@ int main() {
     t_project();
     t_workspace();
     t_project_edit();
+    t_drafts();
     t_build();
     t_build_follows_params();
     t_fetch_default();

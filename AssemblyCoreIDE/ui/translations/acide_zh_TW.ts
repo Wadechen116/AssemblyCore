@@ -6539,6 +6539,54 @@ An IDE for the Sensor Micro-Sequencer ISA, built on the AssemblyCore assembler.<
         <source>Going back: the real sensors&apos; transactions up to now are answered from this session&apos;s recording (%1 recorded); the sensors are read again only past its end</source>
         <translation>倒轉：真實 sensor 到目前為止的交易，由這次偵錯的錄製回答（已錄 %1 筆）；跑過錄製的最後一筆後才會再讀寫 sensor</translation>
     </message>
+    <message>
+        <source>Recover unsaved changes</source>
+        <translation>復原未存檔的修改</translation>
+    </message>
+    <message>
+        <source>The IDE did not close normally last time. These files had changes that were not saved. Checked files get their unsaved text back (still unsaved: look at it, then save); the others are discarded.</source>
+        <translation>IDE 上次沒有正常關閉，下列檔案有尚未存檔的修改。勾選的檔案會取回未存檔的內容（仍是未存檔狀態：請檢查後再存檔）；沒勾選的會被捨棄。</translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation>檔案</translation>
+    </message>
+    <message>
+        <source>Draft saved</source>
+        <translation>草稿時間</translation>
+    </message>
+    <message>
+        <source>Note</source>
+        <translation>說明</translation>
+    </message>
+    <message>
+        <source>The file changed on disk after this draft: restoring replaces that newer text in the editor</source>
+        <translation>這份草稿之後，硬碟上的檔案又被修改過：復原會在編輯器中取代那份較新的內容</translation>
+    </message>
+    <message>
+        <source>Restore Checked</source>
+        <translation>復原勾選的檔案</translation>
+    </message>
+    <message>
+        <source>Discard All</source>
+        <translation>全部捨棄</translation>
+    </message>
+    <message>
+        <source>Discard every draft? Their unsaved changes are lost.</source>
+        <translation>要捨棄所有草稿嗎？未存檔的修改會遺失。</translation>
+    </message>
+    <message>
+        <source>Restored the unsaved changes of %1 (draft of %2); save it to keep them</source>
+        <translation>已復原 %1 未存檔的修改（%2 的草稿）；請存檔以保留</translation>
+    </message>
+    <message>
+        <source>Discarded the draft of %1</source>
+        <translation>已捨棄 %1 的草稿</translation>
+    </message>
+    <message>
+        <source>The draft folder %1 could not be made: unsaved changes are not kept for crash recovery until it can</source>
+        <translation>無法建立草稿資料夾 %1：在能建立之前，未存檔的修改不會保留給當機復原</translation>
+    </message>
 </context>
 <context>
     <name>acide::TypeBlockBox</name>

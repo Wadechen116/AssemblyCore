@@ -9,6 +9,7 @@ SERVICE_SOURCES = \
     $$IDE_DIR/services/project.cpp \
     $$IDE_DIR/services/workspace.cpp \
     $$IDE_DIR/services/project_edit.cpp \
+    $$IDE_DIR/services/drafts.cpp \
     $$IDE_DIR/services/build.cpp \
     $$IDE_DIR/services/settings.cpp \
     $$IDE_DIR/services/editing.cpp \
