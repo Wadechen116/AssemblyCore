@@ -1,5 +1,6 @@
 // UI tests (Qt Test, run with QT_QPA_PLATFORM=offscreen).
 #include <QTreeWidgetItemIterator>
+#include <QDropEvent>
 #include <QTextBrowser>
 #include <QSplitter>
 #include <QApplication>
@@ -215,6 +216,95 @@ private slots:
         f.ws.setText("/w/main.asm", ".main\nstart: FROBNICATE 1\nh: JMP h\n");
         QVERIFY(waitBuild(f, w));
         QVERIFY2(head->text().startsWith("Build failed") && verdict->text().startsWith("The build failed"), qPrintable(head->text() + " | " + verdict->text()));
+    }
+    void theProjectTreeEditsTheProject() {
+        Fixture f;
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        w.show();
+        QVERIFY(w.openProject("/w/p.acproj"));
+        auto* tree = w.findChild<QTreeWidget*>("projectTree");
+        QVERIFY(tree);
+        const ProjectPanelDialogs saved = projectPanelDialogs();
+        ProjectPanelDialogs& dlg = projectPanelDialogs();
+        QStringList toOpen, asked;
+        QString toSave, newName;
+        bool answer = true;
+        dlg.openFiles = [&](QWidget*, const QString&, const QString&, const QString&) { return toOpen; };
+        dlg.saveFile = [&](QWidget*, const QString&, const QString&, const QString&) { return toSave; };
+        dlg.askText = [&](QWidget*, const QString&, const QString&, const QString&) { return newName; };
+        dlg.confirm = [&](QWidget*, const QString&, const QString& t) { asked << t; return answer; };
+        dlg.inform = [&](QWidget*, const QString&, const QString& t) { asked << t; };
+        // the context menu of an item: what it offers (enabled or not), and -- when `trigger` names one -- choose it
+        QMap<QString, bool> offered;
+        QString trigger;
+        dlg.showMenu = [&](QMenu* m, const QPoint&) {
+            offered.clear();
+            for (QAction* a : m->actions()) if (!a->objectName().isEmpty()) offered[a->objectName()] = a->isEnabled();
+            for (QAction* a : m->actions()) if (a->objectName() == trigger && a->isEnabled()) a->trigger();
+        };
+        auto item = [&](const QString& text) -> QTreeWidgetItem* {
+            for (QTreeWidgetItemIterator it(tree); *it; ++it) if ((*it)->text(0).startsWith(text)) return *it;
+            return nullptr;
+        };
+        auto menu = [&](QTreeWidgetItem* it, const QString& t) {
+            trigger = t;
+            tree->scrollToItem(it);
+            emit tree->customContextMenuRequested(tree->visualItemRect(it).center());
+            trigger.clear();
+        };
+        Project& p = f.ws.project();
+        QTreeWidgetItem* root = tree->topLevelItem(0);
+        menu(root, QString());
+        QVERIFY(offered.contains("projNewSource") && offered.contains("projAddScenarios") && offered.contains("projSetProfile") && offered.contains("projNewBlocks"));
+        // a new source: created, added at the end, opened
+        toSave = "/w/util";
+        menu(root, "projNewSource");
+        QVERIFY(f.fs->exists("/w/util.asm") && p.sources == std::vector<std::string>({"main.asm", "util.asm"}) && w.currentEditor() && w.currentEditor()->path() == "/w/util.asm");
+        // existing files: a scenario, and the profile (a one-file group)
+        f.fs->write("/w/a.scn", "");
+        f.fs->write("/w/t.profile", "");
+        toOpen = QStringList{"/w/a.scn"};
+        menu(tree->topLevelItem(0), "projAddScenarios");
+        toOpen = QStringList{"/w/t.profile"};
+        menu(tree->topLevelItem(0), "projSetProfile");
+        QVERIFY(p.scenarios == std::vector<std::string>({"a.scn"}) && p.profile == "t.profile" && item("Scenarios") && item("Profile"));
+        // the order of the sources: the menu, then dragging
+        menu(item("util.asm"), QString());
+        QVERIFY(offered.value("projMoveUp") && !offered.value("projMoveDown") && offered.value("projRename") && offered.value("projRemove"));
+        menu(item("util.asm"), "projMoveUp");
+        QVERIFY(p.sources == std::vector<std::string>({"util.asm", "main.asm"}));
+        {
+            QVERIFY(dropOnProjectTree(tree, item("main.asm"), item("util.asm"), false));     // dropped above util.asm
+            QVERIFY2(p.sources == std::vector<std::string>({"main.asm", "util.asm"}), "dragging main.asm above util.asm puts it first");
+            QVERIFY(dropOnProjectTree(tree, item("main.asm"), item("util.asm"), true) && p.sources == std::vector<std::string>({"util.asm", "main.asm"}));   // below
+            QVERIFY(dropOnProjectTree(tree, item("main.asm"), item("Scenarios"), false) && p.sources == std::vector<std::string>({"util.asm", "main.asm"}));   // not a source: nothing
+            QVERIFY(dropOnProjectTree(tree, item("main.asm"), item("util.asm"), false) && p.sources == std::vector<std::string>({"main.asm", "util.asm"}));
+        }
+        // rename: the file, the project, the open tab; an .include that names the old file is listed, not changed
+        f.ws.setText("/w/util.asm", ".include \"main.asm\"\n");
+        QVERIFY(w.openFile("/w/main.asm"));
+        newName = "core";
+        asked.clear();
+        menu(item("main.asm"), "projRename");
+        QVERIFY2(!f.fs->exists("/w/main.asm") && f.fs->exists("/w/core.asm") && p.sources == std::vector<std::string>({"core.asm", "util.asm"}), qPrintable(asked.join(" | ")));
+        QVERIFY(w.currentEditor() && w.currentEditor()->path() == "/w/core.asm" && f.ws.find("/w/util.asm")->text == ".include \"main.asm\"\n");
+        QVERIFY2(asked.size() == 1 && asked[0].contains("1 .include line(s) still name main.asm"), qPrintable(asked.join(" | ")));
+        // remove: asked first, the file stays
+        asked.clear();
+        answer = false;
+        menu(item("util.asm"), "projRemove");
+        QVERIFY(p.sources.size() == 2 && asked.size() == 1 && asked[0].contains("The file stays on disk"));
+        answer = true;
+        menu(item("util.asm"), "projRemove");
+        QVERIFY(p.sources == std::vector<std::string>({"core.asm"}) && f.fs->exists("/w/util.asm"));
+        std::string acproj;
+        f.fs->read("/w/p.acproj", acproj);
+        QVERIFY2(acproj.find("source = core.asm") != std::string::npos && acproj.find("util.asm") == std::string::npos && acproj.find("scenario = a.scn") != std::string::npos &&
+                 acproj.find("profile = t.profile") != std::string::npos, acproj.c_str());
+        projectPanelDialogs() = saved;
     }
     void opensAProjectAndBuilds() {
         Fixture f;

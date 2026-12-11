@@ -57,6 +57,23 @@ bool MemoryFileSystem::read(const std::string& path, std::string& out) {
     out = it->second.first;
     return true;
 }
+bool RealFileSystem::rename(const std::string& from, const std::string& to) {
+    std::error_code ec;
+    if (!fsys::exists(toPath(from), ec) || fsys::exists(toPath(to), ec)) return false;
+    fsys::create_directories(toPath(to).parent_path(), ec);
+    fsys::rename(toPath(from), toPath(to), ec);
+    return !ec;
+}
+
+bool MemoryFileSystem::rename(const std::string& from, const std::string& to) {
+    std::lock_guard<std::mutex> l(m_);
+    auto it = files_.find(from);
+    if (it == files_.end() || files_.count(to)) return false;
+    files_[to] = {it->second.first, ++clock_};
+    files_.erase(from);
+    return true;
+}
+
 bool MemoryFileSystem::write(const std::string& path, const std::string& text) {
     std::lock_guard<std::mutex> l(m_);
     files_[path] = {text, ++clock_};

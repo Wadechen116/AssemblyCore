@@ -1,5 +1,8 @@
 #include "main_window.h"
 
+#include <algorithm>
+
+#include <QTabBar>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -21,6 +24,7 @@
 #include <QDialog>
 #include <QVBoxLayout>
 
+#include "fs.h"
 #include "artifacts.h"
 #include "asmcore/readiness.h"
 #include "readiness_texts.h"
@@ -144,6 +148,36 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
                          "the sensors are read again only past its end").arg((qulonglong)r->recordedCount()));
         return true;
     };
+    // the Project panel's Rename (A4): a text editor follows the file (its buffer, unsaved changes included, moves with it); another kind of tab
+    // (Hardware Designer ...) is closed first -- it asks about unsaved changes -- and opened again under the new name
+    ctx.renameFile = [this, alive](const std::string& from, const std::string& to, std::string& error) {
+        if (!*alive) return ctx_.workspace.renameFile(from, to, error);
+        bool reopenTab = false;
+        for (int i = tabs_->count() - 1; i >= 0; i--) {
+            auto* t = dynamic_cast<DocumentTab*>(tabs_->widget(i));
+            if (!t) continue;
+            const std::vector<std::string> ps = t->workspacePaths();
+            if (t->tabPath() != from && std::find(ps.begin(), ps.end(), from) == ps.end()) continue;
+            if (!closeDocTab(i)) { error = "the tab of " + baseName(from) + " was not closed"; return false; }
+            reopenTab = true;
+        }
+        int at = -1;
+        auto ed = editors_.find(from);
+        if (ed != editors_.end()) at = tabs_->indexOf(ed->second);
+        if (!ctx_.workspace.renameFile(from, to, error)) return false;
+        if (ed != editors_.end()) {
+            CodeEditor* old = ed->second;
+            editors_.erase(ed);
+            tabs_->removeTab(tabs_->indexOf(old));
+            old->deleteLater();
+            if (CodeEditor* e = openFile(to)) if (at >= 0) tabs_->tabBar()->moveTab(tabs_->indexOf(e), std::min(at, tabs_->count() - 1));
+        }
+        if (reopenTab) openFile(to);
+        updateTitle();
+        return true;
+    };
+    conns_.add(ctx.openBlockProgram, [this](const std::string& f) { openBlocks(f); });
+    conns_.add(ctx.newBlockProgram, [this](const std::string& f) { newBlocks(fromStd(f)); });
     // problems in the bytes the decoders fetch are known as soon as debugging starts: say so once, and show them in Problems
     conns_.add(ctx.debugger.runtimeProblemsChanged, [this] {
         int a = 0, b = 0;

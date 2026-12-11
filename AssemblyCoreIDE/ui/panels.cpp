@@ -522,86 +522,10 @@ private:
 };
 
 // ---- project --------------------------------------------------------------------------------------------------------------------------
-class ProjectPanel : public QWidget {
-    Q_DECLARE_TR_FUNCTIONS(ProjectPanel)
-public:
-    explicit ProjectPanel(AppContext& ctx) : ctx_(ctx) {
-        auto* lay = new QVBoxLayout(this);
-        lay->setContentsMargins(2, 2, 2, 2);
-        tree_ = new QTreeWidget;
-        tree_->setHeaderHidden(true);
-        tree_->setObjectName("projectTree");
-        lay->addWidget(tree_);
-        connect(tree_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* it, int) {
-            QString p = it->data(0, Qt::UserRole).toString();
-            if (!p.isEmpty()) { Location l; l.file = toStd(p); ctx_.goTo.fire(l); }
-        });
-        conns_.add(ctx.workspace.projectChanged, [this] { fill(); });
-        conns_.add(ctx.workspace.documentChanged, [this](const std::string&) { fillDirty(); });
-        fill();
-    }
-
-private:
-    void fill() {
-        tree_->clear();
-        const Project& p = ctx_.workspace.project();
-        if (!ctx_.workspace.hasProject()) return;
-        auto* root = new QTreeWidgetItem(tree_, {fromStd(p.name)});
-        root->setExpanded(true);
-        const std::map<std::string, std::string> generated = generatedFiles(ctx_.workspace);       // generated file -> its block program
-        auto group = [&](const QString& name, const std::vector<std::string>& v) {
-            if (v.empty()) return;
-            auto* g = new QTreeWidgetItem(root, {name});
-            g->setExpanded(true);
-            for (const std::string& f : v) {
-                const QString label = fromStd(f);
-                auto* it = new QTreeWidgetItem(g, {label});
-                it->setData(0, Qt::UserRole, fromStd(p.absolute(f)));
-                it->setData(0, Qt::UserRole + 1, label);
-                auto gi = generated.find(p.absolute(f));
-                if (gi != generated.end()) {                                                           // generated: not edited as text
-                    QFont font = it->font(0);
-                    font.setItalic(true);
-                    it->setFont(0, font);
-                    it->setToolTip(0, tr("Generated from %1 - edit the blocks, not this file").arg(QFileInfo(fromStd(gi->second)).fileName()));
-                    it->setText(0, label + tr("  (generated)"));
-                    it->setData(0, Qt::UserRole + 1, label + tr("  (generated)"));
-                }
-            }
-        };
-        group(tr("Sources"), p.sources);
-        group(tr("Blocks"), p.blocks);
-        group(tr("Scenarios"), p.scenarios);
-        if (!p.hardware.empty()) group(tr("Hardware"), {p.hardware});
-        if (!p.simParams.empty()) group(tr("Simulator parameters"), {p.simParams});
-        std::vector<std::string> misc;
-        if (!p.profile.empty()) misc.push_back(p.profile);
-        if (!p.environment.empty()) misc.push_back(p.environment);
-        group(tr("Profile / environment"), misc);
-        fillDirty();
-    }
-    void fillDirty() {
-        // mark unsaved sources with a bullet
-        for (QTreeWidgetItemIterator it(tree_); *it; ++it) {
-            QString path = (*it)->data(0, Qt::UserRole).toString();
-            if (path.isEmpty()) continue;
-            Document* d = ctx_.workspace.find(toStd(path));
-            QString base = QFileInfo(path).fileName();
-            QString rel = (*it)->data(0, Qt::UserRole + 1).toString();
-            (*it)->setText(0, d && d->dirty ? rel + QString::fromUtf8(" \xE2\x80\xA2") : rel);
-            (void)base;
-        }
-    }
-
-    AppContext& ctx_;
-    QTreeWidget* tree_;
-    ConnectionBag conns_;
-};
-
 }  // namespace
 
 void registerBuiltinPanels(PanelRegistry& r) {
-    r.add({"project", QT_TRANSLATE_NOOP("QObject", "Project"), Qt::LeftDockWidgetArea, true, [](AppContext& c) -> QWidget* { return new ProjectPanel(c); }});
+    r.add({"project", QT_TRANSLATE_NOOP("QObject", "Project"), Qt::LeftDockWidgetArea, true, [](AppContext& c) -> QWidget* { return makeProjectPanel(c); }});
     r.add({"outline", QT_TRANSLATE_NOOP("QObject", "Outline"), Qt::LeftDockWidgetArea, true, [](AppContext& c) -> QWidget* { return new OutlinePanel(c); }});
     r.add({"problems", QT_TRANSLATE_NOOP("QObject", "Problems"), Qt::BottomDockWidgetArea, true, [](AppContext& c) -> QWidget* { return new ProblemsPanel(c); }});
     r.add({"output", QT_TRANSLATE_NOOP("QObject", "Output"), Qt::BottomDockWidgetArea, true, [](AppContext& c) -> QWidget* { return new OutputPanel(c); }});

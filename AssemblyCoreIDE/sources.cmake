@@ -3,6 +3,7 @@ set(ACIDE_SERVICE_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/services/fs.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/project.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/workspace.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/services/project_edit.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/build.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/settings.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/editing.cpp
@@ -38,6 +39,7 @@ set(ACIDE_UI_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/ui/panels.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/debug_panels.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/build_summary_panel.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/ui/project_panel.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/templates.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/find_bar.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/main_window.cpp

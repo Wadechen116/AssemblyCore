@@ -63,6 +63,10 @@ public:
     std::vector<std::string> externallyChanged();           // open, clean documents whose file changed on disk
     bool reload(const std::string& path);                    // discard the buffer, read the file again
     void keepBuffer(const std::string& path);                // the file changed on disk but the buffer wins: stop reporting the change
+    // Rename a file (absolute paths): on disk when it is there, its open buffer (text and unsaved changes go with it), and every entry of the project
+    // that names it (sources, blocks, scenarios, hardware, parameters, profile, environment; the project is saved). `.include` lines in other files are
+    // NOT changed (project_edit.h includeUses finds them). false + error: `to` exists, `from` is neither on disk nor open, or the rename failed.
+    bool renameFile(const std::string& from, const std::string& to, std::string& error);
     bool anyDirty() const;
 
     // ---- builds

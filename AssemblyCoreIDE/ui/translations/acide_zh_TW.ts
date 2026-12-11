@@ -2763,10 +2763,6 @@ The decoder made of the bytes: %4</source>
         <translation>情境</translation>
     </message>
     <message>
-        <source>Profile / environment</source>
-        <translation>設定檔／環境</translation>
-    </message>
-    <message>
         <source>Hardware</source>
         <translation>硬體</translation>
     </message>
@@ -2785,6 +2781,212 @@ The decoder made of the bytes: %4</source>
     <message>
         <source>Simulator parameters</source>
         <translation>模擬器參數</translation>
+    </message>
+    <message>
+        <source>Profile</source>
+        <translation>Profile</translation>
+    </message>
+    <message>
+        <source>Environment</source>
+        <translation>環境</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1（%2）</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>所有檔案 (*)</translation>
+    </message>
+    <message>
+        <source>Right-click to add files to the project or to set its hardware description, parameters, profile and environment</source>
+        <translation>按右鍵可以把檔案加進專案，或設定硬體描述、參數、profile、環境</translation>
+    </message>
+    <message>
+        <source>Sources are assembled in this order: drag one, or right-click &gt; Move Up / Move Down</source>
+        <translation>原始碼依這個順序組譯：可以拖曳，或按右鍵 &gt; 上移／下移</translation>
+    </message>
+    <message>
+        <source>New Source File...</source>
+        <translation>新增原始碼檔案...</translation>
+    </message>
+    <message>
+        <source>Add Existing Source Files...</source>
+        <translation>加入現有的原始碼檔案...</translation>
+    </message>
+    <message>
+        <source>New Scenario...</source>
+        <translation>新增情境...</translation>
+    </message>
+    <message>
+        <source>Add Existing Scenarios...</source>
+        <translation>加入現有的情境...</translation>
+    </message>
+    <message>
+        <source>New Block Program...</source>
+        <translation>新增積木程式...</translation>
+    </message>
+    <message>
+        <source>Add Existing Block Program...</source>
+        <translation>加入現有的積木程式...</translation>
+    </message>
+    <message>
+        <source>Set Hardware Description...</source>
+        <translation>設定硬體描述...</translation>
+    </message>
+    <message>
+        <source>Set Simulator Parameters...</source>
+        <translation>設定模擬器參數...</translation>
+    </message>
+    <message>
+        <source>Set Profile...</source>
+        <translation>設定 Profile...</translation>
+    </message>
+    <message>
+        <source>Set Environment...</source>
+        <translation>設定環境...</translation>
+    </message>
+    <message>
+        <source>Open Project Folder</source>
+        <translation>開啟專案資料夾</translation>
+    </message>
+    <message>
+        <source>Add Existing Files...</source>
+        <translation>加入現有檔案...</translation>
+    </message>
+    <message>
+        <source>Change...</source>
+        <translation>更換...</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>開啟</translation>
+    </message>
+    <message>
+        <source>Generated from a block program: rename the block program&apos;s output instead</source>
+        <translation>由積木程式產生：請改積木程式的輸出檔名</translation>
+    </message>
+    <message>
+        <source>The file a block program generates is named after it: rename it outside the IDE and add it again</source>
+        <translation>積木程式產生的檔案以它命名：請在 IDE 外改名後再加入</translation>
+    </message>
+    <message>
+        <source>Rename...</source>
+        <translation>重新命名...</translation>
+    </message>
+    <message>
+        <source>Remove from Project (Keep the Generated File as Text)</source>
+        <translation>從專案移除（產生的檔案留作一般原始碼）</translation>
+    </message>
+    <message>
+        <source>Remove from Project</source>
+        <translation>從專案移除</translation>
+    </message>
+    <message>
+        <source>Generated from a block program: remove the block program instead</source>
+        <translation>由積木程式產生：請改為移除積木程式</translation>
+    </message>
+    <message>
+        <source>Move Up</source>
+        <translation>上移</translation>
+    </message>
+    <message>
+        <source>Sources are assembled in the order of the list</source>
+        <translation>原始碼依清單的順序組譯</translation>
+    </message>
+    <message>
+        <source>Move Down</source>
+        <translation>下移</translation>
+    </message>
+    <message>
+        <source>Copy Path</source>
+        <translation>複製路徑</translation>
+    </message>
+    <message>
+        <source>Open Containing Folder</source>
+        <translation>開啟所在資料夾</translation>
+    </message>
+    <message>
+        <source>Project</source>
+        <translation>專案</translation>
+    </message>
+    <message>
+        <source>The project could not be saved: %1</source>
+        <translation>專案無法儲存：%1</translation>
+    </message>
+    <message>
+        <source>New file in the project</source>
+        <translation>在專案中新增檔案</translation>
+    </message>
+    <message>
+        <source>Added %1 to the project</source>
+        <translation>已把 %1 加進專案</translation>
+    </message>
+    <message>
+        <source>Add files to the project: %1</source>
+        <translation>把檔案加進專案：%1</translation>
+    </message>
+    <message>
+        <source>Set the project&apos;s %1</source>
+        <translation>設定專案的%1</translation>
+    </message>
+    <message>
+        <source>%1 is in the project already</source>
+        <translation>%1 已經在專案中</translation>
+    </message>
+    <message>
+        <source>Project: %1 file(s) added to %2</source>
+        <translation>專案：%2 加入了 %1 個檔案</translation>
+    </message>
+    <message>
+        <source>Remove the block program %1 from the project? The file stays on disk, and the file it generated stays a source as plain text.</source>
+        <translation>要把積木程式 %1 從專案移除嗎？檔案會留在硬碟上，它產生的檔案留作一般原始碼。</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the project? The file stays on disk.</source>
+        <translation>要把 %1 從專案移除嗎？檔案會留在硬碟上。</translation>
+    </message>
+    <message>
+        <source> Its unsaved changes stay in the open tab.</source>
+        <translation>未存檔的修改會留在開啟的分頁中。</translation>
+    </message>
+    <message>
+        <source>Remove from project</source>
+        <translation>從專案移除</translation>
+    </message>
+    <message>
+        <source>Removed %1 from the project</source>
+        <translation>已把 %1 從專案移除</translation>
+    </message>
+    <message>
+        <source>Rename</source>
+        <translation>重新命名</translation>
+    </message>
+    <message>
+        <source>New name of %1 (same folder):</source>
+        <translation>%1 的新名稱（同一個資料夾）：</translation>
+    </message>
+    <message>
+        <source>Give a file name only: the file stays in its folder.</source>
+        <translation>請只輸入檔名：檔案會留在原本的資料夾。</translation>
+    </message>
+    <message>
+        <source>%1 was not renamed: %2</source>
+        <translation>%1 沒有改名：%2</translation>
+    </message>
+    <message>
+        <source>Renamed %1 to %2</source>
+        <translation>已把 %1 改名為 %2</translation>
+    </message>
+    <message>
+        <source>%1:%2: still includes the old name: %3</source>
+        <translation>%1:%2：仍然引用舊檔名：%3</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n .include line(s) still name %1 and were not changed (listed in Output): change them to %2.</source>
+        <translation>
+            <numerusform>有 %n 行 .include 仍然引用 %1，沒有自動修改（列在「輸出」面板）：請改成 %2。</numerusform>
+        </translation>
     </message>
 </context>
 <context>

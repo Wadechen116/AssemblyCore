@@ -9,6 +9,7 @@
 
 #include "artifacts.h"
 #include "block_link.h"
+#include "project_edit.h"
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -70,6 +71,9 @@ static void t_realfs() {
     check(fs.exists(f) && fs.modified(f) > 0 && fs.modified(dir + "/none") == -1, "exists / modified");
     auto names = fs.list(dir + "/sub/dir");
     check(names.size() == 1 && names[0] == "a.txt", "list");
+    fs.write(dir + "/sub/dir/b.txt", "b");
+    check(fs.rename(f, dir + "/sub/dir/c.txt") && !fs.exists(f) && fs.read(dir + "/sub/dir/c.txt", back) && back.size() == 3, "rename");
+    check(!fs.rename(dir + "/sub/dir/c.txt", dir + "/sub/dir/b.txt") && !fs.rename(dir + "/none", dir + "/x"), "rename refuses an existing target and a missing file");
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
 }
@@ -158,6 +162,57 @@ static void t_workspace() {
 }
 
 // The sample projects (sample/) opened and built exactly the way the IDE does it: a Workspace over the real file system, buildNow().
+static void t_project_edit() {
+    std::printf("\nProject panel: add, remove, order, rename (A4)\n");
+    auto fs = std::make_shared<MemoryFileSystem>();
+    fs->write("/w/p.acproj", "name = p\nsource = defs.inc\nsource = main.asm\ninclude_dir = lib\nscenario = a.scn\nprofile = t.profile\n");
+    fs->write("/w/defs.inc", ".csr C = 0x120\n");
+    fs->write("/w/main.asm", "  .include \"defs.inc\"\n.include \"lib/util.inc\"\n.main\nh: JMP h\n");
+    fs->write("/w/lib/util.inc", ".include \"../defs.inc\"\n");
+    fs->write("/w/other.asm", "; no include\n");
+    fs->write("/w/t.profile", "");
+    fs->write("/w/b.scn", "");
+    Workspace ws(fs);
+    std::vector<std::string> errs;
+    check(ws.openProject("/w/p.acproj", errs), "open");
+    Project& p = ws.project();
+    std::vector<std::string> skipped;
+    check(addProjectFiles(p, ProjectGroup::Sources, {"/w/other.asm", "/w/main.asm", "/elsewhere/x.asm"}, &skipped) == 2 && skipped == std::vector<std::string>{"/w/main.asm"} &&
+          p.sources == std::vector<std::string>{"defs.inc", "main.asm", "other.asm", "/elsewhere/x.asm"},
+          "add: relative inside the folder, absolute outside it, a file it has is skipped");
+    check(addProjectFiles(p, ProjectGroup::Profile, {"/w/u.profile"}) == 1 && p.profile == "u.profile" && addProjectFiles(p, ProjectGroup::Profile, {"/w/u.profile"}) == 0,
+          "a one-file group: replaced; the same file again changes nothing");
+    check(removeProjectFile(p, ProjectGroup::Sources, "/elsewhere/x.asm") && !removeProjectFile(p, ProjectGroup::Sources, "/w/none.asm") && fs->exists("/w/other.asm"),
+          "remove: out of the project, the file stays");
+    check(removeProjectFile(p, ProjectGroup::Profile, "/w/u.profile") && p.profile.empty() && !removeProjectFile(p, ProjectGroup::Hardware, "/w/x.achw"), "remove from a one-file group");
+    check(moveProjectSource(p, 2, 0) && p.sources == std::vector<std::string>{"other.asm", "defs.inc", "main.asm"} && !moveProjectSource(p, 0, 3) && !moveProjectSource(p, 1, 1),
+          "move a source (the assembly order)");
+    check(projectGroupFiles(p, ProjectGroup::Scenarios) == std::vector<std::string>{"a.scn"} && projectGroupFiles(p, ProjectGroup::Hardware).empty() &&
+          projectGroupExtensions(ProjectGroup::Sources).front() == ".asm" && isListGroup(ProjectGroup::Blocks) && !isListGroup(ProjectGroup::SimParams),
+          "the groups");
+    std::string err;
+    check(ws.saveProject(err), "save");
+    // rename: on disk, the open buffer (with its unsaved text), the project; the includes that name it are found, not changed
+    ws.open("/w/defs.inc");
+    ws.setText("/w/defs.inc", ".csr C = 0x121\n");
+    int changed = 0;
+    ws.projectChanged.connect([&] { changed++; });
+    check(ws.renameFile("/w/defs.inc", "/w/board.inc", err) && !fs->exists("/w/defs.inc") && fs->exists("/w/board.inc") && !ws.find("/w/defs.inc") &&
+          ws.find("/w/board.inc") && ws.find("/w/board.inc")->dirty && ws.find("/w/board.inc")->text == ".csr C = 0x121\n" &&
+          p.sources == std::vector<std::string>{"other.asm", "board.inc", "main.asm"} && changed == 1, "rename: the file, its buffer and the project", err);
+    std::string saved;
+    fs->read("/w/p.acproj", saved);
+    check(saved.find("source = board.inc") != std::string::npos && saved.find("defs.inc") == std::string::npos, "the project is saved with the new name");
+    const std::vector<IncludeUse> uses = includeUses(ws, "defs.inc");
+    check(uses.size() == 2 && uses[0].file == "/w/lib/util.inc" && uses[0].line == 1 && uses[1].file == "/w/main.asm" && uses[1].line == 1 && uses[1].text == ".include \"defs.inc\"",
+          "the .include lines still naming the old file (sources, include directories)", std::to_string(uses.size()));
+    check(!ws.renameFile("/w/board.inc", "/w/main.asm", err) && err.find("exists already") != std::string::npos && fs->exists("/w/board.inc"), "a name that exists is refused");
+    check(!ws.renameFile("/w/none.asm", "/w/n2.asm", err), "a file that is nowhere is refused");
+    ws.setText("/w/new.asm", "; not saved yet\n");
+    check(ws.renameFile("/w/new.asm", "/w/new2.asm", err) && ws.find("/w/new2.asm") && !fs->exists("/w/new2.asm"), "a buffer that was never saved: renamed in the workspace only");
+    check(ws.renameFile("/w/b.scn", "/w/c.scn", err) && changed == 1, "a file the project does not name: renamed, the project untouched");
+}
+
 static void t_samples() {
 #ifdef ACIDE_SAMPLE_DIR
     std::printf("\nSample projects (%s)\n", ACIDE_SAMPLE_DIR);
@@ -2469,6 +2524,7 @@ int main() {
     t_paths();
     t_project();
     t_workspace();
+    t_project_edit();
     t_build();
     t_build_follows_params();
     t_fetch_default();

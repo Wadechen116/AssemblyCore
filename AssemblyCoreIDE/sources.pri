@@ -8,6 +8,7 @@ SERVICE_SOURCES = \
     $$IDE_DIR/services/fs.cpp \
     $$IDE_DIR/services/project.cpp \
     $$IDE_DIR/services/workspace.cpp \
+    $$IDE_DIR/services/project_edit.cpp \
     $$IDE_DIR/services/build.cpp \
     $$IDE_DIR/services/settings.cpp \
     $$IDE_DIR/services/editing.cpp \
@@ -42,6 +43,7 @@ UI_SOURCES = \
     $$IDE_DIR/ui/panels.cpp \
     $$IDE_DIR/ui/debug_panels.cpp \
     $$IDE_DIR/ui/build_summary_panel.cpp \
+    $$IDE_DIR/ui/project_panel.cpp \
     $$IDE_DIR/ui/templates.cpp \
     $$IDE_DIR/ui/find_bar.cpp \
     $$IDE_DIR/ui/main_window.cpp \

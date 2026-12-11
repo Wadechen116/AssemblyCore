@@ -16,6 +16,8 @@ public:
     virtual bool exists(const std::string& path) = 0;
     virtual std::vector<std::string> list(const std::string& dir) = 0;      // names (not paths) of the entries of a directory
     virtual long long modified(const std::string& path) = 0;               // an opaque, increasing stamp; -1 when absent
+    // Give a file another name (the Project panel's Rename). false: `from` is missing, `to` exists already, or the system refused.
+    virtual bool rename(const std::string& from, const std::string& to) = 0;
 };
 
 class RealFileSystem : public IFileSystem {
@@ -25,6 +27,7 @@ public:
     bool exists(const std::string& path) override;
     std::vector<std::string> list(const std::string& dir) override;
     long long modified(const std::string& path) override;
+    bool rename(const std::string& from, const std::string& to) override;
 };
 
 class MemoryFileSystem : public IFileSystem {
@@ -34,6 +37,7 @@ public:
     bool exists(const std::string& path) override;
     std::vector<std::string> list(const std::string& dir) override;
     long long modified(const std::string& path) override;
+    bool rename(const std::string& from, const std::string& to) override;
 private:
     std::mutex m_;
     std::map<std::string, std::pair<std::string, long long>> files_;
