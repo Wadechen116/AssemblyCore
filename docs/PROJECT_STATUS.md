@@ -20,8 +20,8 @@ AssemblyCore 是 Sensor Micro-Sequencer ISA v1.6 r10（規格 v31）的組譯器
 | Sensor 定義（`docs/EDGE_SENSORS.md` W-1） | 完成（2026-12-08）：`.achw` 的 `[sensor]`、硬體設計器、匯入／匯出、`lib/sensors/` 範例 MPU6050、TMP102、HDC1080 |
 | 自動除錯（找出並修復） | 完成；編輯器的波浪線可按右鍵修復 |
 | EEPROM 流程（建置、驗證、反組譯、從映像除錯） | 完成 |
-| Linux 測試 | `ctest` 19/19 通過（2026-12-08 重跑） |
-| Windows（MSVC 2026）建置 | 0 個 `warning C`；組譯器 359、模擬器 363、硬體描述 133、反組譯器 63、服務層 493、積木 267 項通過，範例檢查通過（2026-12-08）；**UI 測試自 2026-11-18 起未在 Windows 重跑** |
+| Linux 測試 | `ctest` 19/19 通過（2026-12-11 重跑）；UI 測試 168 項通過、1 項刻意略過（長時間測試） |
+| Windows（MSVC 2026）建置 | 0 個 `warning C`；組譯器 389、模擬器 407、服務層 711 等全部通過（2026-12-11）；範例檢查通過（2026-12-08）；UI 測試（offscreen）168 項通過、1 項刻意略過（2026-12-11） |
 | `dist\msvc2026` | exe 更新到「Sensor 定義」（2026-12-08）；附 `lib\sensors\`（sensor 範例定義）；另有 `conformance\`（一致性套件與映像檔），範例含 17 |
 | macOS | 尚未驗證 |
 
@@ -402,6 +402,7 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 修正：關閉專案或分頁時，原本假設每個分頁都是編輯器，非文件分頁（歡迎頁）會造成當機；從歡迎頁開專案時延後刪除歡迎頁，避免在它自己的按鈕處理中被刪除。
 * 程式：`services/new_project.*`（不含 Qt）、`IFileSystem::isDir`、`ui/new_project_wizard.*`、`ui/welcome_page.*`、`ui/help_windows.*`、`ui/resource_dirs.*`。`newProgramText()` 改由 `templateProgramText("peri_main")` 提供，只有一份。
 * 測試：services 新增 49 項；UI 新增 9 項（精靈 4、歡迎頁與說明 4、主視窗整合 1）。新增 84 段繁中翻譯。
+* Windows UI 測試（2026-11-18 後第一次重跑）：offscreen 下缺字型造成 5 項失敗（積木畫布間距、零件黑洞顏色、1000 積木編輯速度、架構圖拖曳捲動、時序圖顏色），並非程式錯誤；測試程式改為自動使用系統字型後 168 項全部通過。`uitest.bat` 改為 offscreen（原本會在桌面開出視窗）。
 * 同時處理：D1 文件同步（V31_MIGRATION U2、U9）；D2 修正偶發逾時的除錯器 UI 測試 `theFrontendGoesThroughItsStatesOneCycleAtATime`（按鈕要等畫面刷新後才可用，測試先等按鈕可用再按；修正後連跑 6 次皆通過）。
 * 本次以 3 個 agent 平行實作（服務層、精靈、歡迎頁＋說明），整合與修正由主流程完成。
 
@@ -482,7 +483,7 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 右鍵拖曳平移（Windows 實際滑鼠行為）。
 * 單片工具箱、放大的樣本、66% 的畫布。
 * 架構圖方塊的位置（依使用者對圖的描述排的）與閃爍節奏（範例 17 的 `sim.speed = 40`）。
-* Windows 上的 UI 測試自 2026-11-18 起未重跑。
+* Windows 上的 UI 測試是 offscreen 執行（不開視窗）；在真實視窗中的手動操作仍以 Linux 截圖與使用者回報為主。
 * ISA Top 編輯版面（2.31）：拖曳的手感、格線和預覽框的顏色、繞線結果是否好看、匯出入的檔案對話框。
 * 錄製與重播（2.32）：硬體設計器的重播欄位與選檔對話框、紫色卡片；接 CH341 時的錄製檔內容與倒轉行為。
 * 掃描匯流排（2.33）：接 CH341 實際掃描的結果是否準確、掃描時間、結果表的操作。
@@ -534,6 +535,11 @@ QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH=$HOME/Qt/6.5.3/gcc_64/lib:$HOME/sysroo
 ```
 
 Windows 建置在 `/mnt/d/WSL/acbuild_msvc`（`build.bat`、`uitest.bat`），警告檢查：`iconv -f cp950 -t utf-8 -c build.log | grep -c "warning C"`。
+
+Windows 的 UI 測試：`cmd.exe /c 'D:\WSL\acbuild_msvc\uitest.bat' [測試名稱…]`，結果在 `D:\WSL\acbuild_msvc\uiout\*.txt`（測試程式是 GUI 程式，沒有主控台輸出）。
+* 一律用 offscreen（`QT_QPA_PLATFORM=offscreen`），不會在桌面開出視窗。
+* Windows 的 offscreen 平台自己找不到字型，文字會畫成方框，寬度與版面隨之改變（2026-12-11 因此有 5 項失敗）。測試程式在 Windows offscreen 且沒設 `QT_QPA_FONTDIR` 時，自動指到 `%WINDIR%\Fonts`。
+* 在 bat 或 `cmd /c` 裡用 `set "X=值"`（加引號）。`set X=值 && 下一個指令` 會把 `&&` 前的空白留在值裡：平台名稱變成 `"offscreen "`，程式以 exit 9 結束、不寫任何結果。
 
 ---
 

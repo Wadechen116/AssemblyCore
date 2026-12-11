@@ -6843,6 +6843,14 @@ int runAll(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
+#ifdef Q_OS_WIN
+    // The offscreen platform on Windows finds no fonts by itself: every text is drawn as boxes, widths change and the layout tests fail (seen
+    // 2026-12-11: 5 failures). Point it at the system fonts unless the caller chose a folder.
+    if (qgetenv("QT_QPA_PLATFORM").startsWith("offscreen") && qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR")) {
+        const QByteArray windir = qgetenv("WINDIR");
+        qputenv("QT_QPA_FONTDIR", (windir.isEmpty() ? QByteArray("C:\\Windows") : windir) + "\\Fonts");
+    }
+#endif
     QApplication app(argc, argv);
     return runAll(argc, argv);
 }
