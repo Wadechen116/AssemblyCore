@@ -173,7 +173,49 @@ class WindowTests : public QObject {
         for (int i = 0; i < 600; i++) { QTest::qWait(10); if (f.ctx.snapshot && !f.build.busy() && f.ctx.snapshot->revision == f.ws.revision()) return true; }
         return false;
     }
+    static QTreeWidgetItem* summaryRow(QTreeWidget* t, const QString& id) {
+        for (QTreeWidgetItemIterator it(t); *it; ++it) if ((*it)->data(0, Qt::UserRole).toString() == id) return *it;
+        return nullptr;
+    }
 private slots:
+    void theBuildSummaryShowsWhatFits() {
+        Fixture f;
+        f.ctx.snapshot.reset();
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);
+        w.show();
+        auto* panel = w.findChild<QWidget*>("buildSummary");
+        auto* tree = w.findChild<QTreeWidget*>("summaryTree");
+        auto* head = w.findChild<QLabel*>("summaryHead");
+        auto* verdict = w.findChild<QLabel*>("summaryVerdict");
+        QVERIFY(panel && tree && head && verdict);
+        QVERIFY(head->text().contains("No build yet"));
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(waitBuild(f, w));
+        QVERIFY2(head->text().startsWith("Built - 0 error(s), ") && head->text().contains("readiness L0"), qPrintable(head->text()));
+        QCOMPARE(verdict->text(), QString("Everything fits."));
+        QTreeWidgetItem* img = summaryRow(tree, "main.image");
+        QVERIFY(img && img->text(0) == "Main image" && img->text(1).endsWith(" bytes") && img->text(2) == "2048" && img->text(4) == "main_capacity_bytes");
+        QVERIFY2(img->toolTip(0).contains("E312") && img->toolTip(3).contains("main_capacity_bytes"), qPrintable(img->toolTip(0)));
+        QVERIFY(summaryRow(tree, "main.code") && summaryRow(tree, "sram.total") && summaryRow(tree, "eeprom") && summaryRow(tree, "table.MainAluDesc_8b"));
+        QCOMPARE(tree->topLevelItemCount(), 4);                          // sizes, tables, WCET, calls
+        QVERIFY(tree->topLevelItem(2)->child(0) && tree->topLevelItem(2)->child(0)->text(0) == "None asked");
+        // a table at its depth: yellow, listed first, and said so
+        f.fs->write("/w/t.profile", "main_csr1_depth = 1\n");
+        f.fs->write("/w/p.acproj", "name = p\nsource = main.asm\nprofile = t.profile\n");
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QVERIFY(waitBuild(f, w));
+        QTreeWidgetItem* c1 = summaryRow(tree, "table.MainCsrOneByteDesc_16b");
+        QVERIFY(c1 && c1->text(3) == "100%  near the limit" && c1->background(0).color().alpha() > 0 && tree->topLevelItem(1)->child(0) == c1);
+        QVERIFY2(c1->toolTip(0).contains("E207") && c1->toolTip(0).contains("main_csr1_depth"), qPrintable(c1->toolTip(0)));
+        QVERIFY2(verdict->text().contains("yellow rows"), qPrintable(verdict->text()));
+        // a failed build: said so
+        f.ws.setText("/w/main.asm", ".main\nstart: FROBNICATE 1\nh: JMP h\n");
+        QVERIFY(waitBuild(f, w));
+        QVERIFY2(head->text().startsWith("Build failed") && verdict->text().startsWith("The build failed"), qPrintable(head->text() + " | " + verdict->text()));
+    }
     void opensAProjectAndBuilds() {
         Fixture f;
         f.ctx.snapshot.reset();

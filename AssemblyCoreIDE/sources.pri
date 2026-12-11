@@ -41,6 +41,7 @@ UI_SOURCES = \
     $$IDE_DIR/ui/code_editor.cpp \
     $$IDE_DIR/ui/panels.cpp \
     $$IDE_DIR/ui/debug_panels.cpp \
+    $$IDE_DIR/ui/build_summary_panel.cpp \
     $$IDE_DIR/ui/templates.cpp \
     $$IDE_DIR/ui/find_bar.cpp \
     $$IDE_DIR/ui/main_window.cpp \

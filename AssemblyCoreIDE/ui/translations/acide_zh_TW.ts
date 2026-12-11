@@ -826,6 +826,261 @@ Drag it to change the order; double-click the end of it to write a comment</sour
     </message>
 </context>
 <context>
+    <name>BuildSummaryPanel</name>
+    <message>
+        <source>Item</source>
+        <translation>項目</translation>
+    </message>
+    <message>
+        <source>Used</source>
+        <translation>用量</translation>
+    </message>
+    <message>
+        <source>Limit</source>
+        <translation>上限</translation>
+    </message>
+    <message>
+        <source>Share</source>
+        <translation>比例</translation>
+    </message>
+    <message>
+        <source>Limit from (profile)</source>
+        <translation>上限來源（profile）</translation>
+    </message>
+    <message>
+        <source>The profile key that sets the limit: change it in the project&apos;s profile when the hardware has more room</source>
+        <translation>決定上限的 profile 鍵：硬體空間較大時，在專案的 profile 改它</translation>
+    </message>
+    <message>
+        <source>bytes</source>
+        <translation>byte</translation>
+    </message>
+    <message>
+        <source>words</source>
+        <translation>word</translation>
+    </message>
+    <message>
+        <source>entries</source>
+        <translation>格</translation>
+    </message>
+    <message>
+        <source>%1 image</source>
+        <translation>%1 映像</translation>
+    </message>
+    <message>
+        <source>%1 code</source>
+        <translation>%1 程式碼</translation>
+    </message>
+    <message>
+        <source>%1 SRAM window</source>
+        <translation>%1 SRAM 視窗</translation>
+    </message>
+    <message>
+        <source>Program SRAM (both images)</source>
+        <translation>程式 SRAM（兩個映像）</translation>
+    </message>
+    <message>
+        <source>EEPROM</source>
+        <translation>EEPROM</translation>
+    </message>
+    <message>
+        <source>Bytes of the %1 logical image: its code, the descriptor tables and the constant pool / DeviceMap. The limit is the SRAM window reserved for it (profile %2); a bigger image is error E312.</source>
+        <translation>%1 邏輯映像的 byte 數：程式碼、描述子表、常數池／DeviceMap。上限是保留給它的 SRAM 視窗（profile %2）；超過時報錯 E312。</translation>
+    </message>
+    <message>
+        <source>Bytes of executable %1 code. The limit is the smaller of max_code_bytes and what the PC can address (profile %2); more is error E302. A branch target must also lie in the first 256 bytes (E310).</source>
+        <translation>%1 可執行程式碼的 byte 數。上限取 max_code_bytes 和 PC 能定址的範圍兩者較小的（profile %2）；超過時報錯 E302。分支目標也必須在前 256 byte 內（E310）。</translation>
+    </message>
+    <message>
+        <source>32-bit words of the shared program SRAM the %1 image occupies, against the window reserved for it (profile %2).</source>
+        <translation>%1 映像在共用程式 SRAM 佔用的 32-bit word 數，對照保留給它的視窗（profile %2）。</translation>
+    </message>
+    <message>
+        <source>Words both images occupy of the whole program SRAM (profile sram_depth_words). The two windows themselves must fit the SRAM and not overlap (E311).</source>
+        <translation>兩個映像合計佔用整顆程式 SRAM 的 word 數（profile sram_depth_words）。兩個視窗本身必須放得進 SRAM 且不重疊（E311）。</translation>
+    </message>
+    <message>
+        <source>Bytes the EEPROM image reaches (the end of its last region) against the size of the EEPROM (profile eeprom_capacity).</source>
+        <translation>EEPROM 映像用到的 byte 數（最後一個區域的結尾），對照 EEPROM 容量（profile eeprom_capacity）。</translation>
+    </message>
+    <message>
+        <source>Bytes of the Main constant pool against const_pool_max (a MOV source offset is 8 bits). Identical constants are shared; a full pool is error E308.</source>
+        <translation>Main 常數池的 byte 數，對照 const_pool_max（MOV 來源偏移是 8 bit）。相同的常數會共用；滿了報錯 E308。</translation>
+    </message>
+    <message>
+        <source>DeviceMap entries against device_map_depth (EXEC_XFER dev_sel is 3 bits, so at most 8).</source>
+        <translation>DeviceMap 的格數，對照 device_map_depth（EXEC_XFER 的 dev_sel 是 3 bit，最多 8 格）。</translation>
+    </message>
+    <message>
+        <source>Distinct descriptors in %1 against the depth the profile allows (%2). Instructions with identical descriptors share one entry; a full table is error E207.</source>
+        <translation>%1 裡不同描述子的數量，對照 profile 允許的深度（%2）。描述子相同的指令共用一格；表滿了報錯 E207。</translation>
+    </message>
+    <message>
+        <source>  over the limit</source>
+        <translation>  超過上限</translation>
+    </message>
+    <message>
+        <source>  near the limit</source>
+        <translation>  接近上限</translation>
+    </message>
+    <message>
+        <source>No build yet: the summary appears after the first build.</source>
+        <translation>還沒有建置：第一次建置完成後會顯示摘要。</translation>
+    </message>
+    <message>
+        <source>Built</source>
+        <translation>建置成功</translation>
+    </message>
+    <message>
+        <source>Build failed</source>
+        <translation>建置失敗</translation>
+    </message>
+    <message>
+        <source> - %1 error(s), %2 warning(s), %3 ms</source>
+        <translation>・%1 個錯誤、%2 個警告、%3 ms</translation>
+    </message>
+    <message>
+        <source> - readiness L%1</source>
+        <translation>・就緒等級 L%1</translation>
+    </message>
+    <message>
+        <source> (%1 item(s) missing for L2: click the readiness level in the status bar)</source>
+        <translation>（距離 L2 還缺 %1 項：按狀態列的就緒等級看）</translation>
+    </message>
+    <message>
+        <source> - profile %1</source>
+        <translation>・profile %1</translation>
+    </message>
+    <message>
+        <source>Program size</source>
+        <translation>程式大小</translation>
+    </message>
+    <message>
+        <source>Whether the program fits: each image, its code, the program SRAM and the EEPROM</source>
+        <translation>程式放不放得下：每個映像、程式碼、程式 SRAM、EEPROM</translation>
+    </message>
+    <message>
+        <source>not placed</source>
+        <translation>未配置</translation>
+    </message>
+    <message>
+        <source>The EEPROM image is only placed when the build succeeds</source>
+        <translation>建置成功時才會配置 EEPROM 映像</translation>
+    </message>
+    <message>
+        <source>Descriptor tables (the fullest first)</source>
+        <translation>描述子表（最滿的排前面）</translation>
+    </message>
+    <message>
+        <source>Every descriptor table, the constant pool and the DeviceMap against the depth the profile allows</source>
+        <translation>每張描述子表、常數池、DeviceMap，對照 profile 允許的深度</translation>
+    </message>
+    <message>
+        <source>WCET (planning values)</source>
+        <translation>WCET（規劃值）</translation>
+    </message>
+    <message>
+        <source>Worst-case cycles of the .wcet queries. The cycle numbers are planning values, not confirmed against the RTL: use them to compare, not as a timing signoff</source>
+        <translation>.wcet 查詢的最壞情況週期數。週期數是規劃值，尚未對照 RTL：可以用來比較方案，不能當時序簽核</translation>
+    </message>
+    <message>
+        <source>None asked</source>
+        <translation>沒有查詢</translation>
+    </message>
+    <message>
+        <source>Add &apos;.wcet NAME FROM TO&apos; to the program to get the worst-case cycles between two labels</source>
+        <translation>在程式加上「.wcet 名稱 起點 終點」，就會算出兩個標籤之間的最壞情況週期數</translation>
+    </message>
+    <message>
+        <source>%1 cycles</source>
+        <translation>%1 週期</translation>
+    </message>
+    <message>
+        <source>%1 executing + %2 fetching</source>
+        <translation>執行 %1 + 取指 %2</translation>
+    </message>
+    <message>
+        <source>Worst-case cycles from %1 to %2 on the longest path, executing and fetching the instructions. Waiting for the other sequencer (shared bus, arbiters) is not counted.</source>
+        <translation>從 %1 到 %2 最長路徑的最壞情況週期數，包含執行和取指。等另一個 sequencer 的時間（共用匯流排、仲裁器）不算在內。</translation>
+    </message>
+    <message>
+        <source> Fetching counted as: %1.</source>
+        <translation>取指的算法：%1。</translation>
+    </message>
+    <message>
+        <source>no upper bound</source>
+        <translation>沒有上界</translation>
+    </message>
+    <message>
+        <source>No upper bound: some path from %1 to %2 can repeat without limit (a polling loop, for example).</source>
+        <translation>沒有上界：從 %1 到 %2 有路徑可以無限重複（例如輪詢迴圈）。</translation>
+    </message>
+    <message>
+        <source>%1 events (%2 handler(s))</source>
+        <translation>%1 事件（%2 個 handler）</translation>
+    </message>
+    <message>
+        <source>The worst time from an event becoming pending to the end of its handler (next event_safe branch, dispatch, handler, ERET)</source>
+        <translation>事件從 pending 到 handler 結束的最壞時間（下一個 event_safe 分支、派送、handler、ERET）</translation>
+    </message>
+    <message>
+        <source>Calls</source>
+        <translation>呼叫</translation>
+    </message>
+    <message>
+        <source>How CALL / RET are made and what that costs</source>
+        <translation>CALL／RET 怎麼產生，以及代價</translation>
+    </message>
+    <message>
+        <source>Call model</source>
+        <translation>呼叫模型</translation>
+    </message>
+    <message>
+        <source>softret: each procedure has its code once and returns through a return slot in the scratchpad (smaller code, a few more cycles)</source>
+        <translation>softret：每個程序的程式碼只有一份，經 scratchpad 的返回槽返回（程式碼較小，多幾個週期）</translation>
+    </message>
+    <message>
+        <source>inline: every CALL copies the procedure&apos;s code in place (no scratchpad used, more code)</source>
+        <translation>inline：每個 CALL 都把程序的程式碼複製到原處（不用 scratchpad，程式碼較大）</translation>
+    </message>
+    <message>
+        <source>Procedures</source>
+        <translation>程序</translation>
+    </message>
+    <message>
+        <source>%1 (%2 with code of their own)</source>
+        <translation>%1（%2 個有自己的程式碼）</translation>
+    </message>
+    <message>
+        <source>Deepest call chain</source>
+        <translation>最深的呼叫層數</translation>
+    </message>
+    <message>
+        <source>Reserved for softret</source>
+        <translation>softret 保留</translation>
+    </message>
+    <message>
+        <source>softret keeps its return slots and the return-id staging here (profile ret_slot_base / ret_stage_base): keep your own data out of these bytes, or the build reports E306</source>
+        <translation>softret 把返回槽和返回編號的暫存放在這裡（profile ret_slot_base／ret_stage_base）：程式自己的資料不要放在這幾個 byte，否則建置報錯 E306</translation>
+    </message>
+    <message>
+        <source>The build failed: the sizes above are only what was placed before the errors (see Problems).</source>
+        <translation>建置失敗：上面的大小只是出錯之前已經配置的部分（請看「問題」面板）。</translation>
+    </message>
+    <message>
+        <source>Something does not fit: see the red rows.</source>
+        <translation>有東西放不下：請看紅色的列。</translation>
+    </message>
+    <message>
+        <source>Everything fits; the yellow rows are at 90% of their limit or more.</source>
+        <translation>全部放得下；黃色的列已經用到上限的 90% 以上。</translation>
+    </message>
+    <message>
+        <source>Everything fits.</source>
+        <translation>全部放得下。</translation>
+    </message>
+</context>
+<context>
     <name>CallStackPanel</name>
     <message>
         <source>Frame</source>
@@ -2601,6 +2856,10 @@ The decoder made of the bytes: %4</source>
     <message>
         <source>Program SRAM</source>
         <translation>程式 SRAM</translation>
+    </message>
+    <message>
+        <source>Build Summary</source>
+        <translation>建置摘要</translation>
     </message>
 </context>
 <context>

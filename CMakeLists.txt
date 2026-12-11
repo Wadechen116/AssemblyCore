@@ -22,6 +22,7 @@ add_library(asmcore STATIC
   core/src/lang.cpp
   core/src/index.cpp
   core/src/sram.cpp
+  core/src/summary.cpp
   core/src/artifacts.cpp
   core/src/events.cpp
   core/src/diag_names.cpp

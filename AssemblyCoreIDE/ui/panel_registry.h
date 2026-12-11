@@ -32,6 +32,7 @@ private:
 
 // The panels that ship with the IDE.
 void registerBuiltinPanels(PanelRegistry& r);     // also registers the debugging panels
-void registerDebugPanels(PanelRegistry& r);       // state, memory, signals, CSRs, watch, call stack, breakpoints, events (debug_panels.cpp)
+void registerDebugPanels(PanelRegistry& r);
+QWidget* makeBuildSummaryPanel(AppContext& c);    // the Build summary (build_summary_panel.cpp)       // state, memory, signals, CSRs, watch, call stack, breakpoints, events (debug_panels.cpp)
 
 }  // namespace acide

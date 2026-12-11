@@ -605,6 +605,7 @@ void registerBuiltinPanels(PanelRegistry& r) {
     r.add({"outline", QT_TRANSLATE_NOOP("QObject", "Outline"), Qt::LeftDockWidgetArea, true, [](AppContext& c) -> QWidget* { return new OutlinePanel(c); }});
     r.add({"problems", QT_TRANSLATE_NOOP("QObject", "Problems"), Qt::BottomDockWidgetArea, true, [](AppContext& c) -> QWidget* { return new ProblemsPanel(c); }});
     r.add({"output", QT_TRANSLATE_NOOP("QObject", "Output"), Qt::BottomDockWidgetArea, true, [](AppContext& c) -> QWidget* { return new OutputPanel(c); }});
+    r.add({"summary", QT_TRANSLATE_NOOP("QObject", "Build Summary"), Qt::BottomDockWidgetArea, true, [](AppContext& c) -> QWidget* { return makeBuildSummaryPanel(c); }});
     r.add({"references", QT_TRANSLATE_NOOP("QObject", "References"), Qt::BottomDockWidgetArea, false, [](AppContext& c) -> QWidget* { return new ReferencesPanel(c); }});
     r.add({"listing", QT_TRANSLATE_NOOP("QObject", "Listing"), Qt::RightDockWidgetArea, true, [](AppContext& c) -> QWidget* { return new ListingPanel(c); }});
     registerDebugPanels(r);

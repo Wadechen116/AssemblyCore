@@ -14,6 +14,7 @@
 #include "asmcore/index.h"
 #include "asmcore/diagnostics.h"
 #include "asmcore/sram.h"
+#include "asmcore/summary.h"
 #include "isa.h"
 #include <set>
 
@@ -972,6 +973,75 @@ static void t_readiness() {
     check(res.ok && res.validationReportJson().find("\"readiness\":{\"level\":0") != std::string::npos, "the validation report carries the level: a program that assembles is still L0");
 }
 
+// ---- build summary (asmc --summary, the IDE's Build summary panel) ---------------------------------------------------------------
+static const SummaryUse* row(const std::vector<SummaryUse>& v, const std::string& id) {
+    for (const SummaryUse& u : v) if (u.id == id) return &u;
+    return nullptr;
+}
+static void t_summary() {
+    section("build summary");
+    {
+        SummaryUse u;
+        u.limit = 10;
+        u.used = 8;  const int a = u.level();
+        u.used = 9;  const int b = u.level();
+        u.used = 10; const int c = u.level();
+        u.used = 11; const int d = u.level();
+        u.limit = 0; const int e = u.level();
+        check(a == 0 && b == 1 && c == 1 && d == 2 && e == 0, "levels: below 90% fine, 90% up to the limit noted, over the limit marked, no limit fine");
+    }
+    Profile tp = toyProfile();
+    tp.mainCsr1Depth = 2;                                   // the toy's 2 one-byte CSR writes fill it: 100%, noted but not over
+    Result r = buildP(std::string(kToyMain) + kToyPeri, tp);
+    BuildSummary s = buildSummary(r, tp);
+    const SummaryUse* mi = row(s.sizes, "main.image");
+    const SummaryUse* mc = row(s.sizes, "main.code");
+    const SummaryUse* sw = row(s.sizes, "sram.main");
+    const SummaryUse* ee = row(s.sizes, "eeprom");
+    check(r.ok && s.ok && s.errors == 0 && mi && mi->used == (int64_t)r.main.bytes.size() && mi->limit == 64 && mi->limitFrom == "main_capacity_bytes",
+          "the Main image against main_capacity_bytes", codes(r));
+    check(mc && mc->used == 13 && mc->limit == 256 && sw && sw->used == (int64_t)((r.main.bytes.size() + 3) / 4) && sw->limit == 16,
+          "the code against max_code_bytes; the SRAM window in words (64 bytes = 16 words)");
+    check(ee && ee->used == (int64_t)(r.main.bytes.size() + r.peri.bytes.size()) && ee->limit == tp.eepromCapacity, "the EEPROM: both images, against eeprom_capacity");
+    const SummaryUse* c1 = row(s.tables, "table.MainCsrOneByteDesc_16b");
+    check(c1 && c1->used == 2 && c1->limit == 2 && c1->level() == 1 && c1->limitFrom == "main_csr1_depth" && s.tables.front().id == c1->id && s.worstLevel() == 1,
+          "a full table is noted (not over) and listed first");
+    bool sorted = true;
+    for (size_t i = 1; i < s.tables.size(); i++) sorted &= s.tables[i - 1].used * 1000 / std::max<int64_t>(1, s.tables[i - 1].limit) >= s.tables[i].used * 1000 / std::max<int64_t>(1, s.tables[i].limit);
+    check(sorted && row(s.tables, "table.DeviceMap") && row(s.tables, "table.MAIN_CONST_POOL")->unit == "bytes", "the tables, the fullest first; the const pool counts bytes");
+    const std::string t = formatSummary(s);
+    check(t.find("NOTE: something is at 90% or more") != std::string::npos && t.find(">=90%") != std::string::npos && t.find("(main_csr1_depth)") != std::string::npos, "the text marks it", t);
+
+    Profile small = toyProfile();
+    small.maxCodeBytes = 8;                                 // the toy's 13 bytes of Main code do not fit: E302
+    Result bad = buildP(kToyMain, small);
+    BuildSummary sb = buildSummary(bad, small);
+    const SummaryUse* bc = row(sb.sizes, "main.code");
+    const std::string tb = formatSummary(sb);
+    check(!sb.ok && sb.errors >= 1 && tb.find("the build failed") != std::string::npos && tb.find("everything fits") == std::string::npos && tb.find("not placed") != std::string::npos,
+          "a failed build: said so, no EEPROM row, never 'everything fits'", tb);
+    check(!bc || (bc->used == 13 && bc->level() == 2), "the code that does not fit is OVER when it is shown");
+
+    Result so = build(kCalls, CallModel::SoftRet);
+    BuildSummary ss = buildSummary(so, Profile());
+    int slots = 0;
+    for (const ProcInfo& p : so.procs) slots += p.slot >= 0;
+    const bool stage = !ss.reservedScratchpad.empty() && ss.reservedScratchpad.back() == std::make_pair(Profile().retStageBase, 2);
+    check(so.ok && ss.callModel == "softret" && ss.procedures == 3 && ss.maxCallDepth == so.maxCallDepth && stage &&
+          (slots == 0 || ss.reservedScratchpad.front() == std::make_pair(Profile().retSlotBase, 2 * slots)),
+          "softret: the procedures and the scratchpad bytes it reserves", formatSummary(ss));
+    BuildSummary si = buildSummary(build(kCalls, CallModel::Inline), Profile());
+    check(si.callModel == "inline" && si.reservedScratchpad.empty(), "inline reserves nothing");
+
+    Options o;
+    o.wcetQueries.push_back("a:b");
+    std::vector<Source> v{Source{"t.asm", ".main\na: EXEC_CSR WRITE8 0x10, 1\nb: JMP a\n"}};
+    Result w = assemble(v, nullptr, o);
+    BuildSummary sw2 = buildSummary(w, o.profile);
+    const std::string tw = formatSummary(sw2);
+    check(w.ok && sw2.wcet.size() == 1 && tw.find("planning values, not a timing signoff") != std::string::npos && tw.find("a -> b") != std::string::npos, "the WCET results, marked as planning values", tw);
+}
+
 static void t_wcet() {
     section("WCET and reachability");
     const std::string src =
@@ -1336,6 +1406,7 @@ int main() {
     t_call_models();
     t_call_rules();
     t_wcet();
+    t_summary();
     t_readiness();
     t_misc();
     t_dataflow();
