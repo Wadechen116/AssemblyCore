@@ -27,6 +27,25 @@ def report(ok, what, detail=""):
         if detail:
             print("        " + detail.strip().replace("\n", "\n        ")[:1500])
 
+def replays(achw):
+    """The [datasource] lines DEVICE = replay FILE [on_mismatch=...] of a hardware description: what the IDE replays (asmsim --replay)."""
+    out, section = [], ""
+    for line in open(achw, encoding="utf-8"):
+        line = line.split(";", 1)[0].strip()
+        if line.startswith("["):
+            section = line.strip("[]").strip()
+            continue
+        if section != "datasource" or "=" not in line:
+            continue
+        dev, v = [x.strip() for x in line.split("=", 1)]
+        w = v.split()
+        if w and w[0] == "replay" and len(w) > 1:
+            f = v[len("replay"):].strip()
+            f = f[1:f.index('"', 1)] if f.startswith('"') else f.split()[0]
+            mode = "virtual" if "on_mismatch=virtual" in v else "stop"
+            out.append((dev, os.path.join(os.path.dirname(achw), f), mode))
+    return out
+
 def parse(path):
     p = {"source": [], "include_dir": [], "scenario": [], "wcet": []}
     for line in open(path, encoding="utf-8"):
@@ -124,6 +143,9 @@ for proj in projects:
                 cmd += ["--env", p["environment"]]
             if p.get("simparams"):                                  # the project's hardware parameters, as the IDE runs it
                 cmd += ["--params", p["simparams"]]
+            if p.get("hardware"):                                   # devices that answer from a recording, as the IDE runs them
+                for dev, f, mode in replays(os.path.join(d, p["hardware"])):
+                    cmd += ["--replay", dev + "=" + arg(f, d), "--replay-mismatch", mode]
             cmd += ["--scenario", scn]
             rc3, out3 = run([c for c in cmd if c != "--wcet" and not (":" in c and c in p["wcet"])], d)
             report(rc3 == 0 and "scenario: PASS" in out3, "%s: scenario %s" % (model, scn), out3)

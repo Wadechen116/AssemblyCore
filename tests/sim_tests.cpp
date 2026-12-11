@@ -1919,6 +1919,116 @@ static void t_device_status() {
     check(d[0].xfers == imuAt60k && d[0].last.at == lastAt60k && h && !h->valid, "after a rewind the counts, the last transaction and the values are those of that moment");
 }
 
+// Recording and replay (docs/SIM.md 4e, W-9a): a device answers from what was recorded, in order; a transaction not recorded next stops the run
+// (or the model takes over); a rewind replays from the recording again.
+static void t_replay() {
+    section("recording and replay");
+    const char* src =
+        ".devmap 0, I2C, 0x68, DEV_IMU\n.devmap 1, I2C, 0x50, DEV_PLAIN\n"
+        ".main\nh: JMP h\n"
+        ".peri\n EXEC_XFER WRITE dev=DEV_IMU, addr=0x6B, addrlen=1, data=0x00\n"
+        "l: EXEC_XFER READ dev=DEV_IMU, len=2, ptr=0, ext=[0x43]\n EXEC_XFER READ dev=DEV_PLAIN, addr=0x01, addrlen=1, ptr=4\n JMP l\n";
+    Result r = assemble1(src);
+    if (!r.ok) { check(false, "replay program assembles", diags(r)); return; }
+    SimConfig cfg = pinned();
+    cfg.env = "[device imu]\naddr = 0x68\nkind = virtual\nfield gx = 0x43 s16be scale=0.5 unit=dps\ngen gx = ramp from=0 to=1000 time=40000\n\n"
+              "[device plain]\naddr = 0x50\nreg 0x01 = 0x77, 0x78, 0x79\n";
+    RunLimits l;
+    l.stopOnIdle = false;
+    l.maxCycles = 40000;
+    // record
+    SimConfig rc = cfg;
+    rc.record = true;
+    Simulator a(r, rc);
+    check(a.ok(), "the environment loads", a.configErrors().empty() ? "" : a.configErrors()[0]);
+    if (!a.ok()) return;
+    a.run(l);
+    const std::vector<RecordedXfer> rec = a.recorded();
+    int imuN = 0, plainN = 0;
+    for (const RecordedXfer& x : rec) (x.device == "imu" ? imuN : plainN)++;
+    check(rec.size() > 6 && imuN > 3 && plainN > 2 && !rec[0].read && rec[0].reg == 0x6B && rec[0].data == std::vector<uint8_t>{0x00} && rec[1].read && rec[1].len == 2,
+          "every transaction a device answered is recorded, in order (the write first)", std::to_string(rec.size()));
+    std::string text = formatRecordingHeader({{"version", "1"}, {"program", "t"}});
+    for (const RecordedXfer& x : rec) text += formatRecordedXfer(x);
+    Recording back;
+    std::string err;
+    bool same = parseRecording(text, back, err) && back.xfers.size() == rec.size() && back.info.size() == 2 && back.info[1].second == "t";
+    for (size_t i = 0; same && i < rec.size(); i++)
+        same = back.xfers[i].at == rec[i].at && back.xfers[i].device == rec[i].device && back.xfers[i].read == rec[i].read && back.xfers[i].reg == rec[i].reg &&
+               back.xfers[i].len == rec[i].len && back.xfers[i].data == rec[i].data && back.xfers[i].ack == rec[i].ack && back.xfers[i].source == rec[i].source;
+    check(same, "a recording as text reads back the same", err);
+    Recording bad;
+    check(!parseRecording("10 imu R 0x43/1 2 ack 01\n", bad, err) && err.find("line 1") == 0, "a read that records too few bytes is refused, with its line", err);
+    check(!parseRecording("# c\n10 imu X 0x43/1 2 ack\n", bad, err) && err.find("line 2") == 0, "R or W", err);
+    check(std::string(stopReasonName(StopReason::ReplayMismatch)) == "replay mismatch", "the stop reason has a name");
+
+    auto sourceOf = [&](const std::string& dev, bool cut, ReplaySource::OnMismatch m, size_t keep = 0) {
+        ReplaySource s;
+        s.file = "/x/bench.rec";
+        s.onMismatch = m;
+        for (const RecordedXfer& x : back.xfers) if (x.device == dev) s.xfers.push_back(x);
+        if (cut) s.xfers.resize(keep);
+        return s;
+    };
+    // replay both devices: the same run
+    SimConfig pc = cfg;
+    pc.replays["imu"] = sourceOf("imu", false, ReplaySource::OnMismatch::Stop);
+    pc.replays["plain"] = sourceOf("plain", false, ReplaySource::OnMismatch::Stop);
+    Simulator b(r, pc);
+    Simulator a2(r, cfg);
+    a2.run(l);
+    b.enableHistory(5000, 200);
+    RunResult rb = b.run(l);
+    std::vector<DeviceStatus> da = a2.deviceStatus(), db = b.deviceStatus();
+    check(b.ok() && rb.reason == StopReason::CycleLimit && b.replayMismatch().empty() && b.dumpState() == a2.dumpState(), "replayed, the run ends exactly as the recorded one",
+          b.replayMismatch());
+    check(db.size() == 2 && db[0].kind == "replay" && db[0].source == "replay bench.rec" && db[0].xfers == da[0].xfers && db[0].last.data == da[0].last.data,
+          "the card: kind replay, the file, the same transactions");
+    check(!db.empty() && db[0].fields.size() == 1 && db[0].fields[0].valid && db[0].fields[0].value == da[0].last.data[1] * 0.5 + da[0].last.data[0] * 128.0,
+          "the fields are decoded from the recorded bytes");
+    // rewind: the recording answers again from that point
+    check(b.rewindTo(20000), "wind back to cycle 20000");
+    const uint64_t at20k = b.deviceStatus()[0].xfers;
+    l.maxCycles = 20000;
+    b.run(l);
+    check(b.replayMismatch().empty() && at20k < da[0].xfers && b.deviceStatus()[0].xfers == da[0].xfers && b.dumpState() == a2.dumpState(),
+          "after a rewind the replay goes on from that point of the recording: the same end again");
+    l.maxCycles = 40000;
+    // too few recorded: stop
+    SimConfig sc = cfg;
+    sc.replays["imu"] = sourceOf("imu", true, ReplaySource::OnMismatch::Stop, 2);
+    Simulator c(r, sc);
+    RunResult rcut = c.run(l);
+    check(rcut.reason == StopReason::ReplayMismatch && rcut.detail.find("imu: the recording has no more transactions (2 used)") == 0 && c.replayMismatch() == rcut.detail,
+          "the recording runs out: the run stops (replay mismatch) and says what the program sent", rcut.detail);
+    check(c.deviceStatus()[0].last.valid && !c.deviceStatus()[0].last.ack, "that transaction ends as a NACK");
+    // a different transaction than recorded: stop, naming both
+    SimConfig dc = cfg;
+    ReplaySource changed = sourceOf("imu", false, ReplaySource::OnMismatch::Stop);
+    changed.xfers[1].reg = 0x45;
+    dc.replays["imu"] = changed;
+    Simulator d(r, dc);
+    RunResult rd = d.run(l);
+    check(rd.reason == StopReason::ReplayMismatch && rd.detail.find("transaction 2 of the recording is R 0x45/1 len 2") != std::string::npos && rd.detail.find("sent R 0x43/1 len 2") != std::string::npos,
+          "a transaction that is not the one recorded: stop, naming both", rd.detail);
+    // OnMismatch::Virtual: the model goes on, a note says so
+    SimConfig vc = cfg;
+    vc.replays["imu"] = sourceOf("imu", true, ReplaySource::OnMismatch::Virtual, 2);
+    Simulator v(r, vc);
+    struct Notes : EventSink {
+        std::vector<std::string> t;
+        void onEvent(const Event& e) override { if (e.type == EventType::Note) t.push_back(e.text); }
+    };
+    auto notes = std::make_shared<Notes>();
+    v.addSink(notes);
+    RunResult rv = v.run(l);
+    std::vector<DeviceStatus> dv = v.deviceStatus();
+    bool noted = false;
+    for (const std::string& t : notes->t) noted |= t.find("imu: the recording has no more transactions") == 0 && t.find("own model answers") != std::string::npos;
+    check(rv.reason == StopReason::CycleLimit && v.replayMismatch().empty() && noted && dv[0].source == "virtual (replay bench.rec left)" && dv[0].xfers == da[0].xfers,
+          "on_mismatch = virtual: the device's model answers from then on, a note says so, the card says it left the recording", dv.empty() ? "" : dv[0].source);
+}
+
 // virtualDeviceTouched: which fields a transaction touches (the rows an ISA Top card flashes), worked out from the state before it.
 static void t_device_touched() {
     section("device status: the fields a transaction touches");
@@ -2093,6 +2203,7 @@ int main() {
     t_virtual_device();
     t_device_status();
     t_device_touched();
+    t_replay();
     t_scenario();
     t_params();
     std::printf("\n%s  %d passed, %d failed\n", g_fail ? "FAILED" : "OK    ", g_pass, g_fail);

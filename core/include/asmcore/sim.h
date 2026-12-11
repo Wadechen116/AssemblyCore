@@ -88,6 +88,38 @@ struct DeviceStatus {
     std::vector<DeviceFieldValue> fields;         // kind = virtual only
 };
 
+// ---- recording and replay (docs/EDGE_SENSORS.md 10.16, W-9a; docs/SIM.md 4e) -----------------------------------------------------------
+// One transaction a device answered, as a recording (.rec) keeps it.
+struct RecordedXfer {
+    Cycle at = 0;                                 // when it finished (simulator cycles)
+    std::string device;                           // the [device] name
+    bool read = true, ack = true;
+    uint32_t reg = 0;                             // the register address bytes sent (addrLen of them)
+    int addrLen = 1, len = 1;                     // len: bytes read (a write writes one byte)
+    std::vector<uint8_t> data;                    // read: the bytes returned (none on a NACK); write: the byte written
+    std::string source;                           // what answered: "CH341 #0", "sim", "virtual" ... (information only)
+};
+struct Recording {
+    std::vector<std::pair<std::string, std::string>> info;   // the "#! key = value" lines: version, program, created, device ...
+    std::vector<RecordedXfer> xfers;
+};
+// The text of a recording: a comment block, the "#! key = value" lines, then one line per transaction:
+//   <cycle> <device> R|W <reg>/<addrLen> <len> ack|nack [hex bytes ...] [src=<source>]
+std::string formatRecordingHeader(const std::vector<std::pair<std::string, std::string>>& info);
+std::string formatRecordedXfer(const RecordedXfer& x);
+// false + error "line N: ..." when it is not a recording.
+bool parseRecording(const std::string& text, Recording& out, std::string& error);
+// "R 0x43/1 len 6", "W 0x6B/1 = 0x00": a transaction for messages.
+std::string describeXfer(bool read, uint32_t reg, int addrLen, int len, const std::vector<uint8_t>& data);
+// A device that answers from a recording instead of its model (SimConfig::replays).
+struct ReplaySource {
+    std::string file;                             // shown on the card ("replay imu.rec") and in messages
+    std::vector<RecordedXfer> xfers;              // this device's transactions, in order
+    // The program sends a transaction that is not the next one recorded (or the recording has no more): stop the run (StopReason::ReplayMismatch,
+    // the transaction ends as a NACK) or go on with the device's own model (the virtual module) from its initial state, with a note.
+    enum class OnMismatch { Stop, Virtual } onMismatch = OnMismatch::Stop;
+};
+
 // ---- extension points ------------------------------------------------------------------------------------------------------
 // What an action (the effect of one bit of a CSR) is allowed to touch.
 class ActionContext {
@@ -113,6 +145,10 @@ struct I2cReply {
     // Not empty: the device could not answer at all (a live connection failed: adapter unplugged, USB error; EDGE_SENSORS 10.6.1). The
     // transaction ends as a NACK (peri.error) and run() stops with StopReason::DeviceLink, detail "<device>: <linkError>".
     std::string linkError;
+    // Not empty: the transaction is not the one a recording expected (replay, docs/SIM.md 4e): it ends as a NACK and run() stops with
+    // StopReason::ReplayMismatch, detail "<device>: <mismatch>".
+    std::string mismatch;
+    std::string warning;          // not empty: told as a note event (e.g. "the recording ran out; the virtual module answers from now on")
 };
 class I2cDevice {
 public:
@@ -123,6 +159,7 @@ public:
     virtual I2cReply write(uint32_t reg, int addrLen, const std::vector<uint8_t>& data, std::vector<int64_t>& state, Cycle now) = 0;
     // For the ISA Top device cards (docs/SIM.md 4c). The defaults describe the built-in virtual device and nothing for any other.
     virtual std::string source() const { return "sim"; }
+    virtual std::string sourceNow(const std::vector<int64_t>& /*state*/) const { return source(); }   // the source at this point of the run
     virtual bool reportsNack() const { return true; }
     // The value of each field now (nothing in `state` changes).
     virtual std::vector<DeviceFieldValue> fieldsNow(const std::vector<int64_t>& state, Cycle now) const;
@@ -172,6 +209,10 @@ struct SimConfig {
     // Device name -> the kind to build it as instead of the environment file's (the IDE relays a device to a real sensor this way,
     // docs/EDGE_SENSORS.md W-9g: the environment file stays as it is). The factory sees the environment's kind as key "base_kind".
     std::map<std::string, std::string> deviceKinds;
+    // Device name -> the recording it answers from (kind "replay", docs/SIM.md 4e; asmsim --replay, the IDE's [datasource] DEVICE = replay FILE).
+    // The device the environment file describes stays next to it for OnMismatch::Virtual.
+    std::map<std::string, ReplaySource> replays;
+    bool record = false;          // Simulator::recorded() keeps every transaction a device answers (asmsim --record)
 };
 
 // ---- faults, stops, breakpoints --------------------------------------------------------------------------------------------
@@ -199,7 +240,9 @@ struct EventRecord {
     Cycle handled() const { return returned ? returnedAt - dispatchedAt : 0; }      // dispatch -> ERET
 };
 enum class StopReason { None, CycleLimit, InstrLimit, Breakpoint, Watchpoint, Fault, Idle, Condition, Cancelled, TimeLimit,
-                        DeviceLink };      // a device could not answer (I2cReply::linkError): the live connection failed
+                        DeviceLink,        // a device could not answer (I2cReply::linkError): the live connection failed
+                        ReplayMismatch };  // a transaction is not the one the recording expected (I2cReply::mismatch, docs/SIM.md 4e)
+const char* stopReasonName(StopReason r);       // "cycle limit", "replay mismatch" ...
 struct RunLimits {
     Cycle maxCycles = 1000000;    // relative to the cycle at which run() starts; 0 = unlimited
     uint64_t maxInstrs = 0;       // 0 = unlimited
@@ -408,6 +451,10 @@ public:
     // The I2C devices of the environment and what has happened on each (docs/SIM.md 4c; the ISA Top device cards). Part of the state:
     // a rewind gives the counts and the last transaction of that moment. Side-effect free.
     std::vector<DeviceStatus> deviceStatus() const;
+    // SimConfig::record: every transaction a device answered, in the order this object ran them (a rewind does not take any back: asmsim runs once).
+    const std::vector<RecordedXfer>& recorded() const;
+    // The first replay mismatch of this object's runs ("" = none): "<device>: <what>". asmsim exits with 3 when there was one.
+    const std::string& replayMismatch() const;
     bool lookupLabel(Domain d, const std::string& name, uint32_t& pc) const;   // a label of the assembled program
     bool eval(const std::string& expr, int64_t& value, std::string& error) const;   // expressions over everything above
 

@@ -1128,6 +1128,26 @@ static void t_live_relay() {
         std::vector<std::string> e2;
         Hardware bad;
         check(!parseHardware("[datasource]\nimu = live\n", bad, e2), "a [datasource] line without a connection does not parse");
+        // replay (W-9a) and on_mismatch
+        Hardware rp;
+        const char* rt = "[hardware]\nname = t\n[device imu]\naddr = 0x68\nindex = 0\n[device tmp]\naddr = 0x48\nindex = 1\n[connection bench]\ntype = ch341\n"
+                         "[datasource]\nimu = replay \"rec/bench 1.rec\" on_mismatch=virtual\ntmp = live bench on_mismatch=live\n";
+        check(parseHardware(rt, rp, e2) && rp.dataSources.size() == 2 && rp.dataSources[0].source == "replay" && rp.dataSources[0].file == "rec/bench 1.rec" &&
+              rp.dataSources[0].onMismatch == "virtual" && rp.dataSources[1].onMismatch == "live", "DEVICE = replay \"FILE\" on_mismatch=..., live ... on_mismatch=live", e2.empty() ? "" : e2[0]);
+        Hardware rb;
+        check(parseHardware(serializeHardware(rp), rb, e2) && serializeHardware(rb) == serializeHardware(rp) && serializeHardware(rp).find("\"rec/bench 1.rec\"") != std::string::npos,
+              "written out again unchanged (a file name with a space stays quoted)");
+        int rerr = 0;
+        for (const HwProblem& p : validateHardware(rp)) if (p.error && p.where.find("datasource") == 0) rerr++;
+        check(rerr == 0, "a valid replay and a live device with on_mismatch=live have no errors");
+        rp.dataSources[0].onMismatch = "live";
+        rp.dataSources[1].onMismatch = "maybe";
+        int replayLive = 0, liveMaybe = 0;
+        for (const HwProblem& p : validateHardware(rp)) {
+            if (p.error && p.message.find("on_mismatch of a replay is stop or virtual") != std::string::npos) replayLive++;
+            if (p.error && p.message.find("on_mismatch of a live device is stop, virtual or live") != std::string::npos) liveMaybe++;
+        }
+        check(replayLive == 1 && liveMaybe == 1, "on_mismatch: a replay cannot go live; an unknown value is an error");
     }
     // the relay in a simulator
     const char* hwText = "[hardware]\nname = t\n[device imu]\naddr = 0x68\nindex = 0\nkind = virtual\nfield gx = 0x43 s16be scale=0.5 unit=dps\ngen gx = fixed value=7\n"
@@ -1169,6 +1189,28 @@ static void t_live_relay() {
         check(d && d->kind == "live" && d->source == "CH341 #2" && !d->reportsNack && d->last.data == std::vector<uint8_t>{0x00, 0x28}, "the card: source CH341 #2, no NACK reporting, the bytes the sensor gave");
         check(d && d->fields.size() == 1 && d->fields[0].valid && d->fields[0].value == 20 && d->fields[0].generator == "live" && d->last.touched == std::vector<std::string>{"gx"},
               "the field is decoded from the bytes read (40 * 0.5 = 20 dps), not generated (7); the read touched gx");
+        // the session recording (W-9a / W-9f): what the sensor answered is kept; a restart goes over it again from the recording
+        const size_t sent = fake->log.size();
+        check(relay->recordedCount() == sent && relay->recordedOf("imu", 2).size() == 2 && relay->recordedOf("imu", 2)[1].data == std::vector<uint8_t>{0x00, 0x28} &&
+              relay->recordedOf("imu", 1)[0].source == "CH341 #2", "every transaction the sensor answered is in the session recording", std::to_string(relay->recordedCount()) + " / " + std::to_string(sent));
+        asmcore::sim::Recording back;
+        std::string rerr;
+        check(asmcore::sim::parseRecording(relay->recordingText({{"version", "1"}}), back, rerr) && back.xfers.size() == sent && back.info.size() == 2 && back.info[1].second.find("imu addr=0x69 connection=bench") == 0,
+              "as a .rec file it reads back: the transactions and the device line", rerr);
+        r.clear();
+        r.ses.reset();
+        r.waitFor([](const SimUpdate& x) { return x.eventsReset; });
+        r.clear();
+        r.ses.run(spec);
+        u = r.waitStop(10000);
+        d = u && u->view && u->view->devices.size() == 1 ? &u->view->devices[0] : nullptr;
+        check(fake->log.size() == sent && u && u->stop.reason == asmcore::sim::StopReason::CycleLimit && d && d->xfers == sent && d->fields.size() == 1 && d->fields[0].value == 20,
+              "restarted and run as far again: every transaction comes from the recording, none reaches the sensor; the card shows the recorded values",
+              std::to_string(fake->log.size()) + " / " + std::to_string(sent));
+        r.clear();
+        r.ses.run(spec);
+        u = r.waitStop(10000);
+        check(fake->log.size() > sent && relay->recordedCount() == fake->log.size(), "past the end of the recording the sensor answers again, and the recording grows");
         // the link fails in the middle of the run: a NACK, the run stops with DeviceLink
         fake->failAfter = fake->transfers + 1;
         r.clear();
@@ -1187,6 +1229,101 @@ static void t_live_relay() {
         check(d && fake->log.size() == before && d->source == "virtual (CH341 #2 failed)" && d->reportsNack && d->fields.size() == 1 && d->fields[0].value == 7,
               "after useVirtual the link is not used again; the virtual module answers and the card says so", d ? d->source : "");
         check(!relay->anyLive(), "no device is live any more");
+    }
+    // a run that goes another way than the recording: on_mismatch = stop (default) | virtual | live
+    for (const char* mode : {"", "virtual", "live"}) {
+        Hardware h2 = hw;
+        h2.dataSources[0].onMismatch = mode;
+        setLinkMakerForTests([&](const HwConnection&, int) {
+            fake = std::make_shared<FakeLink>("CH341 #0", false);
+            fake->regs[0x69][0x43] = 0x00;
+            fake->regs[0x69][0x44] = 0x28;
+            return fake;
+        });
+        std::shared_ptr<LiveRelay> relay = LiveRelay::fromHardware(h2, nullptr);
+        relay->openAll();
+        auto hooks = std::make_shared<DeviceHooks>();
+        relay->install(hooks->ext, hooks->kinds);
+        SessionRig r;
+        r.ses.load(buildSource(src), env, asmcore::Profile(), pinnedBase(), nullptr, hooks);
+        r.disp->pumpUntil([&] { return r.loadedCount > 0; }, 5000);
+        RunSpec spec;
+        spec.maxCycles = 30000;
+        spec.stopOnIdle = false;
+        r.clear();
+        r.ses.run(spec);
+        r.waitStop(10000);
+        // as if the program had read another register the first time: the recorded read is of 0x45
+        asmcore::sim::RecordedXfer x;
+        relay->recordedAt("imu", 1, x);
+        x.reg = 0x45;
+        const size_t n = relay->recordedCount();
+        std::vector<asmcore::sim::RecordedXfer> rest = relay->recordedOf("imu", n);
+        relay->dropRecordedFrom("imu", 1);
+        relay->appendRecorded(x);
+        for (size_t i = 2; i < rest.size(); i++) relay->appendRecorded(rest[i]);
+        const size_t sent = fake->log.size();
+        r.clear();
+        r.ses.reset();
+        r.waitFor([](const SimUpdate& v) { return v.eventsReset; });
+        r.clear();
+        r.ses.run(spec);
+        const SimUpdate* u = r.waitStop(10000);
+        const asmcore::sim::DeviceStatus* d = u && u->view && u->view->devices.size() == 1 ? &u->view->devices[0] : nullptr;
+        bool noted = false;
+        if (u) for (const std::string& m : u->messages) noted |= m.find("transaction 2 recorded from the sensor this session is R 0x45/1 len 2") != std::string::npos;
+        for (const SimUpdate& v : r.ups)
+            for (const auto& e : v.events) noted |= e.type == asmcore::sim::EventType::Note && e.text.find("transaction 2 recorded from the sensor this session is R 0x45/1 len 2") != std::string::npos;
+        if (std::string(mode).empty())
+            check(u && u->stop.reason == asmcore::sim::StopReason::ReplayMismatch && u->stop.detail.find("imu: transaction 2 recorded from the sensor this session is R 0x45/1 len 2") == 0 &&
+                  u->stop.detail.find("now sends R 0x43/1 len 2") != std::string::npos && fake->log.size() == sent,
+                  "on_mismatch = stop (default): the run stops and names both transactions; nothing reaches the sensor", u ? u->stop.detail : "");
+        else if (std::string(mode) == "virtual")
+            check(u && u->stop.reason == asmcore::sim::StopReason::CycleLimit && fake->log.size() == sent && d && d->source == "virtual (CH341 #0: left the recording)" && d->fields[0].value == 7 && noted,
+                  "on_mismatch = virtual: the virtual module answers from there on (7 dps), a note says why, the sensor is not used", d ? d->source : "");
+        else
+            check(u && u->stop.reason == asmcore::sim::StopReason::CycleLimit && fake->log.size() > sent && fake->log[sent] == "R 69 43 /2" && noted &&
+                  relay->recordedOf("imu", 2)[1].reg == 0x43, "on_mismatch = live: the sensor answers from there on, the rest of the recording is replaced by what it says now",
+                  fake->log.size() > sent ? fake->log[sent] : "");
+    }
+    {   // scanning a connection (W-9e)
+        Hardware sh;
+        std::vector<std::string> se;
+        parseHardware("[hardware]\nname = t\n[sensor MPU6050]\naddr = 0x68\nid = 0x75:0x68\n[sensor BMX]\naddr = 0x77\nid = 0x0F:0xBC\n[sensor NOID]\naddr = 0x40\n"
+                      "[connection bench]\ntype = ch341\n", sh, se);
+        const std::vector<ScanProbe> probes = scanProbesOf(sh);
+        check(probes.size() == 2 && probes[0].sensor == "MPU6050" && probes[0].reg == 0x75 && probes[0].value == 0x68 && probes[1].addr == 0x77,
+              "the probes: the sensor definitions that have an identity");
+        for (bool nack : {false, true}) {
+            setLinkMakerForTests([&](const HwConnection&, int) {
+                fake = std::make_shared<FakeLink>("CH341 #0", nack);
+                fake->regs[0x48][0x00] = 0x12;                                  // a sensor without an identity
+                fake->regs[0x48][0x01] = 0x34;
+                fake->regs[0x68][0x75] = 0x68;                                  // an MPU6050 (0x00 reads 0)
+                fake->regs[0x77][0x00] = 0xFF;                                  // reads 0xFF at 0x00 / 0x01: only its identity finds it (without NACK)
+                fake->regs[0x77][0x01] = 0xFF;
+                fake->regs[0x77][0x0F] = 0xBC;
+                return fake;
+            });
+            std::vector<ScanHit> hits;
+            const std::string err = scanConnection(sh.connections[0], 0, probes, hits);
+            std::string seen;
+            for (const ScanHit& h : hits) seen += std::to_string(h.addr) + (h.matches.empty() ? "" : "=" + h.matches[0]) + " ";
+            bool writes = false;
+            for (const std::string& l : fake->log) writes |= l.compare(0, 2, "W ") == 0;
+            check(err.empty() && hits.size() == 3 && hits[0].addr == 0x48 && hits[0].matches.empty() && hits[1].addr == 0x68 && hits[1].matches == std::vector<std::string>{"MPU6050"} &&
+                  hits[2].addr == 0x77 && hits[2].matches == std::vector<std::string>{"BMX"} && hits[0].byAck == nack && !writes && !fake->isOpen(),
+                  nack ? "a link that reports NACK: what acknowledges; identities name the sensors; nothing is written; closed again"
+                       : "a CH341 (no NACK): what does not read 0xFF, and the one found only by its identity", err + " | " + seen);
+            check(nack ? hits[0].bytes == std::vector<uint8_t>{0x12} : hits[0].bytes == std::vector<uint8_t>{0x12, 0x34}, "the bytes read at register 0x00 are kept");
+        }
+        std::vector<ScanHit> part;
+        int calls = 0;
+        scanConnection(sh.connections[0], 0, {}, part, [&](int a) { calls++; return a < 0x50; });
+        check(calls == 0x50 - 0x08 + 1 && part.size() == 1 && part[0].addr == 0x48, "progress can stop the scan; what was found so far is kept");
+        fake->failAfter = 0;
+        setLinkMakerForTests([&](const HwConnection&, int) { fake = std::make_shared<FakeLink>("CH341 #0", false); fake->failOpen = true; return fake; });
+        check(scanConnection(sh.connections[0], 0, probes, part).find("no CH341 #0") == 0, "an adapter that does not open: the scan says why");
     }
     {   // a connection that does not open: Debugger::start asks; without an answer it does not start
         setLinkMakerForTests([&](const HwConnection&, int) {

@@ -309,16 +309,24 @@ bool parseHardware(const std::string& text, Hardware& out, std::vector<std::stri
                 HwDataSource d;
                 d.device = kv.first;
                 std::istringstream in(kv.second);
-                std::string tok;
-                in >> d.source >> d.connection;
+                std::string tok, what;
+                in >> d.source;
                 d.source = lower(d.source);
-                bool good = !d.source.empty() && !d.connection.empty();
+                in >> std::ws;
+                if (in.peek() == '"') {                              // a quoted file name (spaces)
+                    in.get();
+                    std::getline(in, what, '"');
+                } else in >> what;
+                if (d.source == "replay") d.file = what;
+                else d.connection = what;
+                bool good = !d.source.empty() && !what.empty();
                 while (good && in >> tok) {
                     long long v = 0;
-                    if (lower(tok.substr(0, 5)) == "addr=" && parseNum(tok.substr(5), v)) d.addr = (int)v;
+                    if (d.source != "replay" && lower(tok.substr(0, 5)) == "addr=" && parseNum(tok.substr(5), v)) d.addr = (int)v;
+                    else if (lower(tok.substr(0, 12)) == "on_mismatch=") d.onMismatch = lower(tok.substr(12));
                     else good = false;
                 }
-                if (!good) err(s, kv.first + ": DEVICE = live CONNECTION [addr=0x68]");
+                if (!good) err(s, kv.first + ": DEVICE = live CONNECTION [addr=0x68] [on_mismatch=stop|virtual|live], or DEVICE = replay FILE [on_mismatch=stop|virtual]");
                 else out.dataSources.push_back(d);
             }
         } else if (s.kind == "raw_inc") {
@@ -430,8 +438,13 @@ std::string serializeHardware(const Hardware& hw) {
     }
     if (!hw.dataSources.empty()) {
         std::vector<std::pair<std::string, std::string>> kv;
-        for (const HwDataSource& d : hw.dataSources)
-            kv.push_back({d.device, d.source + " " + d.connection + (d.addr >= 0 ? " addr=" + hex(d.addr, 2) : std::string())});
+        for (const HwDataSource& d : hw.dataSources) {
+            std::string v = d.source + " ";
+            if (d.source == "replay") v += d.file.find(' ') != std::string::npos ? "\"" + d.file + "\"" : d.file;
+            else v += d.connection + (d.addr >= 0 ? " addr=" + hex(d.addr, 2) : std::string());
+            if (!d.onMismatch.empty()) v += " on_mismatch=" + d.onMismatch;
+            kv.push_back({d.device, v});
+        }
         writeSection(o, "datasource", kv);
     }
     if (!hw.rawInc.empty()) {
@@ -901,7 +914,13 @@ std::vector<HwProblem> validateHardware(const Hardware& hw) {
         if (!dev) { err(w, "there is no device named " + d.device); continue; }
         if (!dev->simulated) err(w, "device " + d.device + " is not simulated (simulated = false): it has no place in the simulator to answer from");
         if (!sourced.insert(d.device).second) err(w, "device " + d.device + " has two data sources");
-        if (d.source != "live") err(w, "source '" + d.source + "' is not supported (live)");
+        if (d.source == "replay") {
+            if (d.file.empty()) err(w, "replay needs the recording: DEVICE = replay FILE");
+            if (!d.onMismatch.empty() && d.onMismatch != "stop" && d.onMismatch != "virtual") err(w, "on_mismatch of a replay is stop or virtual");
+            continue;
+        }
+        if (d.source != "live") { err(w, "source '" + d.source + "' is not supported (live, replay)"); continue; }
+        if (!d.onMismatch.empty() && d.onMismatch != "stop" && d.onMismatch != "virtual" && d.onMismatch != "live") err(w, "on_mismatch of a live device is stop, virtual or live");
         if (!hw.findConnection(d.connection)) err(w, "there is no connection named " + d.connection);
         const int a = d.addr >= 0 ? d.addr : dev->addr;
         if (a < 0 || a > 0x7F) { err(w, "the address must be a 7-bit address (0x00..0x7F)"); continue; }

@@ -263,7 +263,7 @@ protected:
         for (size_t i = 0; i < v_.cards_.size(); i++) {
             const IsaTopView::Card& c = v_.cards_[i];
             // virtual (simulated): blue; a real sensor: green; virtual after its connection failed: amber
-            const QColor fill(c.source == 1 ? "#2e6e4a" : c.source == 2 ? "#7a5c1c" : "#2f5d8a");
+            const QColor fill(c.source == 1 ? "#2e6e4a" : c.source == 2 ? "#7a5c1c" : c.source == 3 ? "#57407e" : "#2f5d8a");
             const QRectF r(S.cardX((int)i), S.cardY((int)i), S.w, S.h);
             p.setPen(QPen(fill.darker(150), 1));
             p.setBrush(fill);
@@ -280,7 +280,7 @@ protected:
             const QString badge = QString::fromUtf8(c.badge.c_str());
             const int bw = std::min((int)(r.width() / 2), QFontMetrics(sf).horizontalAdvance(badge) + 10);
             const QRectF tag(r.right() - bw - 6, r.y() + 4, bw, 16);
-            p.setBrush(QColor(c.source == 1 ? "#5fd38a" : c.source == 2 ? "#ffc44d" : "#4fa3ff"));
+            p.setBrush(QColor(c.source == 1 ? "#5fd38a" : c.source == 2 ? "#ffc44d" : c.source == 3 ? "#b98cff" : "#4fa3ff"));
             p.drawRoundedRect(tag, 4, 4);
             p.setFont(sf);
             p.setPen(QColor(10, 20, 40));
@@ -950,6 +950,10 @@ void IsaTopView::loadSensorInfo() {
         sensorOf_[d.name] = s && !s->type.empty() ? d.sensor + " (" + s->type + ")" : d.sensor;
     }
     for (const asmcore::HwDataSource& d : hw.dataSources) {
+        if (d.source == "replay") {
+            liveOf_[d.device] = "replay " + d.file.substr(d.file.find_last_of("/\\") + 1);
+            continue;
+        }
         const asmcore::HwConnection* c = hw.findConnection(d.connection);
         std::string type = c ? c->type : std::string("?");
         for (char& ch : type) ch = (char)std::toupper((unsigned char)ch);
@@ -977,11 +981,11 @@ void IsaTopView::refreshCards(const SimView* view) {
     const std::vector<asmcore::sim::DeviceStatus>& fromEnv = envDevices_;
     loadSensorInfo();
     // a card for each virtual device (2) and each device relayed to a real sensor (4) (U-10; scripted devices and the EEPROM have none)
-    auto carded = [this](const asmcore::sim::DeviceStatus& d) { return d.kind == "virtual" || d.kind == "live" || liveOf_.count(d.name) != 0; };
+    auto carded = [this](const asmcore::sim::DeviceStatus& d) { return d.kind == "virtual" || d.kind == "live" || d.kind == "replay" || liveOf_.count(d.name) != 0; };
     auto cardSet = [&](const std::vector<asmcore::sim::DeviceStatus>& v, bool fromFile) {
         std::vector<std::tuple<std::string, int, bool>> out;
         for (const auto& d : v)
-            if (carded(d)) out.push_back(std::make_tuple(d.name, d.addr, fromFile ? liveOf_.count(d.name) != 0 : d.kind == "live"));
+            if (carded(d)) out.push_back(std::make_tuple(d.name, d.addr, fromFile ? liveOf_.count(d.name) != 0 : d.kind == "live" || d.kind == "replay"));
         return out;
     };
     const bool live = view != nullptr;
@@ -1012,12 +1016,15 @@ void IsaTopView::refreshCards(const SimView* view) {
         c.name = d.name;
         c.addr = d.addr;
         const auto lv = liveOf_.find(d.name);
-        if (live && d.kind == "live") {
-            c.source = d.source.compare(0, 7, "virtual") == 0 ? 2 : 1;
-            c.badge = c.source == 2 ? QCoreApplication::translate("IsaTopView", "virtual (%1 failed)").arg(QString::fromStdString(d.source.substr(d.source.find('(') + 1, d.source.find(" failed") - d.source.find('(') - 1))).toStdString()
-                                    : d.source;
+        if (live && (d.kind == "live" || d.kind == "replay")) {
+            const bool virt = d.source.compare(0, 7, "virtual") == 0;
+            c.source = virt ? 2 : d.kind == "replay" ? 3 : 1;
+            if (!virt) c.badge = d.source;
+            else if (d.source.find(" failed)") != std::string::npos)
+                c.badge = QCoreApplication::translate("IsaTopView", "virtual (%1 failed)").arg(QString::fromStdString(d.source.substr(d.source.find('(') + 1, d.source.find(" failed") - d.source.find('(') - 1))).toStdString();
+            else c.badge = QCoreApplication::translate("IsaTopView", "virtual (left the recording)").toStdString();
         } else if (!live && lv != liveOf_.end()) {
-            c.source = 1;
+            c.source = lv->second.compare(0, 7, "replay ") == 0 ? 3 : 1;
             c.badge = lv->second;
         } else c.badge = QCoreApplication::translate("IsaTopView", "virtual").toStdString();
         c.title = d.name + "  " + hexOf((uint32_t)d.addr, 2);
@@ -1037,12 +1044,13 @@ void IsaTopView::refreshCards(const SimView* view) {
             }
         }
         c.tip = d.name + " @ " + hexOf((uint32_t)d.addr, 2) + "  [" + c.sensor + "]  " + c.badge + "\n" +
-                (c.source == 1 ? QCoreApplication::translate("IsaTopView", "Real sensor: the values are the bytes it gave last, decoded:").toStdString()
+                (c.source == 3 ? QCoreApplication::translate("IsaTopView", "Recording: the values are the bytes recorded up to this point, decoded:").toStdString()
+                 : c.source == 1 ? QCoreApplication::translate("IsaTopView", "Real sensor: the values are the bytes it gave last, decoded:").toStdString()
                                : QCoreApplication::translate("IsaTopView", "What a read in this cycle would give (before it becomes register bytes):").toStdString());
         for (const asmcore::sim::DeviceFieldValue& f : d.fields) {
             std::string v = !live ? "- " + f.unit
                             : f.valid ? numberText(f.value) + (f.unit.empty() ? std::string() : " " + f.unit)
-                            : c.source == 1 ? QCoreApplication::translate("IsaTopView", "- (not read yet)").toStdString()
+                            : c.source == 1 || c.source == 3 ? QCoreApplication::translate("IsaTopView", "- (not read yet)").toStdString()
                                             : QCoreApplication::translate("IsaTopView", "- (not measured yet)").toStdString();
             while (!v.empty() && v.back() == ' ') v.pop_back();
             c.fields.push_back({f.name, v});

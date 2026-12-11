@@ -342,6 +342,24 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 編輯時的擺放空間：使用者回報「整張」或「100%」時拖不出原版面範圍。改為編輯時右邊、下面多留 400／300 單位的空白，方塊放進去後空白再往外推；三個縮放按鈕都算進空白；拖到視窗邊緣會自動捲動。新增 UI 測試 `theIsaTopGivesRoomToDragInto`。
 * 還沒有人實際在 Windows 上用滑鼠操作過（第 3.4 節）。
 
+### 2.32 錄製與重播、倒轉用錄製（W-9a／W-9f，2026-12-10）
+
+* 錄製檔 `.rec`（文字，一行一筆交易）；core 的重播裝置（`SimConfig::replays`，讀到第幾筆存在模擬器狀態裡），交易對不上時可設定，預設停止（`StopReason::ReplayMismatch`）。細節見 `docs/SIM.md` 4e。
+* asmsim：`--record`、`--replay DEV=FILE`、`--replay-mismatch`，對不上時結束碼 3；順便修正停止原因名稱表缺 3 個名稱的問題（遇到取消、時間到、連線失敗會讀到表外）。
+* `.achw`：`裝置 = replay 檔案 [on_mismatch=stop|virtual]`；live 可加 `on_mismatch=stop|virtual|live`（`docs/HARDWARE.md`）。
+* IDE：即時轉送時真實 sensor 的回答存進這次偵錯的錄製，每次停下寫到輸出資料夾的 `.rec`（本機設定 `live.record`，預設開）。倒轉、重新開始時已發生的交易由錄製回答，不再送給 sensor，原本的確認視窗改成輸出面板的一行說明。硬體設計器新增「重播」來源、「對不上時」欄、「錄製」勾選；ISA Top 重播卡片是紫色。
+* 範例 25 `25_replay_mpu6050`（錄製檔是 asmsim 從虛擬模組錄的範例資料，陀螺儀數值手改，已在檔頭與 README 註明）；`check_samples.py` 會讀 `[datasource]` 的 replay。
+* 測試：模擬器測試新增 1 組（總共 402 項）、services 新增（總共 603 項）、UI 測試新增 `aReplayedDeviceAnswersFromItsRecording` 並擴充 `theLiveRelayTalksToARealSensor`；新增 20 段繁中翻譯。
+* 尚未做：從 CSV 讀資料；實機錄製要等 CH341 實測。
+
+### 2.33 掃描匯流排與指定裝置（W-9e，2026-12-10）
+
+* 硬體設計器「裝置資料來源」頁新增 [掃描匯流排]：逐一試選定連線的 0x08～0x77。能回報 NACK 的轉接器看 ACK；CH341 從暫存器 0x00 讀 2 byte，不是全 0xFF 才算有裝置，並讀各 sensor 定義的識別暫存器比對。結果表可以把位址「指定給」模擬中的裝置。細節見 `docs/EDGE_SENSORS.md` 10.4.1。
+* 服務層 `scanConnection`、`scanProbesOf`（`AssemblyCoreIDE/services/live_relay.*`）；掃描只寫暫存器指標。
+* 測試：services 新增掃描測試；UI 測試 `theLiveRelayTalksToARealSensor` 加上掃描與指定。
+* 順便修正 MSVC 警告 C4996（錄製檔名用的 `localtime` 改成 `localtime_s`／`localtime_r`）。
+* 尚未做：實機掃描（等 CH341）、COM port 列舉與交握、CH347。
+
 ## 3. 後續計畫與未完成項目
 
 ### 3.1 等硬體答覆（阻塞模擬結果的可信度）
@@ -371,7 +389,7 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 | 反組譯器 | 把 softret 序列還原成 `CALL`／`RET` |
 | 語言 | 組譯器診斷、模擬器停止原因、範本註解仍是英文 |
 | 波形（2026-12-10 記錄，未排程） | 擴充 VCD 訊號（I2C 交易、暫存器、CSR、資料槽）、由交易推算 SCL/SDA、IDE 內建波形面板、ALU／管線訊號（`docs/SIM_VISUAL_DESIGN.md`「波形檢視」WV-1～WV-4） |
-| 裝置資料來源（2026-12-10 記錄，未排程） | 錄製與重播、倒轉用錄製（`docs/EDGE_SENSORS.md` 10.16，W-9a／W-9f）；自動偵測與掃描（W-9e）；CH347；CH341 實機測試（範例 22） |
+| 裝置資料來源 | COM port 列舉與交握（W-9c／W-9d）；CH347；CH341 實機測試（範例 22，含掃描）；從 CSV 讀資料（錄製與重播 W-9a／W-9f、掃描與指定 W-9e 已在 2026-12-10 完成，2.32、2.33） |
 | 發佈 | `dist` 未附 VC++ 執行階段，沒有安裝程式；macOS 未驗證 |
 
 ### 3.4 尚未在實機上確認的介面改動
@@ -384,6 +402,8 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 架構圖方塊的位置（依使用者對圖的描述排的）與閃爍節奏（範例 17 的 `sim.speed = 40`）。
 * Windows 上的 UI 測試自 2026-11-18 起未重跑。
 * ISA Top 編輯版面（2.31）：拖曳的手感、格線和預覽框的顏色、繞線結果是否好看、匯出入的檔案對話框。
+* 錄製與重播（2.32）：硬體設計器的重播欄位與選檔對話框、紫色卡片；接 CH341 時的錄製檔內容與倒轉行為。
+* 掃描匯流排（2.33）：接 CH341 實際掃描的結果是否準確、掃描時間、結果表的操作。
 
 ### 3.5 使用者指定順序、留到後面的三件事
 
@@ -457,7 +477,7 @@ Windows 建置在 `/mnt/d/WSL/acbuild_msvc`（`build.bat`、`uitest.bat`），�
 | `docs/HW_FAULT_DETECTION.md` | 給硬體團隊的錯誤偵測對照表（由 `gen_hw_fault_table.py` 產生） |
 | `docs/V31_MIGRATION.md`、`docs/SPEC_V24_VS_V31.md` | v31 遷移檢查清單、v24 與 v31 的差異 |
 | `docs/EXTENDING.md`、`docs/LANG_SERVICE.md` | 規格變動時改哪裡、語言服務層 |
-| `sample/README.md` | 範例專案（01–24） |
+| `sample/README.md` | 範例專案（01–25） |
 
 ---
 

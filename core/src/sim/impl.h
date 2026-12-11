@@ -172,6 +172,8 @@ struct TimingCfg {
     int64_t frameCycles = 0, vStart = 0, vLen = 0, lineCycles = 0, hStart = 0, hLen = 0;
 };
 
+std::unique_ptr<I2cDevice> makeReplayDevice(const DeviceSpec& spec, const ReplaySource& src, std::unique_ptr<I2cDevice> model);   // recording.cpp
+
 struct DevInst {
     DeviceSpec spec;
     std::unique_ptr<I2cDevice> dev;
@@ -331,6 +333,8 @@ struct Simulator::Impl : public ExprBinder, public ExprEnv, public ActionContext
     StopReason stopWhy = StopReason::None;
     int stopId = -1;
     std::string stopDetail;
+    std::vector<RecordedXfer> recorded;                              // SimConfig::record
+    std::string replayMismatch;                                      // the first one
 
     Impl(const Result& r, const SimConfig& c, const Extensions* e);
 

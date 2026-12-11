@@ -2056,6 +2056,14 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <source>It cannot be used: %1</source>
         <translation>無法使用：%1</translation>
     </message>
+    <message>
+        <source>Recording: the values are the bytes recorded up to this point, decoded:</source>
+        <translation>錄製檔：數值是到這個時間點為止錄到的位元組換算的結果：</translation>
+    </message>
+    <message>
+        <source>virtual (left the recording)</source>
+        <translation>虛擬（已離開錄製）</translation>
+    </message>
 </context>
 <context>
     <name>ListingPanel</name>
@@ -4894,10 +4902,6 @@ fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</trans
         <translation>  （未定義）</translation>
     </message>
     <message>
-        <source>Where the simulation gets each device&apos;s answers. &apos;Simulator model&apos; is the device as described (scripted or virtual I2C module). &apos;Live&apos; sends Peri&apos;s transactions to a real sensor through a connection (a CH341 USB-to-I2C adapter, Windows). This only changes how the IDE simulates: the generated files and asmsim do not use it. Which adapter (index) a connection uses is a setting of this PC, not of the project.</source>
-        <translation>模擬時每個裝置由誰回答。「模擬器」＝依描述的裝置（scripted 或虛擬 I2C 模組）；「live」＝把 Peri 的交易經連線送到真實 sensor（CH341 USB 轉 I2C 轉接器，Windows）。這只影響 IDE 的模擬：產生的檔案與 asmsim 不使用。連線用哪一個轉接器（index）是這台電腦的設定，不在專案裡。</translation>
-    </message>
-    <message>
         <source>Connections (adapters)</source>
         <translation>連線（轉接器）</translation>
     </message>
@@ -4940,10 +4944,6 @@ fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</trans
     <message>
         <source>Source</source>
         <translation>來源</translation>
-    </message>
-    <message>
-        <source>Connection</source>
-        <translation>連線</translation>
     </message>
     <message>
         <source>Address on the real bus</source>
@@ -5004,6 +5004,120 @@ fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</trans
     <message>
         <source>Device data sources</source>
         <translation>裝置資料來源</translation>
+    </message>
+    <message>
+        <source>Where the simulation gets each device&apos;s answers. &apos;Simulator model&apos; is the device as described (scripted or virtual I2C module). &apos;Live&apos; sends Peri&apos;s transactions to a real sensor through a connection (a CH341 USB-to-I2C adapter, Windows). &apos;Replay&apos; answers from a recording (.rec) of an earlier session, in order. This only changes how the IDE simulates: the generated files do not use it (asmsim replays with --replay). Which adapter (index) a connection uses is a setting of this PC, not of the project.</source>
+        <translation>模擬時每個裝置的回答從哪裡來。「模擬器」是描述裡的裝置（scripted 或虛擬 I2C 模組）。「即時轉送」把 Peri 的交易經由連線送到真實 sensor（CH341 USB 轉 I2C 轉接器，Windows）。「重播」依序由先前錄下的錄製檔（.rec）回答。這只改變 IDE 的模擬方式：產生的檔案不會用到（asmsim 用 --replay 重播）。連線用哪一個轉接器（index）是這台電腦的設定，不屬於專案。</translation>
+    </message>
+    <message>
+        <source>Connection / recording</source>
+        <translation>連線／錄製檔</translation>
+    </message>
+    <message>
+        <source>When the run differs</source>
+        <translation>對不上時</translation>
+    </message>
+    <message>
+        <source>What happens when the program sends a transaction the recording does not have next (a replay, or a live device after going back): stop with an error, go on with the simulator model, or (live) ask the real sensor again</source>
+        <translation>程式送出的交易和錄製的下一筆不同時（重播，或即時轉送中倒轉之後）要怎麼做：停止並報錯、改用模擬器的模型繼續，或（即時轉送）重新讀寫真實 sensor</translation>
+    </message>
+    <message>
+        <source>Record what the real sensors answer (a .rec file in the output folder, written every time the simulation stops)</source>
+        <translation>錄製真實 sensor 的回答（輸出資料夾裡的 .rec 檔，每次模擬停下時寫入）</translation>
+    </message>
+    <message>
+        <source>A setting of this PC. Going back in a live session never asks the sensor again for what it already answered, recorded on disk or not.</source>
+        <translation>這台電腦的設定。不論有沒有寫成檔案，即時轉送中倒轉時，sensor 已經回答過的交易都不會再送給 sensor。</translation>
+    </message>
+    <message>
+        <source>replay (a recording)</source>
+        <translation>重播（錄製檔）</translation>
+    </message>
+    <message>
+        <source>recording (.rec)</source>
+        <translation>錄製檔（.rec）</translation>
+    </message>
+    <message>
+        <source>Relative to the hardware description&apos;s folder</source>
+        <translation>相對於硬體描述檔所在的資料夾</translation>
+    </message>
+    <message>
+        <source>Choose a recording</source>
+        <translation>選擇錄製檔</translation>
+    </message>
+    <message>
+        <source>Recordings (*.rec);;All files (*)</source>
+        <translation>錄製檔 (*.rec);;所有檔案 (*)</translation>
+    </message>
+    <message>
+        <source>stop with an error</source>
+        <translation>停止並報錯</translation>
+    </message>
+    <message>
+        <source>go on with the simulator model</source>
+        <translation>改用模擬器的模型繼續</translation>
+    </message>
+    <message>
+        <source>ask the real sensor again</source>
+        <translation>重新讀寫真實 sensor</translation>
+    </message>
+    <message>
+        <source> -- a CH341 cannot see a NACK: an address counts when registers 0x00/0x01 do not both read 0xFF, or when a sensor&apos;s identity matches; a device whose registers read 0xFF there is missed</source>
+        <translation>。CH341 收不到 NACK：暫存器 0x00／0x01 不是都讀到 0xFF，或 sensor 的識別碼相符，才算有裝置；那兩個暫存器剛好讀到 0xFF 的裝置會漏掉</translation>
+    </message>
+    <message>
+        <source>%1 (identity matches)</source>
+        <translation>%1（識別碼相符）</translation>
+    </message>
+    <message>
+        <source>ACK</source>
+        <translation>ACK</translation>
+    </message>
+    <message>
+        <source>ACK, %1</source>
+        <translation>ACK，%1</translation>
+    </message>
+    <message>
+        <source>Device %1 now answers from %2 on connection %3</source>
+        <translation>裝置 %1 改由連線 %3 上的 %2 回答</translation>
+    </message>
+    <message>
+        <source>Looks like</source>
+        <translation>可能是</translation>
+    </message>
+    <message>
+        <source>Read</source>
+        <translation>讀到的值</translation>
+    </message>
+    <message>
+        <source>Scan of connection %1 (%2 #%3) failed: %4</source>
+        <translation>掃描連線 %1（%2 #%3）失敗：%4</translation>
+    </message>
+    <message>
+        <source>Scan the bus</source>
+        <translation>掃描匯流排</translation>
+    </message>
+    <message>
+        <source>Tries every address 0x08..0x77 of the selected connection and reads the identity register of each sensor definition; only register pointers are written</source>
+        <translation>逐一試選定連線上的位址 0x08～0x77，並讀每個 sensor 定義的識別暫存器；只寫暫存器指標，不寫資料</translation>
+    </message>
+    <message>
+        <source>Use for device</source>
+        <translation>指定給裝置</translation>
+    </message>
+    <message>
+        <source>the address of device %1</source>
+        <translation>裝置 %1 的位址</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>不明</translation>
+    </message>
+    <message numerus="yes">
+        <source>Connection %1 (%2 #%3): %n address(es) answered</source>
+        <translation>
+            <numerusform>連線 %1（%2 #%3）：%n 個位址有回應</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -5917,14 +6031,6 @@ An IDE for the Sensor Micro-Sequencer ISA, built on the AssemblyCore assembler.<
         <translation>硬體描述中沒有裝置 %1</translation>
     </message>
     <message>
-        <source>Real sensors</source>
-        <translation>真實 sensor</translation>
-    </message>
-    <message>
-        <source>Devices of this simulation answer from real sensors. Going back sends their reads and writes to the sensors again (there is no recording to replay yet). Go on?</source>
-        <translation>這次模擬有裝置由真實 sensor 回答。往回會把它們的讀寫再送到 sensor 一次（目前還沒有錄製可以重播）。要繼續嗎？</translation>
-    </message>
-    <message>
         <source>Connection %1 (%2): %3</source>
         <translation>連線 %1（%2）：%3</translation>
     </message>
@@ -5963,6 +6069,14 @@ An IDE for the Sensor Micro-Sequencer ISA, built on the AssemblyCore assembler.<
     <message>
         <source>a live connection failed</source>
         <translation>即時連線失敗</translation>
+    </message>
+    <message>
+        <source>a device got a transaction its recording does not have</source>
+        <translation>裝置收到錄製檔裡沒有的交易</translation>
+    </message>
+    <message>
+        <source>Going back: the real sensors&apos; transactions up to now are answered from this session&apos;s recording (%1 recorded); the sensors are read again only past its end</source>
+        <translation>倒轉：真實 sensor 到目前為止的交易，由這次偵錯的錄製回答（已錄 %1 筆）；跑過錄製的最後一筆後才會再讀寫 sensor</translation>
     </message>
 </context>
 <context>

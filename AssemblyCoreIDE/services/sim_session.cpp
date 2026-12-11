@@ -211,7 +211,7 @@ struct SimSession::Worker {
         cfg.env = env;
         cfg.params = params;
         if (eeprom) { cfg.eepromImage = eeprom->first; cfg.eepromMap = eeprom->second; }
-        if (hooks) cfg.deviceKinds = hooks->kinds;
+        if (hooks) { cfg.deviceKinds = hooks->kinds; cfg.replays = hooks->replays; }
         if (!program || !program->result.ok) {
             failed = true;
             SimSession* o = owner;

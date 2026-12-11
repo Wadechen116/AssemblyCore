@@ -90,6 +90,7 @@ public:
         std::string device, connection;
         int addr = -1;                                 // on the real bus (the device's own address unless [datasource] says addr=)
         bool hasVirtual = false;                       // kind = virtual: there is a virtual I2C module to go on with (F-4)
+        std::string onMismatch;                        // [datasource] on_mismatch: stop (""), virtual, live
     };
 
     // The devices the description relays and their connections; `index` gives each connection's adapter index (local setting). Null when
@@ -114,10 +115,49 @@ public:
     // What a simulator needs to relay: the device kind "live" and the device -> kind table.
     void install(asmcore::sim::Extensions& ext, std::map<std::string, std::string>& deviceKinds);
 
+    // The session recording (W-9a / W-9f): every transaction a real sensor answered in this debug session, per device in the order of the run.
+    // A rewind or restart goes over them again from the recording (the device keeps its place in the simulator state); a run that goes another
+    // way meets the device's on_mismatch. The IDE writes it to a .rec file (recordingText) when the simulation stops.
+    bool recordedAt(const std::string& device, size_t i, asmcore::sim::RecordedXfer& out) const;
+    size_t appendRecorded(const asmcore::sim::RecordedXfer& x);           // returns the device's count
+    void dropRecordedFrom(const std::string& device, size_t i);
+    std::vector<asmcore::sim::RecordedXfer> recordedOf(const std::string& device, size_t n) const;   // the first n of a device
+    std::vector<asmcore::sim::RecordedXfer> recorded() const;             // every device, by cycle
+    size_t recordedCount() const;
+    uint64_t recordingRevision() const;                                   // changes with every append / drop
+    std::string recordingText(const std::vector<std::pair<std::string, std::string>>& info) const;   // a .rec file (docs/SIM.md 4e)
+
 private:
     std::vector<std::unique_ptr<Connection>> conns_;
     std::vector<Device> devs_;
+    mutable std::mutex recM_;
+    std::map<std::string, std::vector<asmcore::sim::RecordedXfer>> rec_;
+    uint64_t recRevision_ = 0;
 };
+
+// Scanning a connection for devices (docs/EDGE_SENSORS.md 10.3 step 3, W-9e). Every 7-bit address 0x08..0x77 is tried once:
+//   a link that reports NACK (reportsNack): a device is there when it acknowledges a 1-byte read of register 0x00;
+//   a CH341 (it cannot see a NACK, R-13): every read "succeeds" and nothing there reads 0xFF, so a device is there when the 2 bytes read from
+//   register 0x00 are not both 0xFF. This can miss a device whose registers 0x00..0x01 read 0xFF.
+// Then each identity of `probes` (a sensor definition's WHO_AM_I register and value) is read at every address found and at the sensor's own
+// address; a match names the sensor, and an address found only by its identity counts too. Only register pointers are written (no data).
+struct ScanProbe {
+    std::string sensor;                                // the [sensor] name
+    int addr = -1;                                     // its default address (-1 = none): tried even when nothing was found there
+    int reg = 0, value = 0;                            // identity register and the value it reads
+};
+struct ScanHit {
+    int addr = 0;
+    bool byAck = false;                                // found because it acknowledged (a link that reports NACK)
+    std::vector<uint8_t> bytes;                        // what registers 0x00, 0x01 read (empty on a NACK)
+    std::vector<std::string> matches;                  // sensors whose identity register reads their value here
+};
+// "" when the scan ran (hits in `out`, by address), otherwise why not (the adapter could not be opened, a USB error). `progress(addr)` is called
+// before each address; returning false stops the scan (what was found so far is kept).
+std::string scanConnection(const asmcore::HwConnection& c, int index, const std::vector<ScanProbe>& probes, std::vector<ScanHit>& out,
+                           std::function<bool(int addr)> progress = nullptr);
+// The identities of the description's sensor definitions (those that have one).
+std::vector<ScanProbe> scanProbesOf(const asmcore::Hardware& hw);
 
 // A test read through a connection for the Hardware Designer's [Test connection]: open, read `len` bytes from register `reg` of `addr7`, close.
 // "" when it worked (bytes in `out`), otherwise why not.

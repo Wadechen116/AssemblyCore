@@ -624,13 +624,16 @@ std::vector<DeviceStatus> Simulator::deviceStatus() const {
         auto k = m.devs[i].spec.keys.find("kind");
         d.kind = k == m.devs[i].spec.keys.end() || k->second.empty() ? std::string("scripted") : lower(trim(k->second.back()));
         if (i < m.st.devStat.size()) { d.xfers = m.st.devStat[i].xfers; d.nacks = m.st.devStat[i].nacks; d.last = m.st.devStat[i].last; }
-        d.source = m.devs[i].dev->source();
+        d.source = i < m.st.dev.size() ? m.devs[i].dev->sourceNow(m.st.dev[i]) : m.devs[i].dev->source();
         d.reportsNack = m.devs[i].dev->reportsNack();
         if (i < m.st.dev.size()) d.fields = m.devs[i].dev->fieldsNow(m.st.dev[i], m.st.now);
         out.push_back(d);
     }
     return out;
 }
+
+const std::vector<RecordedXfer>& Simulator::recorded() const { return p_->recorded; }
+const std::string& Simulator::replayMismatch() const { return p_->replayMismatch; }
 
 uint8_t Simulator::csr(uint32_t addr) const {
     auto it = p_->st.csr.find(addr);

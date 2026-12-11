@@ -245,6 +245,7 @@
 | 2.7.11 | 傳輸到程式 EEPROM 自己的位址時，由 EEPROM 回應（寫入會改變之後取到的指令） | — | 使用者說明（共用匯流排） | `impl.cpp` `eepromDevice` |
 | 2.7.12 | 從 EEPROM 取指時，`EXEC_XFER` 與兩個解碼器的取指共用同一條 I2C 匯流排，先到先得 | — | 使用者確認（2026-11-06） | `peri_core.cpp` `stepPeri` |
 | 2.7.13 | I2C 裝置的內容由環境檔決定，有兩種內建裝置：`scripted`（照劇本回答，寫入忽略）與 `virtual` 虛擬 I2C 模組（寫入有效果、暫存器指標、產生器、量測時間與 ready bit、錯誤注入；`docs/SIM.md` 4b）。兩者都只決定「裝置怎麼回答」，`EXEC_XFER` 的時序與 NACK 規則相同 | — | 測試用的裝置模型，不是規格 | `builtin.cpp`、`virtual_device.cpp` |
+| 2.7.14 | 裝置也可以改由**錄製檔**依序回答（`replay`，`docs/SIM.md` 4e），或在 IDE 由真實 sensor 回答（`live`）。交易和錄製的下一筆不同時，預設以 NACK 結束並停止模擬（`StopReason::ReplayMismatch`），也可設定改用裝置的模型。只決定「裝置怎麼回答」，`EXEC_XFER` 的時序與 NACK 規則相同 | — | 測試工具，不是規格 | `recording.cpp`、`peri_core.cpp` `xferComplete` |
 
 ### 2.8 Peri `EXEC_PUB` 與結果槽（規格第 10、12 章）
 

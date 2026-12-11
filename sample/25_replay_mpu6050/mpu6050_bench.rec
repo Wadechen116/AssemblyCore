@@ -1,0 +1,15 @@
+# AssemblyCore recording (docs/SIM.md 4e): the transactions the I2C devices answered, in order.
+# <cycle> <device> R|W <reg>/<addrLen> <len> ack|nack [bytes ...] [src=<what answered>]
+#! version = 1
+#! by = asmsim
+#! note = sample data: recorded with asmsim --record from the virtual I2C module (no hardware); the two gyro reads were then set by hand to fixed values
+#! note = gyro 1: X 525 (4.0 dps) Y -130 (-0.99 dps) Z 65 (0.50 dps); gyro 2: X 570 (4.35 dps) Y -176 (-1.34 dps) Z -32 (-0.24 dps)
+#! program = replay_mpu6050.asm
+#! device = mpu6050 addr=0x68 kind=virtual
+39514 mpu6050 W 0x6B/1 1 ack 00 src=sim
+65047 mpu6050 W 0x38/1 1 ack 01 src=sim
+91187 mpu6050 R 0x75/1 1 ack 68 src=sim
+426739 mpu6050 R 0x3A/1 1 ack 01 src=sim
+469291 mpu6050 R 0x43/1 6 ack 02 0D FF 7E 00 41 src=sim
+844351 mpu6050 R 0x3A/1 1 ack 01 src=sim
+886903 mpu6050 R 0x43/1 6 ack 02 3A FF 50 FF E0 src=sim

@@ -219,11 +219,35 @@ void Simulator::Impl::xferComplete() {
     std::vector<std::string> xTouched;
     if (di_ != devIndexByAddr.end() && (size_t)di_->second < st.dev.size())
         xTouched = devs[(size_t)di_->second].dev->touchedBy(st.dev[(size_t)di_->second], x.read, x.addr, x.addrLen, x.len, &xStart);
+    bool deviceAnswered = false;                                     // (not an injected NACK, not the EEPROM, someone at that address)
     if (n != st.nack.end() && n->second > 0) { n->second--; ack = false; }
     else if (eepromDevice(x, r)) ack = true;                         // the program store itself
     else if (di_ == devIndexByAddr.end()) ack = false;               // nobody at that address
-    else if (x.read) { r = devs[(size_t)di_->second].dev->read(x.addr, x.addrLen, x.len, st.dev[(size_t)di_->second], st.now); ack = r.ack; }
-    else { r = devs[(size_t)di_->second].dev->write(x.addr, x.addrLen, std::vector<uint8_t>{x.data}, st.dev[(size_t)di_->second], st.now); ack = r.ack; }
+    else if (x.read) { r = devs[(size_t)di_->second].dev->read(x.addr, x.addrLen, x.len, st.dev[(size_t)di_->second], st.now); ack = r.ack; deviceAnswered = true; }
+    else { r = devs[(size_t)di_->second].dev->write(x.addr, x.addrLen, std::vector<uint8_t>{x.data}, st.dev[(size_t)di_->second], st.now); ack = r.ack; deviceAnswered = true; }
+    if (!r.mismatch.empty()) {                                       // not what the recording expected: a NACK, and the run stops (docs/SIM.md 4e)
+        ack = false;
+        r.data.clear();
+        stopRequested = true;
+        stopWhy = StopReason::ReplayMismatch;
+        stopDetail = devs[(size_t)di_->second].spec.name + ": " + r.mismatch;
+        if (replayMismatch.empty()) replayMismatch = stopDetail;
+    }
+    if (!r.warning.empty() && di_ != devIndexByAddr.end()) emitNote(devs[(size_t)di_->second].spec.name + ": " + r.warning);
+    if (cfg.record && deviceAnswered && r.linkError.empty() && r.mismatch.empty()) {
+        RecordedXfer rx;
+        rx.at = st.now;
+        rx.device = devs[(size_t)di_->second].spec.name;
+        rx.read = x.read;
+        rx.ack = ack;
+        rx.reg = x.addr;
+        rx.addrLen = x.addrLen;
+        rx.len = x.read ? x.len : 1;
+        if (!x.read) rx.data = {x.data};
+        else if (ack) rx.data = r.data;
+        rx.source = devs[(size_t)di_->second].dev->sourceNow(st.dev[(size_t)di_->second]);
+        recorded.push_back(rx);
+    }
     if (!r.linkError.empty()) {                                      // the device could not answer at all: a NACK, and the run stops (EDGE_SENSORS 10.6.1)
         ack = false;
         r.data.clear();

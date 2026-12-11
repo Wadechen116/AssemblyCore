@@ -105,6 +105,7 @@ private:
         std::string name, title, sensor, last, stats, tip;
         std::string badge;                                     // virtual | CH341 #0 | virtual (CH341 #0 failed)
         int source = 0;                                        // 0 the simulator's virtual module, 1 a real sensor (live relay), 2 virtual after a failed connection
+                                                               // (or after leaving a recording), 3 a recording (replay)
         int addr = 0;
         std::vector<std::pair<std::string, std::string>> fields;   // label, value with its unit
         std::string text() const;
