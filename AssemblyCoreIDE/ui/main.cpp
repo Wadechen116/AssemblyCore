@@ -5,6 +5,7 @@
 #include "app_shell.h"
 #include "i18n.h"
 #include "qt_dispatcher.h"
+#include "settings_catalog.h"
 #include "text_util.h"
 
 using namespace acide;
@@ -32,14 +33,14 @@ int main(int argc, char** argv) {
     PanelRegistry panels;
     registerBuiltinPanels(panels);
 
-    installLanguage(resolveLanguage(settings.get("ui.language", "auto")));
+    installLanguage(resolveLanguage(settingValue(settings, "ui.language")));
 
     int rc;
     {
         AppShell shell(ctx, panels);
         shell.show();
         if (argc > 1 && shell.window()) shell.window()->openProject(QString::fromLocal8Bit(argv[1]));
-        if (shell.window() && !workspace.hasProject() && settings.getBool("welcome.show", true)) shell.window()->showWelcomePage();   // A5
+        if (shell.window() && !workspace.hasProject() && settingBool(settings, "welcome.show")) shell.window()->showWelcomePage();   // A5
         rc = app.exec();
     }
     settings.save(*fs, settingsPath);

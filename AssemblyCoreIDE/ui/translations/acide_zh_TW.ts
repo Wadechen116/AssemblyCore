@@ -3431,6 +3431,312 @@ The decoder made of the bytes: %4</source>
     </message>
 </context>
 <context>
+    <name>SettingsCatalog</name>
+    <message>
+        <source>Automatic (system language)</source>
+        <translation>自動（系統語言）</translation>
+    </message>
+    <message>
+        <source>English</source>
+        <translation>English</translation>
+    </message>
+    <message>
+        <source>Traditional Chinese</source>
+        <translation>繁體中文</translation>
+    </message>
+    <message>
+        <source>Language</source>
+        <translation>語言</translation>
+    </message>
+    <message>
+        <source>The language of menus and messages. Automatic follows the language of the system. Changing it rebuilds the main window.</source>
+        <translation>選單與訊息的語言。「自動」跟隨系統語言。變更後主視窗會重新建立。</translation>
+    </message>
+    <message>
+        <source>Dark</source>
+        <translation>深色</translation>
+    </message>
+    <message>
+        <source>Light</source>
+        <translation>淺色</translation>
+    </message>
+    <message>
+        <source>Colour theme</source>
+        <translation>色彩主題</translation>
+    </message>
+    <message>
+        <source>Dark or light colours for the editors. It applies to tabs opened after the change; reopen a tab or restart to see it everywhere.</source>
+        <translation>編輯器用深色或淺色。變更後新開的分頁才會套用；重新開啟分頁或重新啟動 IDE，所有地方都會套用。</translation>
+    </message>
+    <message>
+        <source>Show the Welcome page at startup</source>
+        <translation>啟動時顯示歡迎頁</translation>
+    </message>
+    <message>
+        <source>Opens the Welcome page (recent projects, examples) when the IDE starts without a project. Turn it off if you do not use it.</source>
+        <translation>IDE 啟動時若沒有開啟專案，就顯示歡迎頁（最近的專案、範例）。用不到可以關掉。</translation>
+    </message>
+    <message>
+        <source>Build delay after typing</source>
+        <translation>輸入後多久重新建置</translation>
+    </message>
+    <message>
+        <source>How long the IDE waits after your last key press before it builds again to show errors. Raise it if typing feels slow on a large program.</source>
+        <translation>最後一次按鍵後，IDE 等多久才重新建置並顯示錯誤。程式很大、打字覺得卡時可以調高。</translation>
+    </message>
+    <message>
+        <source>Save recovery drafts every</source>
+        <translation>復原草稿的儲存間隔</translation>
+    </message>
+    <message>
+        <source>How often unsaved changes are copied to a recovery draft, so they can be restored after a crash. 0 switches drafts off.</source>
+        <translation>每隔多久把未存檔的修改存成復原草稿，當機後可以找回。0 表示不存草稿。</translation>
+    </message>
+    <message>
+        <source>Recovery drafts are off: unsaved work cannot be recovered after a crash.</source>
+        <translation>復原草稿已關閉：當機時未存檔的內容將無法復原。</translation>
+    </message>
+    <message>
+        <source>Block canvas zoom</source>
+        <translation>積木畫布的縮放</translation>
+    </message>
+    <message>
+        <source>The zoom a block program opens with. Lower it to see more blocks at once, raise it for bigger text.</source>
+        <translation>開啟積木程式時的縮放比例。調低可以一次看到更多積木，調高文字比較大。</translation>
+    </message>
+    <message>
+        <source>Animate blocks</source>
+        <translation>積木動畫</translation>
+    </message>
+    <message>
+        <source>The soft, bouncy effects when blocks snap together or move. Turn it off on a slow computer or if the movement distracts you.</source>
+        <translation>積木接合或移動時的彈性效果。電腦較慢或覺得干擾時可以關掉。</translation>
+    </message>
+    <message>
+        <source>Show values while running</source>
+        <translation>執行時顯示數值</translation>
+    </message>
+    <message>
+        <source>While the program runs, each block shows what it just did (the values it read and wrote).</source>
+        <translation>程式執行時，每個積木顯示它剛做了什麼（讀到與寫入的值）。</translation>
+    </message>
+    <message>
+        <source>Flash the running block</source>
+        <translation>正在執行的積木閃動</translation>
+    </message>
+    <message>
+        <source>While the program runs, the block being executed flashes and the flow between blocks is drawn, so you can follow where the run goes.</source>
+        <translation>程式執行時，正在執行的積木會閃動，並畫出積木之間的流向，方便跟上執行到哪裡。</translation>
+    </message>
+    <message>
+        <source>Heat map of block runs</source>
+        <translation>積木執行熱度</translation>
+    </message>
+    <message>
+        <source>Colours each block by how often it ran, so the busy parts of the program stand out.</source>
+        <translation>依執行次數替每個積木上色，讓程式中最忙的部分一目了然。</translation>
+    </message>
+    <message>
+        <source>From the EEPROM image</source>
+        <translation>從 EEPROM 映像</translation>
+    </message>
+    <message>
+        <source>From the front end</source>
+        <translation>從 front end</translation>
+    </message>
+    <message>
+        <source>Where the simulator fetches code</source>
+        <translation>模擬器從哪裡取指令</translation>
+    </message>
+    <message>
+        <source>The fetch model a new debug session starts with: decode the program from the EEPROM image (like the chip at boot) or feed it through the front end. A project&apos;s own simulator parameters still win.</source>
+        <translation>新的除錯工作階段一開始用的取指方式：從 EEPROM 映像解碼程式（和晶片開機時一樣），或經由 front end 送入。專案自己的模擬參數仍然優先。</translation>
+    </message>
+    <message>
+        <source>Run for N cycles: default</source>
+        <translation>「執行 N 個週期」的預設值</translation>
+    </message>
+    <message>
+        <source>The number of cycles Debug &gt; Run for N cycles offers. It also remembers the last number you entered.</source>
+        <translation>「除錯 &gt; 執行 N 個週期」預先填入的週期數；也會記住你上次輸入的數字。</translation>
+    </message>
+    <message>
+        <source>Live execution view</source>
+        <translation>即時執行時序</translation>
+    </message>
+    <message>
+        <source>While debugging, the time line of the execution view follows the running simulator (the last instructions of both sequencers). The same switch as the live box on that view.</source>
+        <translation>除錯時，執行時序圖的時間軸跟著正在執行的模擬器（兩個 sequencer 最近的指令）。和該圖上的「live」勾選框是同一個開關。</translation>
+    </message>
+    <message>
+        <source>Show the timeline</source>
+        <translation>顯示時間軸</translation>
+    </message>
+    <message>
+        <source>Shows the run controls, the cycle slider and the sequencers under the diagram of the Simulator page. Hidden, the diagram has the whole page.</source>
+        <translation>在模擬器分頁的架構圖下方顯示執行控制、週期滑桿與 sequencer。隱藏時架構圖占滿整頁。</translation>
+    </message>
+    <message>
+        <source>Auto debug after every build</source>
+        <translation>每次建置後自動除錯</translation>
+    </message>
+    <message>
+        <source>Runs Auto debug (look only, nothing is changed) after every successful build. Turn it on to catch run-time mistakes early; it costs some time per build.</source>
+        <translation>每次建置成功後執行自動除錯（只檢查，不修改任何東西）。開啟可以及早發現執行時的錯誤，但每次建置會多花一些時間。</translation>
+    </message>
+    <message>
+        <source>Auto debug run length</source>
+        <translation>自動除錯的執行長度</translation>
+    </message>
+    <message>
+        <source>How many cycles Auto debug runs the program for when it looks for mistakes. Raise it for programs that take long to reach the interesting part.</source>
+        <translation>自動除錯找錯時讓程式跑多少個週期。程式要跑很久才到關鍵部分時可以調高。</translation>
+    </message>
+    <message>
+        <source>Inline</source>
+        <translation>Inline</translation>
+    </message>
+    <message>
+        <source>Soft return</source>
+        <translation>Soft return</translation>
+    </message>
+    <message>
+        <source>Call model</source>
+        <translation>Call model</translation>
+    </message>
+    <message>
+        <source>How CALL and RET are built: inline copies the subroutine at each call; soft return emits it once, the caller stores a return id and RET goes back by it (Main only). Soft return keeps the program smaller.</source>
+        <translation>CALL 與 RET 的產生方式：inline 在每個呼叫處複製一份 subroutine；soft return 只產生一份，由呼叫端存一個返回代號，RET 依它返回（只限 Main）。Soft return 讓程式比較小。</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>Warning</source>
+        <translation>警告</translation>
+    </message>
+    <message>
+        <source>Error</source>
+        <translation>錯誤</translation>
+    </message>
+    <message>
+        <source>Read-before-write check</source>
+        <translation>先寫後讀檢查（資料流檢查）</translation>
+    </message>
+    <message>
+        <source>Whether the assembler checks that a value is written before it is read: a warning, an error that stops the build, or no check.</source>
+        <translation>組譯器是否檢查每個值在讀取前已經寫入：發出警告、視為錯誤並停止建置，或不檢查。</translation>
+    </message>
+    <message>
+        <source>The assembler no longer checks that values are written before they are read, so such mistakes are only found when running.</source>
+        <translation>組譯器不再檢查值在讀取前是否已寫入，這類錯誤只有在執行時才會被發現。</translation>
+    </message>
+    <message>
+        <source>Treat warnings as errors</source>
+        <translation>警告視為錯誤</translation>
+    </message>
+    <message>
+        <source>A build with any warning fails. Turn it on when the program should build without warnings.</source>
+        <translation>只要有任何警告，建置就失敗。希望程式完全沒有警告時開啟。</translation>
+    </message>
+    <message>
+        <source>Hide warnings</source>
+        <translation>隱藏的警告</translation>
+    </message>
+    <message>
+        <source>Warning codes to hide, separated by spaces or commas. Suppressed warnings are no longer shown, so use it only for warnings you have checked.</source>
+        <translation>要隱藏的警告代碼，以空白或逗號分隔。被隱藏的警告不會再顯示，只用在已經確認過的警告。</translation>
+    </message>
+    <message>
+        <source>Output folder</source>
+        <translation>輸出資料夾</translation>
+    </message>
+    <message>
+        <source>Where the build writes its files, relative to the project file.</source>
+        <translation>建置輸出檔案的位置，相對於專案檔。</translation>
+    </message>
+    <message>
+        <source>cycles</source>
+        <translation>週期</translation>
+    </message>
+</context>
+<context>
+    <name>SettingsDialog</name>
+    <message>
+        <source>General</source>
+        <translation>一般</translation>
+    </message>
+    <message>
+        <source>Editor and blocks</source>
+        <translation>編輯器與積木</translation>
+    </message>
+    <message>
+        <source>Simulation and debugging</source>
+        <translation>模擬與除錯</translation>
+    </message>
+    <message>
+        <source>Current project</source>
+        <translation>目前專案</translation>
+    </message>
+    <message>
+        <source>on</source>
+        <translation>開</translation>
+    </message>
+    <message>
+        <source>off</source>
+        <translation>關</translation>
+    </message>
+    <message>
+        <source>(empty)</source>
+        <translation>（空白）</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>設定</translation>
+    </message>
+    <message>
+        <source>Open a project to change its options.</source>
+        <translation>開啟專案後才能修改專案選項。</translation>
+    </message>
+    <message>
+        <source>Default: %1</source>
+        <translation>預設值：%1</translation>
+    </message>
+    <message>
+        <source>Applies to tabs opened from now on.</source>
+        <translation>之後新開的分頁才會套用。</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>還原預設值</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <translation>%1：%2</translation>
+    </message>
+    <message>
+        <source>Confirm setting</source>
+        <translation>確認設定</translation>
+    </message>
+    <message>
+        <source>%1
+
+%2
+
+Use this value?</source>
+        <translation>%1
+
+%2
+
+要使用這個值嗎？</translation>
+    </message>
+    <message>
+        <source>Nothing was applied: &quot;%1&quot; was not confirmed.</source>
+        <translation>沒有套用任何設定：「%1」未確認。</translation>
+    </message>
+</context>
+<context>
     <name>ShortcutTable</name>
     <message>
         <source>Keyboard Shortcuts</source>
@@ -7036,6 +7342,22 @@ AUTO %2 處（看一眼即可）、CHECK %3 處（請確認）、TODO %4 處（�
     <message>
         <source>Open %1</source>
         <translation>開啟 %1</translation>
+    </message>
+    <message>
+        <source>Data-flow check off</source>
+        <translation>關閉資料流檢查</translation>
+    </message>
+    <message>
+        <source>Switch the data-flow check off?</source>
+        <translation>要關閉資料流檢查嗎？</translation>
+    </message>
+    <message>
+        <source>&amp;Settings...</source>
+        <translation>設定(&amp;S)...</translation>
+    </message>
+    <message>
+        <source>Every setting of the IDE and the options of the open project, each with what it does</source>
+        <translation>IDE 的所有設定與目前專案的選項，每一項都附說明</translation>
     </message>
 </context>
 <context>

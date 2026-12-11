@@ -10,7 +10,7 @@ target_link_libraries(acide_ui PUBLIC acide_services Qt6::Widgets)
 target_sources(acide_ui PRIVATE translations/translations.qrc)       # AUTORCC embeds it; i18n.cpp initialises it (static library)
 set(ACIDE_TS ${CMAKE_CURRENT_LIST_DIR}/translations/acide_zh_TW.ts)
 add_custom_target(acide_update_translations
-  COMMAND $<TARGET_FILE:Qt6::lupdate> ${CMAKE_CURRENT_LIST_DIR} -ts ${ACIDE_TS} -source-language en_US -target-language zh_TW -locations none -no-obsolete
+  COMMAND $<TARGET_FILE:Qt6::lupdate> ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/../services/settings_catalog.cpp -ts ${ACIDE_TS} -source-language en_US -target-language zh_TW -locations none -no-obsolete
   COMMAND $<TARGET_FILE:Qt6::lrelease> ${ACIDE_TS} -qm ${CMAKE_CURRENT_LIST_DIR}/translations/acide_zh_TW.qm
   COMMENT "Updating the translations (lupdate, lrelease)" VERBATIM)
 if(MSVC)
