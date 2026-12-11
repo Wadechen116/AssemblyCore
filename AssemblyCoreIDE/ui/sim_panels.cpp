@@ -53,6 +53,7 @@
 #include "sim_compare.h"
 #include "sim_panels.h"
 #include "sim_params_store.h"
+#include "settings_catalog.h"
 #include "text_util.h"
 
 namespace acide {
@@ -1067,7 +1068,7 @@ public:
         live_ = new QCheckBox(tr("live: the running simulator"));
         live_->setObjectName("executionLive");
         live_->setToolTip(tr("While debugging, the time line shows the history of the running simulator (the last instructions of both sequencers). Double click on it: wind the simulator back to that cycle."));
-        live_->setChecked(ctx.settings.get("execution.live", "1") != "0");
+        live_->setChecked(settingBool(ctx.settings, "execution.live"));
         follow_ = new QCheckBox(tr("follow"));
         follow_->setObjectName("executionFollow");
         follow_->setToolTip(tr("Keep the newest part in view while it runs. Zooming or dragging the time line stops it; tick it again to catch up."));

@@ -31,6 +31,7 @@
 #include "asmcore/diagnostics.h"
 #include "block_link.h"
 #include "hardware_link.h"
+#include "settings_catalog.h"
 
 namespace acide {
 
@@ -119,11 +120,11 @@ BlockEditor::BlockEditor(AppContext& ctx, const std::string& path, QWidget* pare
             QAction* a = menu->addAction(o.text);
             a->setCheckable(true);
             a->setObjectName(o.name);
-            a->setChecked(ctx.settings.get(o.key, "1") != "0");
+            a->setChecked(settingBool(ctx.settings, o.key));
             const std::string key = o.key;
             connect(a, &QAction::toggled, this, [this, key, &ctx](bool on) {
                 ctx.settings.set(key, on ? "1" : "0");
-                scene_->execSetOptions(ctx.settings.get("blocks.exec.values", "1") != "0", ctx.settings.get("blocks.exec.flash", "1") != "0", ctx.settings.get("blocks.exec.heat", "1") != "0");
+                scene_->execSetOptions(settingBool(ctx.settings, "blocks.exec.values"), settingBool(ctx.settings, "blocks.exec.flash"), settingBool(ctx.settings, "blocks.exec.heat"));
             });
         }
         runViewBtn_->setMenu(menu);
@@ -149,8 +150,8 @@ BlockEditor::BlockEditor(AppContext& ctx, const std::string& path, QWidget* pare
         style.showEmptyOptional = true;                      // an editor shows the optional parts that are still empty (a shift amount, a flag): they are there to be filled in
         scene_->setLayoutStyle(style);
     }
-    scene_->execSetOptions(ctx.settings.get("blocks.exec.values", "1") != "0", ctx.settings.get("blocks.exec.flash", "1") != "0", ctx.settings.get("blocks.exec.heat", "1") != "0");
-    scene_->setAnimationsEnabled(ctx.settings.get("blocks.animate", "1") != "0");      // the soft, bouncy effects (blocks.animate = 0 switches them off)
+    scene_->execSetOptions(settingBool(ctx.settings, "blocks.exec.values"), settingBool(ctx.settings, "blocks.exec.flash"), settingBool(ctx.settings, "blocks.exec.heat"));
+    scene_->setAnimationsEnabled(settingBool(ctx.settings, "blocks.animate"));      // the soft, bouncy effects (blocks.animate = 0 switches them off)
     view_->setTheme(scene_->theme());
     fieldEditor_ = new FieldEditor(this);                  // (like the comment editor: a child of the editor, so the view's shortcuts do not take its keys)
     commentEdit_ = new CommentEdit(this);                  // a child of the editor, not of the view: the view's Esc / Delete shortcuts must not reach it
@@ -244,7 +245,7 @@ BlockEditor::BlockEditor(AppContext& ctx, const std::string& path, QWidget* pare
     connect(typeblock_, &TypeBlockBox::chosenAssembler, this, [this](const QString& text) { insertAssembler(text); });
     connect(typeblock_, &TypeBlockBox::closed, this, [this] { view_->setFocus(); });
     connect(view_, &BlockView::zoomChanged, this, [this](double z) { zoomLabel_->setText(QString::number(qRound(z * 100)) + "%"); });
-    view_->setZoom(std::max(25, std::min(300, ctx_.settings.getInt("blocks.zoom", BlockView::kDefaultZoomPercent))) / 100.0);      // the zoom the canvas opens with
+    view_->setZoom(settingInt(ctx_.settings, "blocks.zoom") / 100.0);      // the zoom the canvas opens with
     connect(code_, &GeneratedCodePane::lineClicked, this, [this](int line) {
         if (syncing_) return;
         const std::string id = session_.blockAtLine(line);

@@ -38,6 +38,7 @@
 #include "fs.h"
 #include "project.h"
 #include "settings.h"
+#include "settings_catalog.h"
 #include "sim_session.h"
 #include "workspace.h"
 
@@ -940,6 +941,94 @@ static void t_settings() {
     s.save(fs, "/s.ini");
     Settings t;
     check(t.load(fs, "/s.ini") && t.getInt("font.size") == 11 && t.getList("recent").size() == 2, "save and load");
+}
+
+static void t_settings_catalog() {
+    std::printf("\nSettings catalog\n");
+    const std::set<std::string> pages = {"general", "editor", "debug"};
+    std::set<std::string> keys;
+    bool unique = true, onPage = true, defaultsValid = true, bools = true, choicesOk = true, intsOk = true, labelled = true;
+    for (const SettingInfo& s : settingCatalog()) {
+        if (!keys.insert(s.key).second) unique = false;
+        if (!pages.count(s.page)) onPage = false;
+        if (!checkSettingValue(s, s.defaultValue).empty()) { defaultsValid = false; std::printf("    bad default %s\n", s.key.c_str()); }
+        if (s.label.empty() || s.help.empty()) labelled = false;
+        if (s.type == SettingType::Bool && s.defaultValue != "0" && s.defaultValue != "1") bools = false;
+        if (s.type == SettingType::Choice) {
+            bool found = false;
+            for (auto& c : s.choices) if (c.value == s.defaultValue) found = true;
+            if (!found || s.choices.size() < 2) choicesOk = false;
+        }
+        if (s.type == SettingType::Int) {
+            const int d = settingDefaultInt(s.key);
+            if (s.min > s.max || d < s.min || d > s.max) intsOk = false;
+        }
+        if (findSetting(s.key) != &s) unique = false;
+    }
+    check(settingCatalog().size() >= 16 && unique, "every key is unique and found by findSetting");
+    check(onPage, "every setting is on a known page");
+    check(defaultsValid && labelled, "every default passes checkSettingValue; every setting has a label and help");
+    check(bools && choicesOk && intsOk, "Bool defaults are 0/1, Choice defaults are a choice, Int defaults are within the range");
+    check(!findSetting("window.geometry") && !findSetting("theme.background") && settingDefault("nope").empty(), "IDE state and colour overrides are not settings");
+    check(settingDefault("theme") == "dark" && settingDefault("ui.language") == "auto" && settingDefaultBool("welcome.show") && settingDefaultInt("build.debounceMs") == 300 &&
+          settingDefaultInt("recovery.draftSeconds") == 30 && settingDefaultInt("blocks.zoom") == 66 && settingDefault("sim.fetch_default") == "eeprom" &&
+          settingDefaultInt("debug.runCycles") == 1000 && !settingDefaultBool("autodebug.auto") && settingDefaultInt("autodebug.cycles") == 200000 &&
+          settingDefaultBool("blocks.exec.heat") && settingDefaultBool("simulator.timeline"), "defaults are those the code used before the catalog");
+
+    Settings s;
+    check(settingInt(s, "build.debounceMs") == 300 && settingBool(s, "welcome.show") && !settingBool(s, "autodebug.auto") && settingValue(s, "theme") == "dark",
+          "a missing value reads as the default");
+    s.set("build.debounceMs", "800"); s.setBool("welcome.show", false); s.set("autodebug.auto", "1"); s.set("theme", "light");
+    check(settingInt(s, "build.debounceMs") == 800 && !settingBool(s, "welcome.show") && settingBool(s, "autodebug.auto") && settingValue(s, "theme") == "light",
+          "stored values are read");
+    s.set("build.debounceMs", "abc"); s.set("welcome.show", "maybe"); s.set("theme", "pink"); s.set("blocks.zoom", "1000");
+    check(settingInt(s, "build.debounceMs") == 300 && settingBool(s, "welcome.show") && settingValue(s, "theme") == "dark" && settingInt(s, "blocks.zoom") == 300,
+          "a bad stored value reads as the default; an Int out of range is clamped");
+    s.set("welcome.show", "true"); s.set("execution.live", "false");
+    check(settingBool(s, "welcome.show") && !settingBool(s, "execution.live"), "Bool reads 1/0 and true/false (as Settings::getBool)");
+    int ev = 0;
+    s.changed.connect([&](const std::string&) { ev++; });
+    s.remove("theme"); s.remove("theme");
+    check(ev == 1 && !s.has("theme") && settingValue(s, "theme") == "dark", "remove() drops a value (one changed event) and the default comes back");
+
+    const SettingInfo* d = findSetting("build.debounceMs");
+    const SettingInfo* th = findSetting("theme");
+    const SettingInfo* b = findSetting("welcome.show");
+    check(d && th && b, "findSetting");
+    if (d && th && b) {
+        check(checkSettingValue(*d, "0").empty() && checkSettingValue(*d, "5000").empty() && !checkSettingValue(*d, "5001").empty() && !checkSettingValue(*d, "-1").empty(),
+              "Int range is checked");
+        check(!checkSettingValue(*d, "").empty() && !checkSettingValue(*d, "12x").empty() && !checkSettingValue(*d, "1.5").empty() && !checkSettingValue(*d, " 5").empty(),
+              "an Int that is not a whole number is rejected");
+        check(checkSettingValue(*th, "light").empty() && !checkSettingValue(*th, "pink").empty() && !checkSettingValue(*th, "").empty(), "an unknown choice is rejected");
+        check(checkSettingValue(*b, "1").empty() && checkSettingValue(*b, "0").empty() && !checkSettingValue(*b, "2").empty(), "Bool takes 1 or 0");
+        check(settingWarning(*d, "0").empty() && settingWarning(*th, "light").empty(), "no warning for settings without a risky value");
+    }
+    const SettingInfo* rec = findSetting("recovery.draftSeconds");
+    check(rec && !settingWarning(*rec, "0").empty() && settingWarning(*rec, "30").empty() && settingWarning(*rec, "1").empty(), "recovery.draftSeconds = 0 warns, other values do not");
+
+    std::set<std::string> pk;
+    bool dataflowOk = false, optDefaults = true;
+    for (const ProjectOption& o : projectOptions()) {
+        pk.insert(o.key);
+        if (o.label.empty() || o.help.empty()) optDefaults = false;
+        if (o.type == SettingType::Choice) {
+            bool found = false;
+            for (auto& c : o.choices) if (c.value == o.defaultValue) found = true;
+            if (!found) optDefaults = false;
+        }
+        if (o.key == "dataflow") dataflowOk = o.defaultValue == "warn" && o.riskyValue == "off" && !o.warning.empty() && o.choices.size() == 3;
+        if (o.key == "call_model" && o.defaultValue != "inline") optDefaults = false;
+        if (o.key == "werror" && (o.type != SettingType::Bool || o.defaultValue != "0")) optDefaults = false;
+        if (o.key == "suppress" && (!o.defaultValue.empty() || !o.riskyValue.empty())) optDefaults = false;
+        if (o.key == "output_dir" && o.defaultValue != "out") optDefaults = false;
+    }
+    check(pk == std::set<std::string>{"call_model", "dataflow", "werror", "suppress", "output_dir"} && projectOptions().size() == 5, "project options: the .acproj keys");
+    check(optDefaults, "project options: defaults match Project's");
+    check(dataflowOk, "project options: dataflow = off warns");
+    Project p;
+    check(p.callModel == asmcore::CallModel::Inline && p.dataflow == asmcore::DataflowMode::Warn && !p.werror && p.outputDir == "out" && p.suppress.empty(),
+          "project option defaults are those of a new Project");
 }
 
 static std::vector<std::string> labels(const std::vector<CompletionItem>& v) {
@@ -2805,6 +2894,7 @@ int main() {
     t_service();
     t_destroy();
     t_settings();
+    t_settings_catalog();
     t_editing();
     t_session();
     t_session_devices();

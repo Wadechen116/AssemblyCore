@@ -19,6 +19,8 @@ public:
     void setInt(const std::string& key, int v) { set(key, std::to_string(v)); }
     void setBool(const std::string& key, bool v) { set(key, v ? "1" : "0"); }
     bool has(const std::string& key) const { return map_.count(key) != 0; }
+    // Drops a value (so the reader's default applies again); fires `changed` if there was one.
+    void remove(const std::string& key);
     // Lists are stored as key.0, key.1, ...
     std::vector<std::string> getList(const std::string& key) const;
     void setList(const std::string& key, const std::vector<std::string>& v);

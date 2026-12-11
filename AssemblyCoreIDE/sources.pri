@@ -14,6 +14,7 @@ SERVICE_SOURCES = \
     $$IDE_DIR/services/new_project.cpp \
     $$IDE_DIR/services/build.cpp \
     $$IDE_DIR/services/settings.cpp \
+    $$IDE_DIR/services/settings_catalog.cpp \
     $$IDE_DIR/services/editing.cpp \
     $$IDE_DIR/services/artifacts.cpp \
     $$IDE_DIR/services/sim_session.cpp \
@@ -49,6 +50,7 @@ UI_SOURCES = \
     $$IDE_DIR/ui/project_panel.cpp \
     $$IDE_DIR/ui/resource_dirs.cpp \
     $$IDE_DIR/ui/new_project_wizard.cpp \
+    $$IDE_DIR/ui/settings_dialog.cpp \
     $$IDE_DIR/ui/welcome_page.cpp \
     $$IDE_DIR/ui/help_windows.cpp \
     $$IDE_DIR/ui/templates.cpp \
