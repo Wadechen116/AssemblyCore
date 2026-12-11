@@ -12,6 +12,9 @@
 #include "project_edit.h"
 #include "drafts.h"
 #include "v24_upgrade.h"
+#include "new_project.h"
+// newProgramText() lives in the UI library (ui/templates.cpp, plain C++): compiled in here to check it is the peri_main template
+#include "../ui/templates.cpp"
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -77,6 +80,7 @@ static void t_realfs() {
     check(fs.rename(f, dir + "/sub/dir/c.txt") && !fs.exists(f) && fs.read(dir + "/sub/dir/c.txt", back) && back.size() == 3, "rename");
     check(!fs.rename(dir + "/sub/dir/c.txt", dir + "/sub/dir/b.txt") && !fs.rename(dir + "/none", dir + "/x"), "rename refuses an existing target and a missing file");
     check(fs.makeDir(dir + "/m/n") && fs.exists(dir + "/m/n") && fs.makeDir(dir + "/m/n"), "makeDir (also when it is there)");
+    check(fs.isDir(dir + "/m/n") && fs.isDir(dir + "/sub") && !fs.isDir(dir + "/sub/dir/b.txt") && !fs.isDir(dir + "/none"), "isDir: folders, not files or missing paths");
     check(fs.remove(dir + "/sub/dir/c.txt") && !fs.exists(dir + "/sub/dir/c.txt") && fs.remove(dir + "/none") && !fs.remove(dir + "/m"), "remove: a file, a missing one; not a folder");
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
@@ -114,6 +118,169 @@ static std::shared_ptr<MemoryFileSystem> demoFs() {
     fs->write("/w/main.asm", ".include \"defs.inc\"\n.main\nstart: EXEC_CSR WRITE8 CTRL, 1\nh: JMP h\n");
     fs->write("/w/inc/defs.inc", ".csr CTRL = 0x120\n");
     return fs;
+}
+
+// New Project wizard, service side (A5): the templates build cleanly, the samples are found and described, the plan refuses what it must,
+// and creating a project writes what the plan said (a sample is copied without its build output, backups and IDE folder).
+static void t_new_project() {
+    std::printf("\nNew Project wizard (A5)\n");
+    // the templates: three, in order, each assembles with no errors and no warnings (dataflow included)
+    auto tpl = projectTemplates();
+    check(tpl.size() == 3 && tpl[0].id == "minimal" && tpl[1].id == "peri_main" && tpl[2].id == "events", "new project: three templates in order");
+    for (auto& t : tpl) {
+        std::string text = templateProgramText(t.id, "t");
+        asmcore::Options o;
+        auto r = asmcore::assemble({asmcore::Source{"main.asm", text}}, nullptr, o);
+        std::string first;
+        for (auto& d : r.diags) if (d.sev != asmcore::Diagnostic::Note && first.empty()) first = d.code + " " + d.msg;
+        check(r.ok && first.empty() && !t.title.empty() && !t.description.empty(), "new project: template " + t.id + " builds with no errors and no warnings", first);
+        check(text.compare(0, 6, "; t - ") == 0, "new project: template " + t.id + " starts with its comment header");
+        bool ascii = true;
+        for (unsigned char c : text) if (c >= 0x80) ascii = false;
+        check(ascii, "new project: template " + t.id + " is ASCII");
+    }
+    check(templateProgramText("nope", "t").empty(), "new project: an unknown template has no text");
+    check(newProgramText("p") == templateProgramText("peri_main", "p"), "new project: File > New uses the peri_main template");
+
+    // isDir on the memory file system: made folders and folders of files; not files, not missing paths
+    MemoryFileSystem mfs;
+    mfs.makeDir("/e/empty");
+    mfs.write("/e/f/a.txt", "a");
+    check(mfs.isDir("/e/empty") && mfs.isDir("/e") && mfs.isDir("/e/f") && mfs.isDir("/e/f/") && !mfs.isDir("/e/f/a.txt") && !mfs.isDir("/e/fx") && !mfs.isDir("/e/f/a"),
+          "new project: isDir (memory)");
+
+    // listSamples
+    MemoryFileSystem fs;
+    fs.write("/s/01_hello/01_hello.acproj", "name = 01_hello\nsource = hello.asm\n");
+    fs.write("/s/01_hello/hello.asm", ".main\nh: JMP h\n");
+    fs.write("/s/01_hello/hello.asm.bak", "old");
+    fs.write("/s/01_hello/README.md", "intro line\n# 01_hello\n\n## sub\nThe **smallest** program: uses `WRITE8` and\n[the guide](../docs/x.md) to start.\n\nSecond paragraph.\n");
+    fs.write("/s/01_hello/sub/inc.inc", std::string("b\0in", 4));
+    fs.write("/s/01_hello/out_sample01/x.main.bin", "bin");
+    fs.write("/s/01_hello/output/y.txt", "y");
+    fs.write("/s/01_hello/.acide/drafts/d.txt", "d");
+    fs.write("/s/07_err/07b_two.acproj", "name = 07b_two\n");
+    fs.write("/s/07_err/07a_one.acproj", "name = 07a_one\n");
+    fs.write("/s/07_err/README.md", "# 07_err\n" + std::string(400, 'w') + " tail\n");
+    fs.write("/s/common/defs.inc", "; shared\n");
+    fs.write("/s/README.md", "# samples\n");
+    auto samples = listSamples(fs, "/s");
+    check(samples.size() == 3 && samples[0].id == "01_hello" && samples[1].id == "07a_one" && samples[2].id == "07b_two",
+          "new project: samples found and sorted; a folder without .acproj is skipped", std::to_string(samples.size()));
+    if (samples.size() == 3) {
+        check(samples[0].sample && samples[0].acproj == "/s/01_hello/01_hello.acproj" && samples[0].folder == "/s/01_hello" && samples[0].title == "01 hello",
+              "new project: a sample's id, title, .acproj and folder", samples[0].title);
+        check(samples[0].description == "The smallest program: uses WRITE8 and the guide to start.", "new project: README description is the first paragraph, plain text",
+              samples[0].description);
+        check(samples[1].folder == "/s/07_err" && samples[1].description == samples[2].description, "new project: projects of one folder share its README");
+        const std::string& d = samples[1].description;
+        check(d.size() <= 303 && d.size() > 200 && d.compare(d.size() - 3, 3, "...") == 0, "new project: a long description is shortened", std::to_string(d.size()));
+    }
+    fs.write("/s/09_none/09_none.acproj", "name = 09_none\n");
+    check(listSamples(fs, "/s").size() == 4 && listSamples(fs, "/s")[3].description.empty(), "new project: a sample without README has no description");
+
+    // planNewProject refuses
+    NewProjectPlan plan;
+    std::string err;
+    check(!planNewProject(fs, tpl[0], "/w", "", plan, err) && !err.empty(), "new project: refuses an empty name");
+    check(!planNewProject(fs, tpl[0], "/w", "a/b", plan, err) && !err.empty(), "new project: refuses a name with '/'");
+    check(!planNewProject(fs, tpl[0], "/w", ".x", plan, err) && !err.empty(), "new project: refuses a name starting with '.'");
+    check(!planNewProject(fs, tpl[0], "/w", "a b", plan, err) && !err.empty(), "new project: refuses a name with a space");
+    check(!planNewProject(fs, tpl[0], "", "p", plan, err) && !err.empty(), "new project: refuses an empty location");
+    fs.write("/w/full/x.txt", "x");
+    check(!planNewProject(fs, tpl[0], "/w", "full", plan, err) && err.find("not empty") != std::string::npos, "new project: refuses a folder that is not empty", err);
+    fs.write("/w/afile", "x");
+    check(!planNewProject(fs, tpl[0], "/w", "afile", plan, err) && !err.empty(), "new project: refuses a path that is a file");
+    ProjectStarter unknown;
+    unknown.id = "nope";
+    check(!planNewProject(fs, unknown, "/w", "p", plan, err) && !err.empty(), "new project: refuses an unknown template");
+
+    // a template into an existing empty folder
+    fs.makeDir("/w/empty");
+    check(planNewProject(fs, tpl[2], "/w", "empty", plan, err), "new project: accepts an existing empty folder", err);
+    check(plan.folder == "/w/empty" && plan.acproj == "/w/empty/empty.acproj" && plan.files.size() == 2 && plan.files[1] == "/w/empty/main.asm", "new project: template plan");
+    check(createNewProject(fs, tpl[2], plan, err), "new project: creates from a template", err);
+    std::string text;
+    check(fs.read("/w/empty/main.asm", text) && text == templateProgramText("events", "empty"), "new project: main.asm holds the template");
+    check(fs.isDir("/w/empty/.acide/drafts"), "new project: makes .acide/drafts");
+    auto shared = std::make_shared<MemoryFileSystem>();
+    check(planNewProject(*shared, tpl[0], "/w", "fresh", plan, err) && createNewProject(*shared, tpl[0], plan, err), "new project: creates into a new folder", err);
+    Workspace ws(shared);
+    std::vector<std::string> errs;
+    check(ws.openProject("/w/fresh/fresh.acproj", errs) && ws.project().name == "fresh" && ws.project().sources.size() == 1 && ws.project().sources[0] == "main.asm",
+          "new project: the .acproj opens and lists main.asm");
+    check(!createNewProject(*shared, tpl[0], plan, err) && !err.empty(), "new project: creating again refuses the now non-empty folder");
+
+    // a sample: files and sub-folders copied byte for byte; out*/, *.bak and .acide left behind; the sample untouched
+    if (samples.empty()) return;
+    check(planNewProject(fs, samples[0], "/w", "mine", plan, err), "new project: sample plan", err);
+    std::set<std::string> want = {"/w/mine/01_hello.acproj", "/w/mine/hello.asm", "/w/mine/README.md", "/w/mine/sub/inc.inc"};
+    check(plan.acproj == "/w/mine/01_hello.acproj" && std::set<std::string>(plan.files.begin(), plan.files.end()) == want && plan.files.size() == want.size(),
+          "new project: sample plan lists the files to copy (no out*, *.bak, .acide)");
+    check(createNewProject(fs, samples[0], plan, err), "new project: creates from a sample", err);
+    std::string a, b;
+    check(fs.read("/w/mine/sub/inc.inc", a) && a == std::string("b\0in", 4) && fs.read("/w/mine/hello.asm", a) && fs.read("/s/01_hello/hello.asm", b) && a == b,
+          "new project: sample files copied byte for byte");
+    check(!fs.exists("/w/mine/out_sample01") && !fs.exists("/w/mine/output") && !fs.exists("/w/mine/hello.asm.bak") && !fs.exists("/w/mine/.acide/drafts/d.txt")
+          && fs.isDir("/w/mine/.acide/drafts"), "new project: build output, backups and the sample's .acide are not copied; drafts folder made");
+    check(fs.exists("/s/01_hello/out_sample01/x.main.bin") && fs.exists("/s/01_hello/hello.asm.bak") && fs.exists("/s/01_hello/.acide/drafts/d.txt")
+          && fs.read("/s/01_hello/01_hello.acproj", a) && a == "name = 01_hello\nsource = hello.asm\n", "new project: the sample is untouched");
+
+    // the real sample tree: every numbered folder with a project, 07_errors as four, sample/common and 15_eeprom_images (no .acproj) skipped
+    RealFileSystem rfs;
+    auto real = listSamples(rfs, ACIDE_SAMPLE_DIR);
+    int n07 = 0;
+    bool described = true, noCommon = true;
+    for (auto& r : real) { if (r.id.compare(0, 2, "07") == 0) n07++; if (r.description.empty()) described = false; if (r.id == "common" || r.id.compare(0, 2, "15") == 0) noCommon = false; }
+    check(!real.empty() && real[0].id == "01_hello_csr" && n07 == 4 && described && noCommon, "new project: the shipped samples are listed, each with a description", std::to_string(real.size()));
+    NewProjectPlan rp;
+    bool noOut = !real.empty() && planNewProject(rfs, real[0], "/nonexistent_acide_dir", "copy", rp, err);
+    for (auto& f : rp.files) if (f.find("/out") != std::string::npos || f.find(".bak") != std::string::npos) noOut = false;
+    check(noOut && rp.files.size() >= 3, "new project: the plan for sample 01 leaves out its build output and backups", err);
+
+    // a sample that includes from a folder next to it (include_dir = ../common): the copy takes the folder along and stands alone
+    {
+        MemoryFileSystem m;
+        m.write("/s/common/defs.inc", ".csr C = 0x120\n");
+        m.write("/s/common/defs.inc.bak", "old\n");
+        m.write("/s/02_x/02_x.acproj", "name = 02_x\nsource = a.asm\ninclude_dir = ../common\n");
+        m.write("/s/02_x/a.asm", ".include \"defs.inc\"\n");
+        ProjectStarter st;
+        for (auto& x : listSamples(m, "/s")) if (x.id == "02_x") st = x;
+        NewProjectPlan pl;
+        std::string e2, t2;
+        check(planNewProject(m, st, "/n", "mine", pl, e2) && createNewProject(m, st, pl, e2), "new project: a sample using ../common is created", e2);
+        check(m.read("/n/mine/common/defs.inc", t2) && t2 == ".csr C = 0x120\n" && !m.exists("/n/mine/common/defs.inc.bak"), "new project: the shared include folder is copied into the project");
+        check(m.read("/n/mine/02_x.acproj", t2) && t2.find("include_dir = common\n") != std::string::npos && t2.find("../") == std::string::npos,
+              "new project: include_dir points at the copy", t2);
+        check(m.read("/s/02_x/02_x.acproj", t2) && t2.find("include_dir = ../common") != std::string::npos, "new project: the sample keeps its include_dir");
+    }
+    // the real sample 01, copied to a scratch folder, builds there
+    {
+        const std::string tmp = "/tmp/acide_newproj_" + std::to_string((long long)&rfs % 100000);
+        std::error_code ec;
+        std::filesystem::remove_all(tmp, ec);
+        NewProjectPlan pl;
+        std::string e2;
+        bool made = !real.empty() && planNewProject(rfs, real[0], tmp, "hello", pl, e2) && createNewProject(rfs, real[0], pl, e2);
+        auto rfsp = std::make_shared<RealFileSystem>();
+        Workspace w(rfsp);
+        std::vector<std::string> openErrs;
+        bool ok = made && w.openProject(pl.acproj, openErrs);
+        asmcore::Result r;
+        if (ok) {
+            BuildInput in = w.snapshot();
+            auto res = [&in](const std::string& from, const std::string& name, asmcore::Source& out) {
+                std::vector<std::string> tries{joinPath(dirName(from), name)};
+                for (auto& d : in.includeDirs) tries.push_back(joinPath(d, name));
+                for (auto& t : tries) if (in.fs->read(t, out.text)) { out.name = t; return true; }
+                return false;
+            };
+            r = asmcore::assemble(in.sources, res, in.options);
+        }
+        check(ok && r.ok, "new project: sample 01 copied elsewhere builds there (its ../common came along)", e2 + r.diagnosticsText());
+        std::filesystem::remove_all(tmp, ec);
+    }
 }
 
 static void t_v24_upgrade() {
@@ -2624,6 +2791,7 @@ int main() {
     t_project_edit();
     t_drafts();
     t_v24_upgrade();
+    t_new_project();
     t_build();
     t_build_follows_params();
     t_fetch_default();

@@ -46,6 +46,10 @@
 #include "document_tab.h"
 #include "block_link.h"
 #include "v24_upgrade.h"
+#include "help_windows.h"
+#include "new_project_wizard.h"
+#include "resource_dirs.h"
+#include "welcome_page.h"
 #include "hardware_designer.h"
 #include "sim_panels.h"
 #include "eeprom_tool.h"
@@ -244,12 +248,7 @@ void MainWindow::createActions() {
         return a;
     };
     QMenu* file = menuBar()->addMenu(tr("&File"));
-    act(file, tr("&New Project..."), QKeySequence("Ctrl+Shift+N"), [this] {
-        QString f = QFileDialog::getSaveFileName(this, tr("New project"), QString(), tr("AssemblyCore project (*.acproj)"));
-        if (f.isEmpty()) return;
-        if (!f.endsWith(".acproj")) f += ".acproj";
-        newProject(f);
-    });
+    act(file, tr("&New Project..."), QKeySequence("Ctrl+Shift+N"), [this] { showNewProjectWizard(); });
     act(file, tr("&Open Project..."), QKeySequence("Ctrl+Shift+O"), [this] {
         QString f = QFileDialog::getOpenFileName(this, tr("Open project"), QString(), tr("AssemblyCore project (*.acproj)"));
         if (!f.isEmpty()) openProject(f);
@@ -428,6 +427,21 @@ void MainWindow::createActions() {
     }
     menuBar()->addMenu(tr("&View"))->setObjectName("viewMenu");
     QMenu* help = menuBar()->addMenu(tr("&Help"));
+    help->setObjectName("helpMenu");
+    act(help, tr("&Welcome Page"), QKeySequence(), [this] { showWelcomePage(); })->setObjectName("welcomeAction");
+    act(help, tr("&Instruction Quick Reference"), QKeySequence("F1"), [this] {
+        if (auto* w = findChild<QWidget*>("instructionReference")) { w->raise(); w->activateWindow(); return; }
+        makeInstructionReference(ctx_, this)->show();
+    })->setObjectName("instructionReferenceAction");
+    act(help, tr("&Keyboard Shortcuts"), QKeySequence(), [this] {
+        if (auto* w = findChild<QWidget*>("shortcutTable")) { w->raise(); w->activateWindow(); return; }
+        makeShortcutTable(this, this)->show();
+    })->setObjectName("shortcutTableAction");
+    help->addSeparator();
+    act(help, tr("Spec v24 and v31: the Differences"), QKeySequence(), [this] { openHelpDocument("SPEC_V24_VS_V31.md"); })->setObjectName("specDiffAction");
+    act(help, tr("Upgrading from Spec v24"), QKeySequence(), [this] { openHelpDocument("V24_UPGRADE.md"); })->setObjectName("upgradeDocAction");
+    act(help, tr("Documents Folder"), QKeySequence(), [this] { openHelpDocument(QString()); })->setObjectName("docsFolderAction");
+    help->addSeparator();
     act(help, tr("&About"), QKeySequence(), [this] {
         QMessageBox::about(this, tr("About AssemblyCoreIDE"), tr("AssemblyCoreIDE\nAn IDE for the Sensor Micro-Sequencer ISA, built on the AssemblyCore assembler."));
     });
@@ -742,7 +756,12 @@ bool MainWindow::closeDocTab(int index) {
 bool MainWindow::closeEditor(int index) {
     if (dynamic_cast<DocumentTab*>(tabs_->widget(index))) return closeDocTab(index);
     auto* e = qobject_cast<CodeEditor*>(tabs_->widget(index));
-    if (!e) return true;
+    if (!e) {                                                               // the Welcome page: nothing to save
+        QWidget* w = tabs_->widget(index);
+        tabs_->removeTab(index);
+        if (w) w->deleteLater();
+        return true;
+    }
     Document* d = ctx_.workspace.find(e->path());
     if (d && d->dirty) {
         auto r = ask(tr("Unsaved changes"), tr("Save changes to %1?").arg(QFileInfo(fromStd(e->path())).fileName()),
@@ -769,6 +788,42 @@ bool MainWindow::maybeSaveAll() {
         if (!ctx_.workspace.saveAll(err)) { warn(tr("Save"), fromStd(err)); return false; }
     }
     return true;
+}
+
+bool MainWindow::showNewProjectWizard(const QString& preselect) {
+    NewProjectWizard wiz(ctx_, this, preselect);
+    if (wiz.exec() != QDialog::Accepted || wiz.createdProject().isEmpty()) return false;
+    return openProject(wiz.createdProject());
+}
+
+QWidget* MainWindow::welcomePage() const {
+    for (int i = 0; i < tabs_->count(); i++) if (tabs_->widget(i)->objectName() == "welcomePage") return tabs_->widget(i);
+    return nullptr;
+}
+
+void MainWindow::showWelcomePage() {
+    if (QWidget* w = welcomePage()) { tabs_->setCurrentWidget(w); return; }
+    WelcomeActions a;
+    a.newProject = [this] { showNewProjectWizard(); };
+    a.openProject = [this] {
+        const QString f = QFileDialog::getOpenFileName(this, tr("Open project"), QString(), tr("AssemblyCore project (*.acproj)"));
+        if (!f.isEmpty()) openProject(f);
+    };
+    a.openRecent = [this](const QString& f) { openProject(f); };
+    a.fromSample = [this](const QString& id) { showNewProjectWizard(id); };
+    a.openDocument = [this](const QString& path) { QDesktopServices::openUrl(QUrl::fromLocalFile(path)); };
+    QWidget* page = makeWelcomePage(ctx_, a, tabs_);
+    tabs_->setCurrentIndex(tabs_->insertTab(0, page, tr("Welcome")));
+}
+
+void MainWindow::openHelpDocument(const QString& name) {
+    QString dir = fromStd(ctx_.settings.get("paths.docs"));
+    if (dir.isEmpty()) dir = docsDir();
+    if (dir.isEmpty()) { warn(tr("Help"), tr("The documents folder (docs) was not found next to the IDE.")); return; }
+    const QString path = name.isEmpty() ? dir : dir + "/" + name;
+    if (!QFileInfo::exists(path)) { warn(tr("Help"), tr("%1 was not found.").arg(QDir::toNativeSeparators(path))); return; }
+    if (quiet_) { ctx_.log.fire(tr("Open %1").arg(path)); return; }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
 bool MainWindow::upgradeFromV24(const QString& dirArg, bool openAfter) {
@@ -938,6 +993,13 @@ bool MainWindow::closeProject() {
             continue;
         }
         auto* e = qobject_cast<CodeEditor*>(tabs_->widget(0));
+        if (!e) {                                                           // a tab that is no document (the Welcome page)
+            QWidget* w = tabs_->widget(0);
+            tabs_->removeTab(0);
+            w->hide();
+            w->deleteLater();                                               // later: this may run from one of its own buttons
+            continue;
+        }
         std::string path = e->path();
         tabs_->removeTab(0);
         editors_.erase(path);
@@ -957,6 +1019,7 @@ void MainWindow::endProject() {
     refreshReadiness(nullptr);
     ctx_.log.fire(tr("Closed project %1").arg(name));
     updateTitle();
+    if (ctx_.settings.getBool("welcome.show", true)) showWelcomePage();
 }
 
 bool MainWindow::openProject(const QString& file) {

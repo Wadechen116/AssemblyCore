@@ -2094,6 +2094,109 @@ Double click on the time line: wind the simulator back to that cycle (what is la
     </message>
 </context>
 <context>
+    <name>InstructionReference</name>
+    <message>
+        <source>Instruction Quick Reference</source>
+        <translation>指令速查</translation>
+    </message>
+    <message>
+        <source>Filter: a name or any word of the description</source>
+        <translation>篩選：名稱或說明中的任何字</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>名稱</translation>
+    </message>
+    <message>
+        <source>Syntax</source>
+        <translation>寫法</translation>
+    </message>
+    <message>
+        <source>Domain</source>
+        <translation>Domain</translation>
+    </message>
+    <message>
+        <source>Description</source>
+        <translation>說明</translation>
+    </message>
+    <message>
+        <source>Spec</source>
+        <translation>規格</translation>
+    </message>
+    <message>
+        <source>Generated from the assembler&apos;s language table. Spec = section of the MicroISA specification.</source>
+        <translation>由組譯器的語言表產生。規格 = MicroISA 規格書的章節。</translation>
+    </message>
+    <message>
+        <source>Main, Peri</source>
+        <translation>Main、Peri</translation>
+    </message>
+    <message>
+        <source>Main</source>
+        <translation>Main</translation>
+    </message>
+    <message>
+        <source>Peri</source>
+        <translation>Peri</translation>
+    </message>
+    <message>
+        <source>Instructions (Main and Peri)</source>
+        <translation>指令（Main 與 Peri）</translation>
+    </message>
+    <message>
+        <source>Peri instructions</source>
+        <translation>Peri 指令</translation>
+    </message>
+    <message>
+        <source>Main instructions</source>
+        <translation>Main 指令</translation>
+    </message>
+    <message>
+        <source>ALU operations</source>
+        <translation>ALU 運算</translation>
+    </message>
+    <message>
+        <source>ALU modifiers</source>
+        <translation>ALU 修飾字</translation>
+    </message>
+    <message>
+        <source>CSR operations (EXEC_CSR)</source>
+        <translation>CSR 操作（EXEC_CSR）</translation>
+    </message>
+    <message>
+        <source>Transfer operations (EXEC_XFER)</source>
+        <translation>傳輸操作（EXEC_XFER）</translation>
+    </message>
+    <message>
+        <source>Branch attributes</source>
+        <translation>分支屬性</translation>
+    </message>
+    <message>
+        <source>Other operations</source>
+        <translation>其他操作</translation>
+    </message>
+    <message>
+        <source>Directives</source>
+        <translation>指示字</translation>
+    </message>
+    <message>
+        <source>Data regions</source>
+        <translation>資料區域</translation>
+    </message>
+    <message>
+        <source>Branch conditions</source>
+        <translation>分支條件</translation>
+    </message>
+    <message>
+        <source>Operand names (name=value)</source>
+        <translation>運算元名稱（name=value）</translation>
+    </message>
+    <message>
+        <source>Other</source>
+        <translation>其他</translation>
+    </message>
+</context>
+<context>
     <name>IsaTopView</name>
     <message>
         <source>Start debugging (F5) to see the diagram live: the values below are what the simulator holds.</source>
@@ -2400,6 +2503,113 @@ Double click on the time line: wind the simulator back to that cycle (what is la
     <message>
         <source>ASCII</source>
         <translation>ASCII</translation>
+    </message>
+</context>
+<context>
+    <name>NewProjectWizard</name>
+    <message>
+        <source>Minimal program</source>
+        <translation>最小程式</translation>
+    </message>
+    <message>
+        <source>Main only: a few CSR writes, an ALU loop and a halt. The smallest project that builds.</source>
+        <translation>只有 Main：幾個 CSR 寫入、一個 ALU 迴圈、停機。能建置的最小專案。</translation>
+    </message>
+    <message>
+        <source>Peri reads, Main uses</source>
+        <translation>Peri 讀取、Main 使用</translation>
+    </message>
+    <message>
+        <source>Peri reads a sensor and publishes the value; Main picks it up and acts on it.</source>
+        <translation>Peri 讀感測器並發佈數值；Main 取用後處理。</translation>
+    </message>
+    <message>
+        <source>Events and handlers</source>
+        <translation>硬體事件與 handler</translation>
+    </message>
+    <message>
+        <source>A .vector table, a safe branch, an event handler and BR.ERET back to the program.</source>
+        <translation>.vector 表、safe 分支、事件 handler，以及用 BR.ERET 回到程式。</translation>
+    </message>
+    <message>
+        <source>The project folder will be: %1</source>
+        <translation>專案資料夾會是：%1</translation>
+    </message>
+    <message>
+        <source>New Project</source>
+        <translation>新增專案</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>建立</translation>
+    </message>
+    <message>
+        <source>Start from</source>
+        <translation>起點</translation>
+    </message>
+    <message>
+        <source>Choose a template or a copy of one of the sample projects.</source>
+        <translation>選擇一個範本，或複製一個範例專案。</translation>
+    </message>
+    <message>
+        <source>Templates</source>
+        <translation>範本</translation>
+    </message>
+    <message>
+        <source>Sample projects</source>
+        <translation>範例專案</translation>
+    </message>
+    <message>
+        <source>The sample projects were not found next to the IDE.</source>
+        <translation>在 IDE 旁邊找不到範例專案。</translation>
+    </message>
+    <message>
+        <source>Name and location</source>
+        <translation>名稱與位置</translation>
+    </message>
+    <message>
+        <source>The project gets a new folder with this name inside the location.</source>
+        <translation>專案會在位置底下建立一個以這個名稱命名的新資料夾。</translation>
+    </message>
+    <message>
+        <source>Browse...</source>
+        <translation>瀏覽...</translation>
+    </message>
+    <message>
+        <source>Choose a folder for the project</source>
+        <translation>請選擇專案要放的資料夾</translation>
+    </message>
+    <message>
+        <source>Project name:</source>
+        <translation>專案名稱：</translation>
+    </message>
+    <message>
+        <source>Location:</source>
+        <translation>位置：</translation>
+    </message>
+    <message>
+        <source>Project Location</source>
+        <translation>專案位置</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>摘要</translation>
+    </message>
+    <message>
+        <source>Create writes these files. Nothing is written before that.</source>
+        <translation>按「建立」才會寫入這些檔案，在那之前什麼都不會寫。</translation>
+    </message>
+    <message>
+        <source>Choose a template or a sample project in the list first.</source>
+        <translation>請先在清單中選擇一個範本或範例專案。</translation>
+    </message>
+    <message>
+        <source>Folder: %1
+Project file: %2
+Files (%3):</source>
+        <translation>資料夾：%1
+專案檔：%2
+檔案（%3 個）：</translation>
     </message>
 </context>
 <context>
@@ -3218,6 +3428,29 @@ The decoder made of the bytes: %4</source>
     <message>
         <source>No results</source>
         <translation>沒有結果</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutTable</name>
+    <message>
+        <source>Keyboard Shortcuts</source>
+        <translation>快捷鍵</translation>
+    </message>
+    <message>
+        <source>Menu</source>
+        <translation>選單</translation>
+    </message>
+    <message>
+        <source>Command</source>
+        <translation>命令</translation>
+    </message>
+    <message>
+        <source>Shortcut</source>
+        <translation>快捷鍵</translation>
+    </message>
+    <message>
+        <source>Other</source>
+        <translation>其他</translation>
     </message>
 </context>
 <context>
@@ -4133,6 +4366,81 @@ The decoder made of the bytes: %4</source>
     <message>
         <source>e.g.  scratch[0..1]   csr[0x120]   pc(main)   slot.valid   (empty a row to delete it)</source>
         <translation>例如  scratch[0..1]   csr[0x120]   pc(main)   slot.valid   （清空文字即刪除該列）</translation>
+    </message>
+</context>
+<context>
+    <name>WelcomePage</name>
+    <message>
+        <source>Write, assemble, simulate and debug programs for the Main and Peri sequencers, and build their EEPROM image.</source>
+        <translation>撰寫、組譯、模擬與除錯 Main 和 Peri sequencer 的程式，並建置 EEPROM 映像。</translation>
+    </message>
+    <message>
+        <source>Show this page at startup</source>
+        <translation>啟動時顯示這一頁</translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <translation>開始</translation>
+    </message>
+    <message>
+        <source>New Project...</source>
+        <translation>新增專案...</translation>
+    </message>
+    <message>
+        <source>Open Project...</source>
+        <translation>開啟專案...</translation>
+    </message>
+    <message>
+        <source>Recent projects</source>
+        <translation>最近的專案</translation>
+    </message>
+    <message>
+        <source>No recent projects yet</source>
+        <translation>還沒有最近的專案</translation>
+    </message>
+    <message>
+        <source>Double-click a project to open it.</source>
+        <translation>按兩下專案即可開啟。</translation>
+    </message>
+    <message>
+        <source>Sample projects</source>
+        <translation>範例專案</translation>
+    </message>
+    <message>
+        <source>The sample projects were not found next to the IDE (a folder named &quot;sample&quot;).</source>
+        <translation>在 IDE 旁邊找不到範例專案（名為 &quot;sample&quot; 的資料夾）。</translation>
+    </message>
+    <message>
+        <source>No sample projects in %1</source>
+        <translation>%1 裡沒有範例專案</translation>
+    </message>
+    <message>
+        <source>Double-click a sample to start a new project from a copy of it (the sample itself is never changed).</source>
+        <translation>按兩下範例，會複製一份成為新專案（範例本身不會被修改）。</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>文件</translation>
+    </message>
+    <message>
+        <source>Quick start</source>
+        <translation>快速上手</translation>
+    </message>
+    <message>
+        <source>Assembly syntax</source>
+        <translation>組合語言語法</translation>
+    </message>
+    <message>
+        <source>Upgrading from spec v24</source>
+        <translation>從規格 v24 升級</translation>
+    </message>
+    <message>
+        <source>Spec v24 vs v31</source>
+        <translation>規格 v24 與 v31 的差異</translation>
+    </message>
+    <message>
+        <source>The documents were not found next to the IDE (a folder named &quot;docs&quot;).</source>
+        <translation>在 IDE 旁邊找不到文件（名為 &quot;docs&quot; 的資料夾）。</translation>
     </message>
 </context>
 <context>
@@ -6684,6 +6992,50 @@ AUTO %2 處（看一眼即可）、CHECK %3 處（請確認）、TODO %4 處（�
     <message>
         <source>Show the Report</source>
         <translation>顯示報告</translation>
+    </message>
+    <message>
+        <source>&amp;Welcome Page</source>
+        <translation>歡迎頁(&amp;W)</translation>
+    </message>
+    <message>
+        <source>&amp;Instruction Quick Reference</source>
+        <translation>指令速查(&amp;I)</translation>
+    </message>
+    <message>
+        <source>&amp;Keyboard Shortcuts</source>
+        <translation>快捷鍵(&amp;K)</translation>
+    </message>
+    <message>
+        <source>Spec v24 and v31: the Differences</source>
+        <translation>規格 v24 與 v31 的差異</translation>
+    </message>
+    <message>
+        <source>Upgrading from Spec v24</source>
+        <translation>從規格 v24 升級</translation>
+    </message>
+    <message>
+        <source>Documents Folder</source>
+        <translation>文件資料夾</translation>
+    </message>
+    <message>
+        <source>Welcome</source>
+        <translation>歡迎</translation>
+    </message>
+    <message>
+        <source>Help</source>
+        <translation>說明</translation>
+    </message>
+    <message>
+        <source>The documents folder (docs) was not found next to the IDE.</source>
+        <translation>在 IDE 旁邊找不到文件資料夾（docs）。</translation>
+    </message>
+    <message>
+        <source>%1 was not found.</source>
+        <translation>找不到 %1。</translation>
+    </message>
+    <message>
+        <source>Open %1</source>
+        <translation>開啟 %1</translation>
     </message>
 </context>
 <context>
