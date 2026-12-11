@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""asmc --params / --param / --fetch-time: the command line counts cycles and the WCET the way AssemblyCoreIDE and the simulator do.
+"""asmc --params / --param / --fetch-time: the command line counts cycles and the WCET the way AssemblyCoreIDE and the simulator do;
+asmc --summary prints the build summary (docs/ASM_SYNTAX.md 8.1).
 
 usage: check_asmc_params.py --bin-dir DIR      (DIR holds asmc; the .exe of a Windows build works from WSL too)
 The expected numbers are the ones AssemblyCoreIDE's build gives for the same program (AssemblyCoreIDE/tests/services_tests.cpp,
@@ -55,6 +56,16 @@ with tempfile.TemporaryDirectory(dir=base) as d:
     check(bad.returncode == 2 and "unknown parameter" in bad.stderr, "an unknown parameter is refused (exit 2)", bad.stderr)
     bad2, _, _, _ = run("p6", "--params", os.path.join(d, "none.simparams"))
     check(bad2.returncode == 2 and "cannot read" in bad2.stderr, "a parameter file that cannot be read is refused (exit 2)", bad2.stderr)
+    # --summary (docs/ASM_SYNTAX.md 8.1): the same WCET as the line above it, the sizes against their limits, and said when the build fails
+    sm, _, _, _ = run("p7", "--summary", "--fetch-time")
+    check(sm.returncode == 0 and "build summary" in sm.stdout and "Main code" in sm.stdout and "(max_code_bytes)" in sm.stdout and "MainMoveDesc_32b" in sm.stdout
+          and "T  a -> b  33443 cycles (10 executing + 33433 fetching)" in sm.stdout and "planning values, not a timing signoff" in sm.stdout and "everything fits" in sm.stdout,
+          "--summary: sizes, tables, the WCET of --fetch-time, everything fits", sm.stdout + sm.stderr)
+    badsrc = os.path.join(d, "bad.asm")
+    open(badsrc, "w", newline="\n").write(".main\nFROBNICATE 1\nh: JMP h\n")
+    sf = subprocess.run([asmc, arg(badsrc), "-o", arg(os.path.join(d, "p8")), "--summary"], capture_output=True, text=True)
+    check(sf.returncode == 1 and "result: failed, 1 error(s)" in sf.stdout and "the build failed" in sf.stdout and "everything fits" not in sf.stdout,
+          "--summary of a build that fails: printed, says so, exit 1", sf.stdout + sf.stderr)
 
 print(("OK" if not failures else "FAILED") + "      %d failure(s)" % failures)
 sys.exit(1 if failures else 0)

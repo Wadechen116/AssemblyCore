@@ -170,6 +170,7 @@ Peri 的映像結構相同，只是表的種類不同（也是六個位移），
 ```
 dist\msvc2026\
   asmc.exe  asmsim.exe  asmdis.exe      組譯器、模擬器、反組譯器
+  msvcp140*.dll  vcruntime140*.dll      VC++ 執行階段（已附上，電腦不用另外安裝）
   docs\                                 相關的說明文件
   conformance\
     HW_TEAM_GUIDE.md / .pdf             本文件

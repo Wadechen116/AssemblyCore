@@ -13,6 +13,10 @@
 #include <QTabWidget>
 #include <QTimer>
 
+#include "drafts.h"
+#include <functional>
+#include <vector>
+
 #include "app_context.h"
 #include "code_editor.h"
 #include "find_bar.h"
@@ -74,6 +78,9 @@ public:
     void setQuiet(bool q) { quiet_ = q; }                  // no modal dialogs (tests): warnings are logged and remembered
     void setQuietLiveAnswer(bool useVirtual) { quietLive_ = useVirtual; }     // what the live connection dialog answers when quiet (default: stop)
     const QStringList& warnings() const { return warnings_; }
+    // Crash recovery: which drafts to restore when a project is opened (one answer per draft; the others are discarded). Default: a dialog.
+    void setDraftChooser(std::function<std::vector<bool>(const std::vector<Draft>&)> f) { draftChooser_ = std::move(f); }
+    void saveDraftsNow();                                  // what the draft timer does
 
 protected:
     void closeEvent(QCloseEvent* e) override;
@@ -112,6 +119,9 @@ private:
     QTabWidget* tabs_;
     FindBar* find_;
     QTimer buildTimer_;
+    QTimer draftTimer_;                                    // writes the drafts of unsaved files (recovery.draftSeconds, 0 = off)
+    std::function<std::vector<bool>(const std::vector<Draft>&)> draftChooser_;
+    void offerDrafts();
     QLabel *buildLabel_, *caretLabel_;
     QMap<QString, QDockWidget*> docks_;
     QMenu* recentMenu_ = nullptr;

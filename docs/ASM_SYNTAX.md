@@ -15,6 +15,7 @@ asmc [選項] file.asm [file2.asm ...]
   --profile FILE       目標 profile（資料表深度、延遲、softret 保留位置）
   -I DIR               .include 的搜尋目錄（同時搜尋含入檔所在目錄）
   --list --map --dbg --hex     產生 .lst / .map / .dbg.json / .hex
+  --summary            印出建置摘要：映像、程式碼、SRAM、EEPROM 和每張表對照上限的用量、WCET、呼叫模型、就緒等級（建置失敗也會印；第 8.1 節）
   --wcet A:B           Main 標籤 A 到 B 之間的最壞情況週期數（可重複）
   --params FILE        模擬器的硬體參數檔（.simparams），用於週期數與 WCET
   --param KEY=VALUE    單一硬體參數，例如 clock.i2c_hz=1000000（可重複；優先於 --params）
@@ -280,6 +281,44 @@ Peri:  程式碼 | PeriXferOneByteDesc | PeriXferMultiByteDesc | PeriPublishDesc
 - 兩份映像共用**一顆** 32 位元 SRAM：`物理 word = IMAGE_BASE_WORD + (邏輯位元組 >> 2)`，lane = `位元組 & 3`（位元組 0 在 bits [7:0]）。映像補滿整個 word，兩份映像不共用 word。`--artifacts` 會寫 `PREFIX.sram.hex`（每行 `位址 資料`）。
 - `asmc --artifacts` 另產：`boot.json`（載入計畫）、`memory.json`（佔用範圍／保留視窗不重疊的證明）、`sections.json`、`descriptors.json`、`services.json`、`events.json`、`validation.json`、`manifest.json`（FNV-1a64，只是完整性檢查，不是安全雜湊）。
 - 外部 ROM 容器格式屬於開機／產品整合，不在 ISA 內，組譯器不自創標頭。
+
+### 8.1 建置摘要（`asmc --summary`、IDE「建置摘要」面板，2026-12-11）
+
+把判斷「程式放不放得下」要看的數字集中在一處。數字都是建置時已經算好的（`.map`、`memory.json`、EEPROM 配置），摘要不另外計算。命令列和 IDE 用同一個函式（`asmcore::buildSummary`，`core/include/asmcore/summary.h`）。
+
+| 區塊 | 內容 | 上限從哪裡來 | 超過時 |
+|---|---|---|---|
+| 程式大小 | 每個 domain 的邏輯映像 byte 數 | `main_capacity_bytes`／`peri_capacity_bytes`（SRAM 視窗） | E312 |
+| | 每個 domain 的程式碼 byte 數 | `max_code_bytes` 與 PC 寬度（`main_pc_width`／`peri_pc_width`）較小者 | E302（分支目標另需在前 256 byte，E310） |
+| | 每個映像佔用的 SRAM word 數 | 保留給它的視窗 | E312 |
+| | 兩個映像合計佔用的 SRAM word 數 | `sram_depth_words` | 視窗放不下或重疊：E311 |
+| | EEPROM 映像用到的 byte 數（最後一個區域的結尾；建置成功才有） | `eeprom_capacity` | EEPROM 配置失敗 |
+| 描述子表（最滿的排前面） | 每張描述子表的格數 | `main_move_depth` 等 `*_depth` 鍵 | E207 |
+| | 常數池 byte 數 | `const_pool_max` | E308 |
+| | DeviceMap 格數 | `device_map_depth` | — |
+| WCET | 每個 `.wcet`／`--wcet` 的週期數（執行＋取指）、沒有上界的；有 `.vector` 時加上事件的最壞反應時間 | — | 一律標明是規劃值，不能當時序簽核 |
+| 呼叫 | 呼叫模型、程序數、最深呼叫層數、softret 保留的 scratchpad byte（`ret_slot_base`、`ret_stage_base`） | — | 程式資料放進保留區：E306 |
+
+標示：用到上限的 **90% 以上**標「接近上限」（命令列 `>=90%`，IDE 黃色）；**超過**標「超過上限」（命令列 `OVER`，IDE 紅色）。剛好等於上限算「接近」，不算超過。建置失敗時會說明「上面的大小只是出錯之前已經配置的部分」，不會出現「全部放得下」。
+
+命令列範例（範例 01）：
+
+```
+build summary (profile planning-default)
+  result: built, 0 error(s), 0 warning(s)
+  readiness: L0, 16 item(s) missing for L2 (asmc --readiness)
+
+sizes
+  Main image                              74 / 2048    bytes     3%  ok    (main_capacity_bytes)
+  Main code                               21 / 256     bytes     8%  ok    (max_code_bytes)
+  ...
+tables (the fullest first)
+  Main MainMoveDesc_32b                    7 / 64      entries  10%  ok    (main_move_depth)
+  ...
+everything fits
+```
+
+IDE 的「建置摘要」面板和「問題」「輸出」並排，每次建置完成自動更新；每一列的滑鼠提示說明這個數字是什麼、上限從哪個 profile 鍵來、超過會報哪個錯誤碼。就緒等級用 IDE 的算法（包含硬體參數），所以可能和命令列不加 `--params` 時不同。
 
 ## 9. 假設與待確認
 

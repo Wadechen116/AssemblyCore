@@ -102,6 +102,41 @@ bool Workspace::saveAll(std::string& error) {
     return ok;
 }
 
+bool Workspace::renameFile(const std::string& from, const std::string& to, std::string& error) {
+    if (from == to) return true;
+    if (fs_->exists(to) || docs_.count(to)) { error = "a file named " + baseName(to) + " exists already"; return false; }
+    const bool onDisk = fs_->exists(from);
+    auto it = docs_.find(from);
+    if (!onDisk && it == docs_.end()) { error = "no file " + from; return false; }
+    if (onDisk && !fs_->rename(from, to)) { error = "cannot rename " + from + " to " + baseName(to); return false; }
+    if (it != docs_.end()) {
+        Document d = it->second;
+        docs_.erase(it);
+        d.path = to;
+        d.diskStamp = onDisk ? fs_->modified(to) : -1;
+        docs_[to] = d;
+        documentClosed.fire(from);
+        documentOpened.fire(to);
+    }
+    bool edited = false;
+    const std::string rel = relativeTo(project_.baseDir(), to);
+    auto one = [&](std::string& f) { if (!f.empty() && project_.absolute(f) == from) { f = rel; edited = true; } };
+    for (std::string& f : project_.sources) one(f);
+    for (std::string& f : project_.blocks) one(f);
+    for (std::string& f : project_.scenarios) one(f);
+    one(project_.hardware);
+    one(project_.simParams);
+    one(project_.profile);
+    one(project_.environment);
+    one(project_.debugEeprom);
+    revision_++;
+    if (edited) {
+        if (hasProject() && !saveProject(error)) return false;
+        projectChanged.fire();
+    }
+    return true;
+}
+
 void Workspace::close(const std::string& path) {
     if (docs_.erase(path)) { revision_++; documentClosed.fire(path); }
 }

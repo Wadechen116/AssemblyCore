@@ -7,6 +7,7 @@
 #include <iostream>
 #include <sstream>
 
+#include "asmcore/summary.h"
 #include "asmcore/asmcore.h"
 #include "asmcore/eeprom.h"
 #include "asmcore/diagnostics.h"
@@ -43,6 +44,8 @@ void usage() {
         "  -I DIR               include search directory (also the including file's directory)\n"
         "  --list               write PREFIX.lst   (listing with addresses, bytes, cycles, decoded descriptors)\n"
         "  --map                write PREFIX.map   (sections, table usage, procedures, symbols, WCET)\n"
+        "  --summary            print the build summary: image / code / SRAM / EEPROM sizes and every table against their limits\n"
+        "                       (>=90% and OVER marked), the WCET, the call model, the readiness level (also when the build fails)\n"
         "  --dbg                write PREFIX.dbg.json (debug information for the simulator / IDE)\n"
         "  --hex                write PREFIX.main.hex / PREFIX.peri.hex (Intel HEX of the logical images)\n"
         "  --artifacts          write the v31 artifact set next to the images (see below)\n"
@@ -88,7 +91,7 @@ int main(int argc, char** argv) {
     bool withParams = false;
     asmcore::SimParams params;
     bool profileGaps = false, showReadiness = false;
-    bool list = false, map = false, dbg = false, hex = false, printProfile = false, artifacts = false, eeprom = false;
+    bool summary = false, list = false, map = false, dbg = false, hex = false, printProfile = false, artifacts = false, eeprom = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto need = [&](const char* what) -> const char* {
@@ -107,6 +110,7 @@ int main(int argc, char** argv) {
         else if (a == "-I") incDirs.push_back(need("-I"));
         else if (a == "--list") list = true;
         else if (a == "--map") map = true;
+        else if (a == "--summary") summary = true;
         else if (a == "--dbg") dbg = true;
         else if (a == "--hex") hex = true;
         else if (a == "--eeprom") eeprom = true;
@@ -212,6 +216,7 @@ int main(int argc, char** argv) {
     } else r = asmcore::assemble(sources, resolver, opt);
     std::fputs(r.diagnosticsText().c_str(), stderr);
     if (!r.diags.empty()) std::fprintf(stderr, "asmc: 'asmc --explain %s' says what a code means and how to fix it (asmc --list-codes lists them all)\n", r.diags[0].code.c_str());
+    if (summary) std::fputs(asmcore::formatSummary(asmcore::buildSummary(r, opt.profile)).c_str(), stdout);
     if (!r.ok) {
         std::fprintf(stderr, "asmc: %d error(s), %d warning(s); nothing written\n", r.errorCount(), r.warningCount());
         return 1;

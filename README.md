@@ -21,6 +21,7 @@ profiles/        目標 profile 範本（資料表深度、延遲、版面、sof
 docs/            規格書與各項說明（索引見 docs/PROJECT_STATUS.md 第 6 節）
 AssemblyCoreIDE/ IDE：services/（標準 C++17，不含 Qt）、ui/（Qt Widgets）、tests/、tools/md2pdf、docs/
 dist/            Windows 發佈資料夾（dist\msvc2026，不進版本控制）
+tools/           check_dist.py：檢查發佈資料夾帶齊所需的 DLL，--fix 補上 VC++ 執行階段
 ```
 
 ## 建置與測試
@@ -30,6 +31,7 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH=<Qt6 路徑>     # 找不到 Qt6 時只�
 cmake --build build
 ctest --test-dir build                                  # 19 項；GUI 測試需 QT_QPA_PLATFORM=offscreen
 build/asmc --list --map --dbg examples/imu_gyro.asm
+build/asmc --summary examples/imu_gyro.asm        # 建置摘要：大小、各表用量對照上限、WCET（docs/ASM_SYNTAX.md 8.1）
 build/asmsim examples/imu_gyro.asm --env examples/imu_env.cfg --scenario examples/imu_gyro.scn --vcd run.vcd
 build/asmsim ... --record run.rec                       # 錄下 I2C 裝置的交易；--replay DEV=run.rec 讓裝置依序由錄製回答（docs/SIM.md 4e）
 build/asmdis --main --check imu.main.bin                # 反組譯並確認重新組譯得到同一份映像
@@ -43,7 +45,13 @@ build/asmdis --main --check imu.main.bin                # 反組譯並確認重�
 | Windows | Visual Studio 2026（MSVC 14.51）、Qt 6.5.3 `msvc2019_64`、CMake＋Ninja | 0 個 `warning C`；核心與服務層測試通過（2026-11-19）；UI 測試自 2026-11-18 起未重跑 |
 | macOS | — | 尚未驗證 |
 
-Windows 的發佈資料夾需要目標機器已安裝 VC++ 可轉散發套件（資料夾內沒有附）。
+Windows 的發佈資料夾 `dist\msvc2026` 附上 VC++ 執行階段（`msvcp140.dll`、`msvcp140_1.dll`、`msvcp140_2.dll`、`vcruntime140.dll`、`vcruntime140_1.dll`，放在 exe 旁邊），目標機器不用另外安裝 VC++ 可轉散發套件，解壓就能執行（2026-12-11 起）。更新 dist 後執行：
+
+```
+python3 tools/check_dist.py --fix      # 讀資料夾裡每個 exe / dll 匯入的 DLL；缺 VC++ 執行階段就從本機 Visual Studio 的 redist 複製過來
+```
+
+結果 `OK` 代表每個 DLL 都在資料夾裡或屬於 Windows 本身；`MISSING` 列出缺的 DLL 和需要它的檔案（結束碼 1）。`--fix` 優先用 vcvars 設定的 `VCToolsRedistDir`，否則用已安裝的正式版 Visual Studio 中最新的 `Microsoft.VC14x.CRT`（預覽版排最後），也可以用 `--redist 資料夾` 指定；不會下載或安裝任何東西。CH341 即時轉送用的 `CH341DLLA64.DLL` 隨沁恆驅動安裝，不附在資料夾裡（腳本會列成 NOTE）。
 
 ## 設計原則
 

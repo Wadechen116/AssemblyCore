@@ -50,6 +50,11 @@ struct AppContext {
     // Before something makes the simulator do again what it did (restart, rewind, run to a past cycle): false = do not. The main window asks when
     // devices answer from real sensors (live relay, docs/EDGE_SENSORS.md 10.7): their transactions would be sent to the sensors again. Empty: go on.
     std::function<bool()> confirmRedo;
+    // The Project panel renames a file (absolute paths): the main window closes the tabs that show it (asking about unsaved changes where a tab
+    // cannot follow the rename), renames it (Workspace::renameFile) and opens it again. Empty: the panel renames in the workspace only.
+    std::function<bool(const std::string& from, const std::string& to, std::string& error)> renameFile;
+    Signal<const std::string&> openBlockProgram;       // the Project panel: open (and add) this block program (.acblk) -- the main window's Open Block Program
+    Signal<const std::string&> newBlockProgram;        // the Project panel: create this block program (.acblk) -- the main window's New Empty Block Program
     Signal<const std::string&> languageRequested;      // the user picked a language ("auto", "en", "zh_TW"); the shell rebuilds the window
 };
 
