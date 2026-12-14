@@ -1802,8 +1802,8 @@ static void t_session() {
         u = r.waitStop();
         check(u && u->stop.reason == StopReason::Idle, "a conditional breakpoint whose condition is false does not stop");
         r.ses.reset();
+        r.clear();                                                       // before the call: a fast build may stop before clear() runs
         r.ses.runToPc(Domain::Main, 2);
-        r.clear();
         u = r.waitStop();
         check(u && u->stop.reason == StopReason::Breakpoint && u->view->pc[0] == 2 && u->view->breakpoints.size() == 1, "runToPc stops there and leaves only the user's breakpoints", u ? std::to_string(u->view->breakpoints.size()) : "");
     }
