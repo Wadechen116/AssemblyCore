@@ -5,6 +5,7 @@
 #include <sstream>
 
 #include "hardware_link.h"
+#include "settings_catalog.h"
 
 using namespace asmcore;
 
@@ -20,7 +21,7 @@ Debugger::Debugger(SimSession& s, Workspace& w, Settings* settings, std::functio
     });
     conns_.add(ws_.projectChanged, [this] { params_.syncWithProject(); });             // the project's .simparams file is the values of the parameters
     if (settings_) {                                                                    // the user's default fetch model
-        const std::string f = settings_->get("sim.fetch_default", "eeprom");
+        const std::string f = settingValue(*settings_, "sim.fetch_default");
         if (f == "frontend") { fetchDefault_ = f; ws_.setBuildParams(effectiveParams()); }
     }
 }

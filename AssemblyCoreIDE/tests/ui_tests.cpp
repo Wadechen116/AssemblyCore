@@ -57,6 +57,9 @@
 #include "new_project_wizard.h"
 #include "welcome_page.h"
 #include "help_windows.h"
+#include "settings_catalog.h"
+#include "settings_dialog.h"
+#include <QActionGroup>
 #include <QPushButton>
 #include <QLabel>
 #include <QWizard>
@@ -177,6 +180,37 @@ private slots:
 
 class WindowTests : public QObject {
     Q_OBJECT
+    // ---- Settings dialog (IDE_PLAN A7, v31 U8) ----
+    // Needs #include "settings_dialog.h" and "settings_catalog.h". The tests look their keys up in the catalog at run time, so they follow
+    // the catalog; they QSKIP while it lacks what they need. The static helpers take arguments, so Qt Test never runs them.
+    static const SettingInfo* a7FirstSetting(SettingType t, const std::string& skipKey = "ui.language") {
+        for (const SettingInfo& i : settingCatalog()) if (i.type == t && i.key != skipKey) return &i;
+        return nullptr;
+    }
+    static const ProjectOption* a7ProjectOption(const std::string& key) {
+        for (const ProjectOption& o : projectOptions()) if (o.key == key) return &o;
+        return nullptr;
+    }
+    // Puts `value` (stored form) into the dialog's control `name`, as the user would; false when the control cannot show it.
+    static bool a7SetControl(SettingsDialog& d, const QString& name, const std::string& value) {
+        QWidget* w = d.findChild<QWidget*>(name);
+        if (auto* c = qobject_cast<QCheckBox*>(w)) { c->setChecked(value == "1"); return true; }
+        if (auto* s = qobject_cast<QSpinBox*>(w)) {
+            bool ok = false;
+            const int n = QString::fromStdString(value).toInt(&ok);
+            if (!ok || n < s->minimum() || n > s->maximum()) return false;
+            s->setValue(n);
+            return true;
+        }
+        if (auto* b = qobject_cast<QComboBox*>(w)) {
+            const int i = b->findData(QString::fromStdString(value));
+            if (i < 0) return false;
+            b->setCurrentIndex(i);
+            return true;
+        }
+        if (auto* e = qobject_cast<QLineEdit*>(w)) { e->setText(QString::fromStdString(value)); return true; }
+        return false;
+    }
     // ---- New Project wizard (IDE_PLAN A5) ----
     // The two static helpers below take arguments, so Qt Test never runs them; if moc objects to static members under `private slots:`,
     // move them next to waitBuild() above it.
@@ -496,6 +530,220 @@ private slots:
         w.findChild<QAction*>("shortcutTableAction")->trigger();
         QCOMPARE((int)w.findChildren<QWidget*>("instructionReference").size(), 1);
         QVERIFY(w.findChild<QWidget*>("shortcutTable"));
+    }
+    void settingsDialogPagesWorkWithAnyCatalog() {
+        Fixture f;
+        SettingsDialog d(f.ctx, nullptr, "debug");
+        QCOMPARE(d.objectName(), QString("settingsDialog"));
+        auto* pages = d.findChild<QListWidget*>("settingsPages");
+        QVERIFY(pages);
+        QCOMPARE(pages->count(), 4);
+        QCOMPARE(d.currentPage(), QString("debug"));
+        QVERIFY(d.selectPage("project"));
+        QCOMPARE(d.currentPage(), QString("project"));
+        QVERIFY(!d.selectPage("no_such_page"));
+        QCOMPARE(d.currentPage(), QString("project"));
+        QVERIFY(d.findChild<QLabel*>("settingsError"));
+        for (const char* p : {"general", "editor", "debug", "project"})
+            QVERIFY2(d.findChild<QPushButton*>(QString("restoreDefaults:") + p), p);
+        const std::string before = f.settings.serialize();
+        QVERIFY(d.apply());                                        // nothing changed: nothing written
+        QCOMPARE(f.settings.serialize(), before);
+        QVERIFY(d.requestedLanguage().isEmpty());
+    }
+    void settingsDialogShowsOneControlPerOption() {
+        if (settingCatalog().empty()) QSKIP("the settings catalog is still empty");
+        Fixture f;
+        SettingsDialog d(f.ctx, nullptr);
+        for (const SettingInfo& i : settingCatalog()) {
+            const QString name = "setting:" + QString::fromStdString(i.key);
+            QWidget* w = d.findChild<QWidget*>(name);
+            QVERIFY2(w, qPrintable(name));
+            switch (i.type) {
+            case SettingType::Bool: QVERIFY2(qobject_cast<QCheckBox*>(w), qPrintable(name)); break;
+            case SettingType::Int: QVERIFY2(qobject_cast<QSpinBox*>(w), qPrintable(name)); break;
+            case SettingType::Choice: QVERIFY2(qobject_cast<QComboBox*>(w), qPrintable(name)); break;
+            case SettingType::Text: QVERIFY2(qobject_cast<QLineEdit*>(w), qPrintable(name)); break;
+            }
+            QVERIFY2(d.findChild<QLabel*>("settingDefault:" + QString::fromStdString(i.key)), qPrintable(name));
+        }
+        for (const ProjectOption& o : projectOptions())
+            QVERIFY2(d.findChild<QWidget*>("project:" + QString::fromStdString(o.key)), o.key.c_str());
+    }
+    void settingsDialogAppliesABoolAndAnInt() {
+        const SettingInfo* b = a7FirstSetting(SettingType::Bool);
+        const SettingInfo* n = a7FirstSetting(SettingType::Int);
+        if (!b || !n) QSKIP("the catalog has no Bool or no Int setting yet");
+        Fixture f;
+        const bool oldBool = settingBool(f.settings, b->key);
+        const int oldInt = settingInt(f.settings, n->key);
+        const int newInt = oldInt < n->max ? oldInt + 1 : oldInt - 1;
+        SettingsDialog d(f.ctx, nullptr);
+        d.setConfirm([](const QString&, const QString&) { return true; });
+        QVERIFY(a7SetControl(d, "setting:" + QString::fromStdString(b->key), oldBool ? "0" : "1"));
+        QVERIFY(a7SetControl(d, "setting:" + QString::fromStdString(n->key), std::to_string(newInt)));
+        QCOMPARE(settingBool(f.settings, b->key), oldBool);         // nothing before apply()
+        QVERIFY(d.apply());
+        QCOMPARE(f.settings.get(b->key), std::string(oldBool ? "0" : "1"));
+        QCOMPARE(f.settings.get(n->key), std::to_string(newInt));
+        for (const SettingInfo& i : settingCatalog())               // only what changed is written ("blocks.zoom" is set by the Fixture)
+            if (i.key != b->key && i.key != n->key && i.key != "blocks.zoom") QVERIFY2(!f.settings.has(i.key), i.key.c_str());
+    }
+    void settingsDialogCancelWritesNothing() {
+        const SettingInfo* b = a7FirstSetting(SettingType::Bool);
+        if (!b) QSKIP("the catalog has no Bool setting yet");
+        Fixture f;
+        const std::string before = f.settings.serialize();
+        SettingsDialog d(f.ctx, nullptr);
+        d.setConfirm([](const QString&, const QString&) { return true; });
+        QVERIFY(a7SetControl(d, "setting:" + QString::fromStdString(b->key), settingBool(f.settings, b->key) ? "0" : "1"));
+        d.reject();
+        QCOMPARE(d.result(), (int)QDialog::Rejected);
+        QCOMPARE(f.settings.serialize(), before);
+    }
+    void settingsDialogRestoresDefaults() {
+        const SettingInfo* b = a7FirstSetting(SettingType::Bool);
+        if (!b) QSKIP("the catalog has no Bool setting yet");
+        Fixture f;
+        const std::string notDefault = b->defaultValue == "1" ? "0" : "1";
+        f.settings.set(b->key, notDefault);
+        SettingsDialog d(f.ctx, nullptr);
+        d.setConfirm([](const QString&, const QString&) { return true; });
+        auto* box = d.findChild<QCheckBox*>("setting:" + QString::fromStdString(b->key));
+        QVERIFY(box);
+        QCOMPARE(box->isChecked(), notDefault == "1");
+        d.restoreDefaults(QString::fromStdString(b->page));
+        QCOMPARE(box->isChecked(), b->defaultValue == "1");
+        QCOMPARE(f.settings.get(b->key), notDefault);              // shown, not written yet
+        QVERIFY(d.apply());
+        QCOMPARE(f.settings.get(b->key), b->defaultValue);
+    }
+    void settingsDialogRejectsAnOutOfRangeInt() {
+        const SettingInfo* n = a7FirstSetting(SettingType::Int);
+        if (!n || n->max <= n->min) QSKIP("the catalog has no Int setting with a range yet");
+        if (checkSettingValue(*n, std::to_string(n->max + 1)).empty()) QSKIP("checkSettingValue does not check ranges yet");
+        Fixture f;
+        const std::string before = f.settings.serialize();
+        SettingsDialog d(f.ctx, nullptr);
+        auto* spin = d.findChild<QSpinBox*>("setting:" + QString::fromStdString(n->key));
+        QVERIFY(spin);
+        QCOMPARE(spin->maximum(), n->max);                         // the control keeps the user in range...
+        spin->setMaximum(n->max + 10);                             // ...so the test sets that aside to reach the check behind it
+        spin->setValue(n->max + 1);
+        QVERIFY(!d.apply());
+        auto* err = d.findChild<QLabel*>("settingsError");
+        QVERIFY(err && !err->isHidden() && !err->text().isEmpty());
+        QCOMPARE(d.currentPage(), QString::fromStdString(n->page));
+        QCOMPARE(f.settings.serialize(), before);
+    }
+    void settingsDialogConfirmsARiskyValue() {
+        const SettingInfo* r = nullptr;
+        for (const SettingInfo& i : settingCatalog())
+            if (!i.riskyValue.empty() && i.riskyValue != i.defaultValue && i.key != "ui.language") { r = &i; break; }
+        if (!r) QSKIP("the catalog has no risky value yet");
+        Fixture f;
+        const std::string before = f.settings.serialize();
+        SettingsDialog d(f.ctx, nullptr);
+        const QString name = "setting:" + QString::fromStdString(r->key);
+        auto* warning = d.findChild<QLabel*>("settingWarning:" + QString::fromStdString(r->key));
+        QVERIFY(warning);
+        QVERIFY(warning->isHidden());                              // the default is not risky
+        if (!a7SetControl(d, name, r->riskyValue)) QSKIP("the risky value cannot be entered in its control");
+        QVERIFY(!warning->isHidden());                             // shown live, as soon as it is chosen
+        QVERIFY(!warning->text().isEmpty());
+        int asked = 0;
+        d.setConfirm([&](const QString&, const QString&) { asked++; return false; });
+        QVERIFY(!d.apply());
+        QCOMPARE(asked, 1);
+        QCOMPARE(f.settings.serialize(), before);                  // "no": nothing at all is written
+        d.setConfirm([&](const QString&, const QString&) { asked++; return true; });
+        QVERIFY(d.apply());
+        QCOMPARE(asked, 2);
+        QCOMPARE(settingValue(f.settings, r->key), r->riskyValue);
+        QVERIFY(d.apply());                                        // already stored: not asked again
+        QCOMPARE(asked, 2);
+        QVERIFY(a7SetControl(d, name, r->defaultValue));
+        QVERIFY(warning->isHidden());
+    }
+    void settingsDialogNeverWritesTheLanguage() {
+        const SettingInfo* lang = findSetting("ui.language");
+        if (!lang || lang->type != SettingType::Choice || lang->choices.size() < 2) QSKIP("the catalog has no ui.language choice yet");
+        Fixture f;
+        const std::string current = settingValue(f.settings, "ui.language");
+        const bool had = f.settings.has("ui.language");
+        std::string other;
+        for (const SettingChoice& c : lang->choices) if (c.value != current) { other = c.value; break; }
+        QVERIFY(!other.empty());
+        SettingsDialog d(f.ctx, nullptr);
+        d.setConfirm([](const QString&, const QString&) { return true; });
+        QVERIFY(a7SetControl(d, "setting:ui.language", other));
+        QVERIFY(d.apply());
+        QCOMPARE(f.settings.has("ui.language"), had);              // the caller switches it after the dialog has closed
+        QCOMPARE(settingValue(f.settings, "ui.language"), current);
+        QCOMPARE(d.requestedLanguage(), QString::fromStdString(other));
+        QVERIFY(a7SetControl(d, "setting:ui.language", current));  // back to the current one: nothing requested
+        QVERIFY(d.apply());
+        QVERIFY(d.requestedLanguage().isEmpty());
+    }
+    void settingsDialogWritesTheProjectOptions() {
+        const ProjectOption* o = a7ProjectOption("dataflow");
+        if (!o) QSKIP("projectOptions() has no dataflow option yet");
+        Fixture f;
+        QVERIFY(f.ws.hasProject());
+        QVERIFY(f.ws.project().dataflow != asmcore::DataflowMode::Off);
+        int edited = 0;
+        f.ws.projectChanged.connect([&] { edited++; });
+        SettingsDialog d(f.ctx, nullptr, "project");
+        QCOMPARE(d.currentPage(), QString("project"));
+        QVERIFY(d.findChild<QWidget*>("page:project")->isEnabled());
+        QVERIFY(a7SetControl(d, "project:dataflow", "off"));
+        int asked = 0;
+        d.setConfirm([&](const QString&, const QString&) { asked++; return false; });
+        if (o->riskyValue == "off") {
+            QVERIFY(!d.apply());                                   // turning the dataflow check off is confirmed
+            QCOMPARE(asked, 1);
+            QVERIFY(f.ws.project().dataflow != asmcore::DataflowMode::Off);
+            QCOMPARE(edited, 0);
+        }
+        d.setConfirm([&](const QString&, const QString&) { asked++; return true; });
+        QVERIFY(d.apply());
+        QCOMPARE(f.ws.project().dataflow, asmcore::DataflowMode::Off);
+        QCOMPARE(edited, 1);                                       // projectEdited() once
+        QVERIFY(f.ws.project().serialize().find("dataflow = off") != std::string::npos);
+        QVERIFY(d.apply());                                        // nothing changed since: not edited again
+        QCOMPARE(edited, 1);
+    }
+    void settingsDialogProjectPageNeedsAProject() {
+        Fixture f;
+        f.ws.closeProject();
+        QVERIFY(!f.ws.hasProject());
+        SettingsDialog d(f.ctx, nullptr, "project");
+        auto* page = d.findChild<QWidget*>("page:project");
+        QVERIFY(page && !page->isEnabled());
+        auto* note = d.findChild<QLabel*>("projectNoProject");
+        QVERIFY(note && note->text().contains("Open a project"));
+        for (const ProjectOption& o : projectOptions())
+            QVERIFY2(!d.findChild<QWidget*>("project:" + QString::fromStdString(o.key)), o.key.c_str());
+        QVERIFY(d.apply());
+    }
+    void theSettingsActionAndTheDataflowMenuAskFirst() {
+        Fixture f;
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        MainWindow w(f.ctx, panels);
+        w.setQuiet(true);                                                     // quiet: ask() answers Yes and logs the question
+        QVERIFY(w.openProject("/w/p.acproj"));
+        QAction* st = w.findChild<QAction*>("settingsAction");
+        QVERIFY(st && st->shortcut() == QKeySequence("Ctrl+,"));
+        QStringList log;
+        ConnectionBag bag;
+        bag.add(f.ctx.log, [&](const QString& m) { log << m; });
+        QAction* off = nullptr;
+        for (QAction* a : w.findChild<QActionGroup*>("dataflowGroup")->actions()) if (a->text() == "off") off = a;
+        QVERIFY(off);
+        off->trigger();
+        QCOMPARE((int)f.ws.project().dataflow, (int)asmcore::DataflowMode::Off);
+        QVERIFY2(!log.filter("Data-flow check off").isEmpty(), qPrintable(log.join("\n")));
     }
     void upgradesAProjectFromSpecV24() {
         Fixture f;

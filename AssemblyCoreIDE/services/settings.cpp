@@ -24,6 +24,9 @@ void Settings::set(const std::string& k, const std::string& v) {
     map_[k] = v;
     changed.fire(k);
 }
+void Settings::remove(const std::string& k) {
+    if (map_.erase(k)) changed.fire(k);
+}
 std::vector<std::string> Settings::getList(const std::string& k) const {
     std::vector<std::string> v;
     for (int i = 0;; i++) {

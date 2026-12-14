@@ -18,6 +18,7 @@
 #include "fs.h"
 #include "new_project.h"
 #include "resource_dirs.h"
+#include "settings_catalog.h"
 #include "text_util.h"
 #include "welcome_page.h"
 
@@ -105,7 +106,7 @@ public:
         lay->addStretch(1);
         auto* show = new QCheckBox(tr("Show this page at startup"));
         show->setObjectName("welcomeShowAtStart");
-        show->setChecked(ctx_.settings.getBool("welcome.show", true));
+        show->setChecked(settingBool(ctx_.settings, "welcome.show"));
         connect(show, &QCheckBox::toggled, this, [this](bool on) { ctx_.settings.setBool("welcome.show", on); });
         lay->addWidget(show);
 

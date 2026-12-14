@@ -30,6 +30,7 @@
 #include "asmcore/diagnostics.h"
 #include "asmcore/sram.h"
 #include "panel_registry.h"
+#include "settings_catalog.h"
 #include "text_util.h"
 #include "theme.h"
 
@@ -1306,11 +1307,11 @@ public:
         cycles_->setRange(1000, 200000000);
         cycles_->setSingleStep(10000);
         cycles_->setSuffix(tr(" cycles"));
-        cycles_->setValue(ctx.settings.getInt("autodebug.cycles", 200000));
+        cycles_->setValue(settingInt(ctx.settings, "autodebug.cycles"));
         top->addWidget(cycles_);
         auto_ = new QCheckBox(tr("look after every successful build"));
         auto_->setObjectName("autoDebugAuto");
-        auto_->setChecked(ctx.settings.getInt("autodebug.auto", 0) != 0);
+        auto_->setChecked(settingBool(ctx.settings, "autodebug.auto"));
         top->addWidget(auto_);
         top->addStretch(1);
         lay->addLayout(top);

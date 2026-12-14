@@ -39,6 +39,8 @@ public:
     bool newProject(const QString& file);
     // File > New Project... (A5): the wizard; `preselect` = a template or sample id to select. True when a project was made and opened.
     bool showNewProjectWizard(const QString& preselect = QString());
+    // Tools > Settings... (A7): the settings dialog, opened on `page` ("general", "editor", "debug", "project"; "" = general).
+    void showSettings(const QString& page = QString());
     // The Welcome page tab (A5): shown (or brought to the front) on request, at start without a project (setting welcome.show), and after
     // closing a project.
     void showWelcomePage();

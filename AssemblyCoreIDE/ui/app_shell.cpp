@@ -3,6 +3,7 @@
 #include <QTimer>
 
 #include "i18n.h"
+#include "settings_catalog.h"
 #include "text_util.h"
 
 namespace acide {
@@ -32,7 +33,7 @@ void AppShell::setQuiet(bool q) {
 }
 
 bool AppShell::setLanguage(const std::string& setting) {
-    if (setting == ctx_.settings.get("ui.language", "auto") && window_) return true;
+    if (setting == settingValue(ctx_.settings, "ui.language") && window_) return true;
     const std::string resolved = resolveLanguage(setting);
     if (window_ && !window_->prepareForRebuild()) {                     // the user cancelled at "save changes?"
         window_->refreshLanguageMenu();

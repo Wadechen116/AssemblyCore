@@ -6,6 +6,7 @@
 #include "instr_params.h"
 #include "sim_panels.h"
 #include "hardware_link.h"
+#include "settings_catalog.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1237,7 +1238,7 @@ QWidget* createIsaTopPanel(AppContext& ctx) {
     auto* timeline = new QPushButton(QCoreApplication::translate("IsaTopView", "Time line"));
     timeline->setObjectName("isaTopTimeline");
     timeline->setCheckable(true);
-    timeline->setChecked(ctx.settings.get("simulator.timeline", "1") != "0");
+    timeline->setChecked(settingBool(ctx.settings, "simulator.timeline"));
     timeline->setToolTip(QCoreApplication::translate("IsaTopView", "Show or hide what is under the diagram: the run controls, the cycle slider and the sequencers. Hidden, the diagram has the whole page"));
     // Edit layout (docs/SIM_VISUAL_DESIGN.md S4): drag the boxes; the menu next to it has what goes with it
     auto* edit = new QPushButton(QCoreApplication::translate("IsaTopView", "Edit layout"));

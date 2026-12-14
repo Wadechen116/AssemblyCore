@@ -49,6 +49,8 @@
 #include "help_windows.h"
 #include "new_project_wizard.h"
 #include "resource_dirs.h"
+#include "settings_catalog.h"
+#include "settings_dialog.h"
 #include "welcome_page.h"
 #include "hardware_designer.h"
 #include "sim_panels.h"
@@ -115,9 +117,9 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
     statusBar()->addPermanentWidget(caretLabel_);
 
     buildTimer_.setSingleShot(true);
-    buildTimer_.setInterval(ctx.settings.getInt("build.debounceMs", 300));
+    buildTimer_.setInterval(settingInt(ctx.settings, "build.debounceMs"));
     connect(&buildTimer_, &QTimer::timeout, this, [this] { flushTabs(); ctx_.build.request(ctx_.workspace.snapshot()); buildLabel_->setText(tr("Building...")); });
-    if (const int s = ctx.settings.getInt("recovery.draftSeconds", 30); s > 0) {
+    if (const int s = settingInt(ctx.settings, "recovery.draftSeconds"); s > 0) {
         draftTimer_.setInterval(s * 1000);
         connect(&draftTimer_, &QTimer::timeout, this, [this] { saveDraftsNow(); });
         draftTimer_.start();
@@ -413,7 +415,19 @@ void MainWindow::createActions() {
         a->setCheckable(true);
         a->setActionGroup(grpD);
         a->setChecked(ctx_.workspace.project().dataflow == kv.second);
-        connect(a, &QAction::triggered, this, [this, kv] { ctx_.workspace.project().dataflow = kv.second; ctx_.workspace.projectEdited(); });
+        connect(a, &QAction::triggered, this, [this, kv] {
+            if (kv.second == asmcore::DataflowMode::Off && ctx_.workspace.project().dataflow != kv.second) {   // a risky choice: say what it costs (A7)
+                QString warning;
+                for (const ProjectOption& o : projectOptions())
+                    if (o.key == "dataflow") warning = QCoreApplication::translate("SettingsCatalog", o.warning.c_str());
+                if (ask(tr("Data-flow check off"), warning + "\n\n" + tr("Switch the data-flow check off?"), QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes) {
+                    syncBuildMenu();
+                    return;
+                }
+            }
+            ctx_.workspace.project().dataflow = kv.second;
+            ctx_.workspace.projectEdited();
+        });
     }
 
     createDebugActions();
@@ -424,6 +438,12 @@ void MainWindow::createActions() {
         a->setObjectName("upgradeV24Action");
         a->setToolTip(tr("Convert a program written for spec v24 (MOV into MAIN_CSR_DATA_BUF, EXEC_CSR WRITE_BUF) to v31, into a copy of the project"));
         connect(a, &QAction::triggered, this, [this] { upgradeFromV24(); });
+        tools->addSeparator();
+        QAction* st = tools->addAction(tr("&Settings..."));
+        st->setObjectName("settingsAction");
+        st->setShortcut(QKeySequence("Ctrl+,"));
+        st->setToolTip(tr("Every setting of the IDE and the options of the open project, each with what it does"));
+        connect(st, &QAction::triggered, this, [this] { showSettings(); });
     }
     menuBar()->addMenu(tr("&View"))->setObjectName("viewMenu");
     QMenu* help = menuBar()->addMenu(tr("&Help"));
@@ -478,7 +498,7 @@ void MainWindow::createLanguageMenu(QMenu* view) {
 void MainWindow::refreshLanguageMenu() {
     auto* g = findChild<QActionGroup*>("languageGroup");
     if (!g) return;
-    const QString cur = QString::fromStdString(ctx_.settings.get("ui.language", "auto"));
+    const QString cur = QString::fromStdString(settingValue(ctx_.settings, "ui.language"));
     for (QAction* a : g->actions()) a->setChecked(a->data().toString() == cur);
 }
 
@@ -790,6 +810,20 @@ bool MainWindow::maybeSaveAll() {
     return true;
 }
 
+void MainWindow::showSettings(const QString& page) {
+    QString language;
+    {
+        SettingsDialog dlg(ctx_, this, page);
+        dlg.exec();
+        language = dlg.requestedLanguage();                                  // set by a successful OK or Apply
+    }
+    if (!language.isEmpty()) {
+        const std::string code = toStd(language);
+        AppContext& ctx = ctx_;
+        QTimer::singleShot(0, [&ctx, code] { ctx.languageRequested.fire(code); });   // the shell rebuilds this window: not from inside it
+    }
+}
+
 bool MainWindow::showNewProjectWizard(const QString& preselect) {
     NewProjectWizard wiz(ctx_, this, preselect);
     if (wiz.exec() != QDialog::Accepted || wiz.createdProject().isEmpty()) return false;
@@ -1019,7 +1053,7 @@ void MainWindow::endProject() {
     refreshReadiness(nullptr);
     ctx_.log.fire(tr("Closed project %1").arg(name));
     updateTitle();
-    if (ctx_.settings.getBool("welcome.show", true)) showWelcomePage();
+    if (settingBool(ctx_.settings, "welcome.show")) showWelcomePage();
 }
 
 bool MainWindow::openProject(const QString& file) {
@@ -1557,7 +1591,7 @@ void MainWindow::createDebugActions() {
     dbg->addAction(tr("Run for N Cycles..."), this, [this] {
         if (!ctx_.debugger.active() || ctx_.debugger.running()) { statusBar()->showMessage(tr("Start debugging first (and pause it)"), 4000); return; }
         bool ok = false;
-        int n = QInputDialog::getInt(this, tr("Run for N cycles"), tr("Cycles:"), ctx_.settings.getInt("debug.runCycles", 1000), 1, 2000000000, 1, &ok);
+        int n = QInputDialog::getInt(this, tr("Run for N cycles"), tr("Cycles:"), settingInt(ctx_.settings, "debug.runCycles"), 1, 2000000000, 1, &ok);
         if (!ok) return;
         ctx_.settings.setInt("debug.runCycles", n);
         RunSpec spec;

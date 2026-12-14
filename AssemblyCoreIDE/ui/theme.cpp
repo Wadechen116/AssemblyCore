@@ -1,5 +1,7 @@
 #include "theme.h"
 
+#include "settings_catalog.h"
+
 #include <QFontDatabase>
 #include <QStringList>
 
@@ -64,7 +66,7 @@ Theme Theme::light() {
 }
 
 Theme Theme::fromSettings(const Settings& s) {
-    Theme t = s.get("theme", "dark") == "light" ? light() : dark();
+    Theme t = settingValue(s, "theme") == "light" ? light() : dark();
     auto color = [&](const char* key, QColor& c) {
         std::string v = s.get(std::string("theme.") + key);
         if (!v.empty()) c = QColor(QString::fromStdString(v));

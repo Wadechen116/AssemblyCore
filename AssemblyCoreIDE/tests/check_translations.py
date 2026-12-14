@@ -30,7 +30,8 @@ def unescape(s):
 
 
 used = {}
-for path in sorted(glob.glob(os.path.join(ui, "*.cpp")) + glob.glob(os.path.join(ui, "*.h"))):
+# services/settings_catalog.cpp: the texts of the settings catalog, marked with QT_TRANSLATE_NOOP (lupdate reads it too, A7)
+for path in sorted(glob.glob(os.path.join(ui, "*.cpp")) + glob.glob(os.path.join(ui, "*.h"))) + [os.path.join(ide, "services", "settings_catalog.cpp")]:
     text = open(path, encoding="utf-8").read()
     for m in CALL.finditer(text):
         # adjacent literals "a" "b" are one string
