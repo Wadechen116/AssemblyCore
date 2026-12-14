@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AssemblyCoreIDE
+Comment=Assemble, simulate and debug Sensor Micro-Sequencer programs
+Exec=assemblycore-ide %f
+Terminal=false
+Categories=Development;IDE;
+MimeType=text/plain;

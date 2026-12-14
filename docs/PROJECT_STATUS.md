@@ -389,6 +389,12 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 測試：services 新增 16 項（加入、移除、排序、改名、找 `.include`、檔案系統改名）；UI 測試 `theProjectTreeEditsTheProject`。新增 50 段繁中翻譯。
 * 尚未確認：實際用滑鼠拖曳（測試直接呼叫拖放的處理函式，Qt 的拖放事件在 offscreen 測試送不到）。
 
+### 2.41 Rocky Linux 8 套件（RPM，2026-12-14）
+
+* `packaging/rocky8/`：在 WSL 的 `Rocky8Build`（Rocky 8.10、gcc-toolset-12）從原始碼編譯，產生單一 RPM `dist/rocky8/assemblycore-ide-<版本>.el8.x86_64.rpm`（約 21 MB），內含 IDE、5 個命令列工具、範例、文件，以及 Qt 6.5.3 執行環境（官方 linux 版，最高只需 glibc 2.28）、`libxcb-cursor`（EPEL 8，驗過簽章）與 xcb-util 函式庫。目標是 OSD 工具那台 Rocky 8.10（離線、使用者沒有管理權限，由同事安裝）。說明在 `packaging/rocky8/README.md`。
+* 驗證（Rocky8Build）：打包時 11 組測試通過；離線安裝成功；所有程式與外掛的相依函式庫都找得到；IDE offscreen 啟動正常；xcb 外掛能載入；解除安裝乾淨；用 RPM 內的工具跑範例檢查 0 個失敗。未在真正的 Rocky 桌面上開過視窗。
+* 修正 services 測試的時序問題：`runToPc` 那一段先呼叫再清除收到的更新，最佳化建置下模擬器在清除前就停了，停止通知被清掉而逾時；改成先清除再呼叫。
+
 ### 2.40 設定對話框（A7，v31 U8，2026-12-11）
 
 * 「工具 > 設定…」（Ctrl+,）：一個對話框集中所有使用者設定，分四頁：
@@ -481,7 +487,7 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 | 語言 | 組譯器診斷、模擬器停止原因、範本註解仍是英文 |
 | 波形（2026-12-10 記錄，未排程） | 擴充 VCD 訊號（I2C 交易、暫存器、CSR、資料槽）、由交易推算 SCL/SDA、IDE 內建波形面板、ALU／管線訊號（`docs/SIM_VISUAL_DESIGN.md`「波形檢視」WV-1～WV-4） |
 | 裝置資料來源 | COM port 列舉與交握（W-9c／W-9d）；CH347；CH341 實機測試（範例 22，含掃描）；從 CSV 讀資料（錄製與重播 W-9a／W-9f、掃描與指定 W-9e 已在 2026-12-10 完成，2.32、2.33） |
-| 發佈 | 沒有安裝程式；macOS 未驗證（VC++ 執行階段已在 2026-12-11 附上，2.34） |
+| 發佈 | Windows 沒有安裝程式（解壓即用）；macOS 未驗證（VC++ 執行階段已在 2026-12-11 附上，2.34；Rocky Linux 8 的 RPM 已在 2026-12-14 完成，2.41） |
 
 ### 3.4 尚未在實機上確認的介面改動
 
@@ -493,6 +499,7 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 當機復原（2.37）：編輯後在工作管理員強制結束 IDE，重開專案確認出現復原對話框、內容正確。
 * 專案樹（2.36）：右鍵選單、用滑鼠拖曳原始碼排序、改名後分頁是否正確換成新檔名。
 * 建置摘要面板（2.35）：面板位置、顏色在深色主題下是否清楚、滑鼠提示的說明是否好懂。
+* Rocky Linux 8 RPM（2.41）：在真正的 Rocky 8.10 桌面上安裝後開啟 IDE（視窗、中文字型、輸入法）、從應用程式選單啟動。
 * 發佈資料夾（2.34）：在沒裝 Visual Studio、也沒裝 VC++ 可轉散發套件的電腦上解壓後，IDE 與命令列工具能不能直接開啟。
 
 * 接點磁吸的距離與彈簧常數、被拒絕時的落點。
@@ -551,6 +558,8 @@ QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH=$HOME/Qt/6.5.3/gcc_64/lib:$HOME/sysroo
 ```
 
 Windows 建置在 `/mnt/d/WSL/acbuild_msvc`（`build.bat`、`uitest.bat`），警告檢查：`iconv -f cp950 -t utf-8 -c build.log | grep -c "warning C"`。
+
+Rocky Linux 8 的 RPM：見 `packaging/rocky8/README.md`（在 `Rocky8Build` 執行 `packaging/rocky8/build_rpm.sh <Qt 資料夾> <xcb-util-cursor RPM>`）。
 
 Windows 的 UI 測試：`cmd.exe /c 'D:\WSL\acbuild_msvc\uitest.bat' [測試名稱…]`，結果在 `D:\WSL\acbuild_msvc\uiout\*.txt`（測試程式是 GUI 程式，沒有主控台輸出）。
 * 一律用 offscreen（`QT_QPA_PLATFORM=offscreen`），不會在桌面開出視窗。
