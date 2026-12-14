@@ -1,0 +1,5 @@
+# AssemblyCoreIDE project: empty starting point for the chapter 4 walkthrough (copy this folder first)
+name = count
+call_model = inline
+dataflow = warn
+output_dir = out

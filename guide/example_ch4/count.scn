@@ -1,0 +1,5 @@
+; scenario for example_ch4: run until the CSR is written, then check the result
+run until csr[0x010] != 0 max 1000000
+expect scratch[0..1] == 12 :: the variable total = 4 x 3
+expect csr[0x010] == 0x01 :: the if took THEN (total == 12)
+expect main.faulted == 0

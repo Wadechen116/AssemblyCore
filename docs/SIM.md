@@ -13,6 +13,8 @@ asmsim --eeprom PREFIX.eeprom.bin [options]          (only the burned binary, no
 asmsim examples/imu_gyro.asm --env examples/imu_env.cfg --scenario examples/imu_gyro.scn --vcd run.vcd
 ```
 
+`--trace`、`--events`、`--vcd`、`--record` 的檔案所在資料夾不存在時會自動建立；仍寫不出時在 stderr 指出檔案與原因（`asmsim: cannot write FILE: 原因`），最後印 `asmsim: could not write an output file`，結束碼 2。
+
 ## 1. 時間模型
 
 - 全域週期計數器（`Cycle`）。每個 domain 有「下一條指令何時可發出」；排程器永遠挑最早的動作執行。
@@ -237,7 +239,7 @@ extra_cycles = 0
 ### IDE
 
 - `.achw` 的 `[datasource]`：`裝置 = replay 檔案 [on_mismatch=stop|virtual]`（`docs/HARDWARE.md`），檔案相對於 `.achw`。
-- 即時轉送（`live`）的裝置：真實 sensor 回答過的交易存在這次偵錯的錄製裡；倒轉、重新開始時，已發生過的交易由錄製回答，不再送給 sensor，跑過錄製最後一筆才再讀寫 sensor（W-9f）。對不上時依 `on_mismatch=stop|virtual|live`，`live` 表示丟掉錄製剩下的部分，改由 sensor 回答。
+- 即時轉送（`live`）的裝置：真實 sensor 回答過的交易存在這次除錯的錄製裡；倒轉、重新開始時，已發生過的交易由錄製回答，不再送給 sensor，跑過錄製最後一筆才再讀寫 sensor（W-9f）。對不上時依 `on_mismatch=stop|virtual|live`，`live` 表示丟掉錄製剩下的部分，改由 sensor 回答。
 - 錄製每次模擬停下時寫到 `<輸出資料夾>/<專案名>_<yyyymmdd_hhmmss>.rec`；本機設定 `live.record`（預設開，硬體設計器「裝置資料來源」頁的勾選）。
 
 ## 5. 除錯功能（C++ 介面，`Simulator`）
@@ -305,6 +307,7 @@ watch scratch[8..9] [if EXPR]
 inject at 5000 nack dev=0         inject in 100 signal pgl_pending=1
 poke scratch[0] = 0x12 0x34       set slot.overrun = 0
 expect EXPR [:: 說明]             檢查；expect_stop 原因 / expect_fault main|peri [代碼] / expect_pc main 標籤
+                                  （原因：none cycle_limit instr_limit breakpoint watchpoint fault idle condition cancelled time_limit device_link replay_mismatch，也是 "stop:" 那一行印的名稱）
 dump | log 文字 | history 1000 50 | rewind 4000 | trace on
 ```
 註解用 `;`。呼叫端可用 `runScenario(sim, script, &extra)` 加入自己的指令。

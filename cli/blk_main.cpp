@@ -8,6 +8,7 @@
 
 #include "asmcore/asmcore.h"
 #include "asmcore/blocks.h"
+#include "out_file.h"
 
 namespace fs = std::filesystem;
 using namespace asmcore::blocks;
@@ -22,12 +23,8 @@ bool readFile(const std::string& p, std::string& out) {
     out = ss.str();
     return true;
 }
-bool writeFile(const std::string& p, const std::string& text) {
-    std::ofstream o(p, std::ios::binary);
-    if (!o) return false;
-    o << text;
-    return (bool)o;
-}
+// a missing output folder is made; a file that cannot be written is named on stderr with the reason (out_file.h)
+bool writeFile(const std::string& p, const std::string& text) { return asmcli::writeOutText("asmblk", p, text); }
 
 void usage() {
     std::puts(
@@ -79,7 +76,7 @@ int main(int argc, char** argv) {
         ImportStats st;
         Document d = importAsm(text, fs::path(input).stem().string(), &st);
         if (out.empty()) out = fs::path(input).replace_extension(".acblk").string();
-        if (!writeFile(out, serializeDocument(d))) { std::fprintf(stderr, "asmblk: cannot write %s\n", out.c_str()); return 2; }
+        if (!writeFile(out, serializeDocument(d))) return 2;                      // (the reason is printed)
         std::printf("wrote %s: %d line(s) -> %d block(s)", out.c_str(), st.lines, st.blocks);
         if (st.raw) std::printf(", %d kept as Raw text:\n", st.raw), [&] { for (auto& l : st.rawLines) std::printf("  %s\n", l.c_str()); }();
         else std::printf("\n");
@@ -96,7 +93,7 @@ int main(int argc, char** argv) {
         }
         if (errors) { std::fprintf(stderr, "asmblk: %d structural error(s); nothing written\n", errors); return 1; }
         if (out.empty()) { fs::path p(input); out = (p.parent_path() / (p.stem().string() + ".generated.asm")).string(); }
-        if (!writeFile(out, generate(d).text)) { std::fprintf(stderr, "asmblk: cannot write %s\n", out.c_str()); return 2; }
+        if (!writeFile(out, generate(d).text)) return 2;                          // (the reason is printed)
         std::printf("wrote %s\n", out.c_str());
         return 0;
     }

@@ -1,0 +1,28 @@
+{
+ "spec":"MicroISA-v31",
+ "unit":"logical_byte_offset",
+ "domain":"Main",
+ "profile":"planning-default",
+ "logical_code_start":0,
+ "code_bytes":4,
+ "logical_image_bytes":14,
+ "sideband_field_bits":16,
+ "fields":{
+  "main_move_desc_offset":4,
+  "main_branch_desc_offset":8,
+  "main_csr_onebyte_desc_offset":14,
+  "main_csr_multibyte_desc_offset":14,
+  "main_alu_desc_offset":14,
+  "main_const_pool_offset":14
+ },
+ "sections":[
+  {"name":"code","offset":0,"size":4,"entries":0,"entry_bytes":1,"depth":256},
+  {"name":"MainMoveDesc_32b","offset":4,"size":4,"entries":1,"entry_bytes":4,"depth":64},
+  {"name":"MainBranchDesc_16b","offset":8,"size":6,"entries":3,"entry_bytes":2,"depth":64},
+  {"name":"MainCsrOneByteDesc_16b","offset":14,"size":0,"entries":0,"entry_bytes":2,"depth":32},
+  {"name":"MainCsrMultiByteDesc_16b","offset":14,"size":0,"entries":0,"entry_bytes":2,"depth":32},
+  {"name":"MainAluDesc_8b","offset":14,"size":0,"entries":0,"entry_bytes":1,"depth":64},
+  {"name":"MAIN_CONST_POOL","offset":14,"size":0,"entries":0,"entry_bytes":1,"depth":256}
+ ],
+ "note":"ImageLayout is delivered to the independent sideband latches; it is NOT part of the image bytes and is never prepended or appended to them. Values are logical BYTE offsets, not physical word addresses."
+}

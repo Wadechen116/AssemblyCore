@@ -1,0 +1,11 @@
+# AssemblyCore recording (docs/SIM.md 4e): the transactions the I2C devices answered, in order.
+# <cycle> <device> R|W <reg>/<addrLen> <len> ack|nack [bytes ...] [src=<what answered>]
+#! version = 1
+#! by = asmsim
+#! program = tmp102.asm
+#! device = tmp102 addr=0x48 kind=virtual
+40729 tmp102 R 0x00/1 2 ack 19 00 src=sim
+310630 tmp102 R 0x00/1 2 ack 19 00 src=sim
+580531 tmp102 R 0x00/1 2 ack 19 00 src=sim
+850432 tmp102 R 0x00/1 2 ack 19 00 src=sim
+1120333 tmp102 R 0x00/1 2 ack 19 00 src=sim

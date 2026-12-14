@@ -1,0 +1,5 @@
+# AssemblyCoreIDE project: empty starting point for the chapter 5 walkthrough (copy this folder first)
+name = vtemp
+call_model = inline
+dataflow = warn
+output_dir = out

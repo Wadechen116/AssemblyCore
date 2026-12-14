@@ -67,6 +67,7 @@ asmblk gen    prog.acblk [-o prog.asm]     積木檔 → 文字（預設 prog.ge
 asmblk check  prog.acblk | prog.asm        檢查結構；對 .asm 還會把往返前後各組譯一次比對映像
 asmblk blocks                              列出所有積木與欄位
 ```
+輸出檔的資料夾不存在時會自動建立；仍寫不出時在 stderr 指出檔案與原因（`asmblk: cannot write FILE: 原因`）。
 結束碼：0 正常、1 有問題、2 用法／讀寫錯誤。
 
 ## 結構檢查（`validate`）

@@ -49,6 +49,8 @@ bool AppShell::setLanguage(const std::string& setting) {
     window_ = nullptr;
     if (old) { old->hide(); old->deleteLater(); }
     create(project);
+    // the rebuilt window starts empty: without a project it shows the Welcome page again, as at start-up (setting welcome.show)
+    if (window_ && !ctx_.workspace.hasProject() && settingBool(ctx_.settings, "welcome.show")) window_->showWelcomePage();
     return true;
 }
 

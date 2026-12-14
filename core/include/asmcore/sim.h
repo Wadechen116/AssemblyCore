@@ -512,6 +512,7 @@ using ScenarioCommand = std::function<bool(Simulator& sim, const std::vector<std
 // A scenario is a text script (docs/SIM.md): run / step / break / inject / expect / dump / log ...
 // `extra` adds commands (lower-case names); a built-in command of the same name wins.
 ScenarioResult runScenario(Simulator& sim, const std::string& script, const std::map<std::string, ScenarioCommand>* extra = nullptr);
+const char* scenarioStopName(StopReason r);   // the name a scenario prints and expect_stop takes: "cycle_limit", "replay_mismatch" ... (docs/SIM.md)
 
 // Compares a burned EEPROM image with the one `program` burns (placed by cfg.profile's eeprom_* addresses): byte by byte over the six regions,
 // then instruction by instruction through the decoders. `imageMap`, when given, is the map that came with the image: a region it places

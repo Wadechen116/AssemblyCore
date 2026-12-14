@@ -127,9 +127,13 @@ for l in libxcb-util.so.1 libxcb-image.so.0 libxcb-icccm.so.4 libxcb-keysyms.so.
     install -p -m 0755 "$(readlink -f /usr/lib64/$l)" "$dest/lib/$l"
 done
 
-# The sample projects and the documents, where the IDE looks for them (next to bin/: up to 4 folders above the program).
-cp -a sample docs "$dest/"
+# The sample projects and the documents, where the IDE looks for them (next to bin/: up to 4 folders above the program),
+# and the user manual (Guide_Manual.md/.pdf) with the example files its steps use (guide/).
+cp -a sample docs guide Guide_Manual.md Guide_Manual.pdf "$dest/"
+# The sensor definitions the hardware designer imports (it looks for lib/sensors next to bin/ and in the folders above).
+install -d "$dest/lib/sensors" && cp -p lib/sensors/* "$dest/lib/sensors/"
 find "$dest/sample" -depth \( -name 'out*' -type d -o -name '*.bak' -o -name '.acide' \) -exec rm -rf {} +
+find "$dest/guide" -depth \( -name '*.bak' -o -name '.acide' -o -name '__pycache__' \) -exec rm -rf {} +    # guide/example_ch2/out is reference output: kept
 
 for t in asmc asmsim asmdis asmhw asmblk; do ln -s %{privdir}/bin/$t %{buildroot}%{_bindir}/$t; done
 ln -s %{privdir}/bin/AssemblyCoreIDE %{buildroot}%{_bindir}/assemblycore-ide

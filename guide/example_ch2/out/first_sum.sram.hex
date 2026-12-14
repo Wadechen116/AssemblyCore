@@ -1,0 +1,25 @@
+// shared program SRAM of profile planning-default: one 32-bit synchronous SRAM (clock = 2 x ISA clock) holds both logical images.
+// Each line: physical WORD address, 32-bit data (logical byte +0 in bits [7:0]). Main and Peri never share a word; the last word of an image is padded with 0x00.
+// Main: words 0..21 of window [0, 512)
+0000 81800100 // Main
+0001 85848382 // Main
+0002 888786C0 // Main
+0003 8A8789C0 // Main
+0004 204140C1 // Main
+0005 00004220 // Main
+0006 70000001 // Main
+0007 70020201 // Main
+0008 70020401 // Main
+0009 70040601 // Main
+000A 03000001 // Main
+000B 04020001 // Main
+000C 50000001 // Main
+000D 03020001 // Main
+000E 04040001 // Main
+000F 50000201 // Main
+0010 04060001 // Main
+0011 00061413 // Main
+0012 00100015 // Main
+0013 40000420 // Main
+0014 00010000 // Main
+0015 00000005 // Main

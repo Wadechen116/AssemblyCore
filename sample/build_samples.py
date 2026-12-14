@@ -14,6 +14,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 bin_dir = os.path.join(here, "..", "build")
 if "--bin-dir" in sys.argv:
     bin_dir = sys.argv[sys.argv.index("--bin-dir") + 1]
+bin_dir = os.path.abspath(bin_dir)                 # a relative DIR is taken from the current folder (the tools run with the project folder as theirs)
 set_output_dir = "--set-output-dir" in sys.argv
 
 def exe(n):

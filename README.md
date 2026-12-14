@@ -4,6 +4,8 @@ Sensor Micro-Sequencer ISA v1.6 r10（規格 v31，Main／Peri 雙 domain）的�
 
 進度與待辦以 `docs/PROJECT_STATUS.md` 為準；本文只說明專案長什麼樣、怎麼建置。
 
+**使用者操作手冊**：`Guide_Manual.md`／`Guide_Manual.pdf`（從無到有的 step by step 教學；來源 `guide/chapters/`，由 `guide/build_manual.py` 產生，每個步驟都由自動測試重現）。
+
 ```
 core/            核心函式庫（標準 C++17：不含平台 API、不讀寫檔案、不依賴第三方函式庫）
   include/asmcore/  asmcore.h（組譯器）、sim.h（模擬器）、disasm.h（反組譯器）、lang.h／index.h（語言服務）、

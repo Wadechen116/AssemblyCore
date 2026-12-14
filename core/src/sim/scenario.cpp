@@ -18,12 +18,18 @@
 namespace asmcore {
 namespace sim {
 
+const char* scenarioStopName(StopReason r) {
+    // One name per StopReason, in its order (sim.h). The table used to stop at "condition", so the four later reasons read past its end.
+    static const char* const n[] = {"none", "cycle_limit", "instr_limit", "breakpoint", "watchpoint", "fault", "idle", "condition",
+                                    "cancelled", "time_limit", "device_link", "replay_mismatch"};
+    static_assert(sizeof(n) / sizeof(n[0]) == static_cast<size_t>(StopReason::ReplayMismatch) + 1, "one scenario name per StopReason");
+    const size_t i = static_cast<size_t>(r);
+    return i < sizeof(n) / sizeof(n[0]) ? n[i] : "unknown";
+}
+
 namespace {
 
-const char* reasonName(StopReason r) {
-    static const char* n[] = {"none", "cycle_limit", "instr_limit", "breakpoint", "watchpoint", "fault", "idle", "condition"};
-    return n[(int)r];
-}
+const char* reasonName(StopReason r) { return scenarioStopName(r); }
 
 struct Runner {
     Simulator& sim;

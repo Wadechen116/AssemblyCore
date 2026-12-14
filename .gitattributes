@@ -1,0 +1,5 @@
+# Files read on Linux (the Rocky 8 RPM build) keep LF even with core.autocrlf=true on Windows.
+*.sh text eol=lf
+*.spec text eol=lf
+*.desktop text eol=lf
+packaging/rocky8/NOTICE text eol=lf

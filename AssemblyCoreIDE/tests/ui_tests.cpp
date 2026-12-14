@@ -4169,6 +4169,33 @@ private slots:
         QCOMPARE(shell.window()->menuBar()->actions().first()->text(), QString("&File"));
         QVERIFY(f.dbg.hasLineBreakpoint("/w/main.asm", 4));
     }
+    void theRebuiltWindowShowsTheWelcomePageWithoutAProject() {
+        Fixture f;
+        f.ws.closeProject();                                                  // the fixture opens one: start without a project
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        struct BackToEnglish { ~BackToEnglish() { installLanguage("en"); } } backToEnglish;       // (also when a check below fails)
+        AppShell shell(f.ctx, panels);
+        // the replaced windows are deleted later (deleteLater): before the fixture goes, not in the next test
+        struct FlushDeletes { ~FlushDeletes() { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); } } flushDeletes;
+        shell.setQuiet(true);
+        MainWindow* first = shell.window();
+        QVERIFY(!f.ws.hasProject());
+        // no project open: the window built in the other language shows the Welcome page, as at start-up
+        QVERIFY(shell.setLanguage("zh_TW"));
+        MainWindow* zh = shell.window();
+        QVERIFY(zh && zh != first);
+        QVERIFY(zh->welcomePage() && zh->tabs()->currentWidget() == zh->welcomePage());
+        // with the setting welcome.show off it stays empty
+        f.settings.set("welcome.show", "false");
+        QVERIFY(shell.setLanguage("en"));
+        QVERIFY(shell.window() != zh && !shell.window()->welcomePage());
+        // with a project open the project comes back, not the Welcome page
+        f.settings.set("welcome.show", "true");
+        QVERIFY(shell.window()->openProject("/w/p.acproj"));
+        QVERIFY(shell.setLanguage("zh_TW"));
+        QVERIFY(f.ws.hasProject() && !shell.window()->welcomePage());
+    }
     void debuggingWorksInChineseAndEnds() {
         Fixture f;
         f.fs->write("/w/main.asm", ".csr C = 0x120\n.main\nstart: EXEC_CSR WRITE8 C, 1\n    EXEC_CSR WRITE8 C, 2\nh: JMP h\n");

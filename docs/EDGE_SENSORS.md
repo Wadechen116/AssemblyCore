@@ -1047,7 +1047,7 @@ PC 本身沒有 I2C bus，所以 PC 和 sensor 之間一定要有一個 **I2C ma
 | 交易對應 | 讀：寫入暫存器位址（`addrlen` 個 byte，高位在前）再讀 N byte；寫：暫存器位址＋1 byte；`addrlen = 0` 只送裝置位址（讀從裝置目前的指標）。CH341 一律當作 ACK（R-13） |
 | 模擬器 | `SimConfig::deviceKinds` 讓 IDE 把 `[datasource]` 的裝置建成 `live`，環境檔不變，所以 `asmsim`、`check_samples.py` 照舊（R-7）。`live` 裝置旁邊保留它原本的模型（虛擬模組或 scripted），供「改用虛擬 I2C 模組」使用；那個模型的狀態在轉送期間不動，所以改用時從初始狀態開始（F-7）。轉接器傳輸失敗：`I2cReply::linkError` → NACK＋`StopReason::DeviceLink`（`docs/SIM.md` 4d） |
 | 開始時失敗 | 逐條連線開啟；失敗的每條連線各問一次（F-2）：「改用虛擬 I2C 模組」或「停止模擬」。改用只在這次模擬有效（F-3），log 寫「[live] … now answer from the virtual I2C module」。裝置不是 virtual 時註明會用它的暫存器表回答（F-4） |
-| 倒轉、重新開始 | **2026-12-10 起（W-9f，10.16）**：不再詢問。已發生過的交易由這次偵錯的錄製回答，不送給 sensor，輸出面板寫一行說明。原本（2026-12-09）的做法是先問「會重新讀寫真實 sensor」 |
+| 倒轉、重新開始 | **2026-12-10 起（W-9f，10.16）**：不再詢問。已發生過的交易由這次除錯的錄製回答，不送給 sensor，輸出面板寫一行說明。原本（2026-12-09）的做法是先問「會重新讀寫真實 sensor」 |
 | ISA Top 卡片 | live 裝置也有卡片（④）：**綠色**、標籤 `CH341 #0`；改用虛擬後**琥珀色**、標籤 `virtual (CH341 #0 failed)`；沒在 Debug 時標籤是 `CH341 連線名稱`。欄位值是**最近一次從 sensor 讀到的 byte** 依 sensor 定義換算（D10 (a)），沒讀過顯示「- (not read yet)」；CH341 收不到 NACK，統計列寫 `NACK -`，滑鼠提示說明。交易碰到的欄位一樣閃黃色 |
 | 範例 | `sample/22_ch341_mpu6050`：Peri 先喚醒（0x6B = 0）、開資料就緒（0x38 = 1）、讀 WHO_AM_I（0x75）並發佈，再輪詢 0x3A 讀陀螺儀 6 byte。沒有 CH341 時由虛擬模組回答，情境檢查照常 |
 | 測試 | services 測試用假連線（`FakeLink`）驗證 `.achw` 區段、M-4、交易對應、卡片欄位、中途失敗、改用虛擬模組；UI 測試用範例 22 驗證卡片、[測試連線]、倒轉確認、中途失敗與開始時失敗的兩種回答 |
@@ -1078,7 +1078,7 @@ PC 本身沒有 I2C bus，所以 PC 和 sensor 之間一定要有一個 **I2C ma
 | core | `SimConfig::replays` 讓裝置改由錄製回答（`kind = replay`）；讀到第幾筆存在模擬器狀態裡，所以倒轉時位置也會倒回去。對不上時：`Stop` 停止（`StopReason::ReplayMismatch`），或 `Virtual` 改用模型並發 note。`SimConfig::record` 收集所有交易 |
 | asmsim | `--record`、`--replay DEV=FILE`、`--replay-mismatch stop\|virtual`；對不上時結束碼 3。另外修正停止原因名稱表少了 3 個名稱（`stopReasonName`） |
 | `.achw` | `裝置 = replay 檔案 [on_mismatch=stop\|virtual]`；live 也可以加 `on_mismatch=stop\|virtual\|live` |
-| IDE 錄製（W-9a） | 即時轉送的裝置把真實 sensor 的回答存進這次偵錯的錄製；每次停下時寫到 `<輸出資料夾>/<專案名>_<yyyymmdd_hhmmss>.rec`；本機設定 `live.record`，預設開 |
+| IDE 錄製（W-9a） | 即時轉送的裝置把真實 sensor 的回答存進這次除錯的錄製；每次停下時寫到 `<輸出資料夾>/<專案名>_<yyyymmdd_hhmmss>.rec`；本機設定 `live.record`，預設開 |
 | 倒轉用錄製（W-9f） | `live` 裝置在模擬器狀態裡記住目前在錄製的第幾筆。倒轉、重新開始、「重播到這裡」時，已發生的交易由錄製回答；跑過最後一筆才再讀寫 sensor。原本的確認視窗改成在輸出面板寫一行。**不論有沒有勾「錄製」都這樣做**，勾選只決定要不要寫成檔案 |
 | 硬體設計器 | 來源多「重播」（檔名、「...」選檔，存相對路徑）；新增「對不上時」欄；表下方「錄製」勾選 |
 | ISA Top 卡片 | 重播是**紫色**，標籤 `replay 檔名`；離開錄製後是琥珀色 `virtual (left the recording)` |

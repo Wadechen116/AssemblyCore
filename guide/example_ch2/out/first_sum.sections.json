@@ -1,0 +1,16 @@
+{
+ "spec":"MicroISA-v31",
+ "profile":"planning-default",
+ "domains":[
+  {"domain":"Main","logical_image_bytes":86,"spans":[
+   {"kind":"code","name":"code","offset":0,"end_exclusive":22,"size":22},
+   {"kind":"padding","name":"padding","offset":22,"end_exclusive":24,"size":2},
+   {"kind":"section","name":"MainMoveDesc_32b","offset":24,"end_exclusive":68,"size":44},
+   {"kind":"section","name":"MainBranchDesc_16b","offset":68,"end_exclusive":74,"size":6},
+   {"kind":"section","name":"MainCsrOneByteDesc_16b","offset":74,"end_exclusive":76,"size":2},
+   {"kind":"section","name":"MainCsrMultiByteDesc_16b","offset":76,"end_exclusive":78,"size":2},
+   {"kind":"section","name":"MainAluDesc_8b","offset":78,"end_exclusive":80,"size":2},
+   {"kind":"section","name":"MAIN_CONST_POOL","offset":80,"end_exclusive":86,"size":6}
+  ],"physical":{"base_word":0,"occupied_words":22,"reserved_words":512,"padding_bytes_in_last_word":2}}
+ ]
+}

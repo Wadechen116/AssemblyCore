@@ -6,6 +6,7 @@
 #include <sstream>
 
 #include "asmcore/sim.h"
+#include "out_file.h"
 
 namespace fs = std::filesystem;
 using namespace asmcore;
@@ -19,12 +20,8 @@ bool readFile(const fs::path& p, std::string& out) {
     out = ss.str();
     return true;
 }
-bool writeText(const std::string& p, const std::string& s) {
-    std::ofstream o(p, std::ios::binary);
-    if (!o) return false;
-    o << s;
-    return (bool)o;
-}
+// a missing output folder is made; a file that cannot be written is named on stderr with the reason (out_file.h)
+bool writeText(const std::string& p, const std::string& s) { return asmcli::writeOutText("asmsim", p, s); }
 void listParams() {
     std::string group;
     for (const ParamDef& d : paramCatalog()) {

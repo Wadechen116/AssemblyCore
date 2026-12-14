@@ -1,0 +1,26 @@
+; breakpoints.scn - the debugging session of the guide (chapter 3, step 6) as a script: a breakpoint in Peri and one in Main,
+; stop, look at the state, step, go on. In the IDE the same is F9 on the two lines, F5, F10 / F11 and the State / Memory panels.
+
+break peri:publish                                ; Peri: before EXEC_PUB
+break main:take                                   ; Main: before it consumes the result slot
+
+run 5000000
+expect_stop breakpoint
+expect_pc peri publish
+expect rx[0] == 0x19 && rx[1] == 0x00 :: EXEC_XFER has put the raw temperature into PERI_RX_BUF
+expect slot.valid == 0 :: not published yet
+
+run 5000000
+expect_stop breakpoint
+expect_pc main take
+expect slot.valid == 1 && slot.service_id == 1 :: Peri has published, Main has checked the id
+step main 7
+expect_pc main check
+expect scratch[10..11] == 400 :: after the conversion: 400 steps of 0.0625 degC = 25.0 degC
+expect csr[0x130] == 0x90 && csr[0x131] == 0x01 :: and WRITE_SP has written the CSRs
+expect slot.valid == 0 :: the MOV from the slot consumed the result
+
+delete 1
+delete 2
+run until csr[0x132] != 0xFF max 2000000
+expect csr[0x132] == 0 :: 25 degC is below the limit

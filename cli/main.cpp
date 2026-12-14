@@ -17,6 +17,7 @@
 #include "asmcore/profile_info.h"
 #include "asmcore/readiness.h"
 #include "asmcore/sim.h"
+#include "out_file.h"
 
 namespace fs = std::filesystem;
 
@@ -30,12 +31,8 @@ bool readFile(const fs::path& p, std::string& out) {
     out = ss.str();
     return true;
 }
-bool writeFile(const fs::path& p, const void* data, size_t n) {
-    std::ofstream o(p, std::ios::binary);
-    if (!o) return false;
-    o.write((const char*)data, (std::streamsize)n);
-    return (bool)o;
-}
+// a missing output folder is made; a file that cannot be written is named on stderr with the reason (out_file.h)
+bool writeFile(const fs::path& p, const void* data, size_t n) { return asmcli::writeOutFile("asmc", p, data, n); }
 bool writeText(const fs::path& p, const std::string& s) { return writeFile(p, s.data(), s.size()); }
 
 void usage() {
@@ -182,9 +179,14 @@ int upgradeV24(const std::vector<std::string>& inputs, std::vector<std::string> 
     for (const std::string& rel : otherFiles) {
         fs::create_directories((dir / rel).parent_path(), ec);
         fs::copy_file(base / rel, dir / rel, fs::copy_options::overwrite_existing, ec);
+        if (ec) std::fprintf(stderr, "asmc: cannot write %s: %s\n", (dir / rel).string().c_str(), ec.message().c_str());
         io &= !ec;
     }
-    if (!acproj.empty()) { fs::copy_file(acproj, dir / fs::path(acproj).filename(), fs::copy_options::overwrite_existing, ec); io &= !ec; }
+    if (!acproj.empty()) {
+        fs::copy_file(acproj, dir / fs::path(acproj).filename(), fs::copy_options::overwrite_existing, ec);
+        if (ec) std::fprintf(stderr, "asmc: cannot write %s: %s\n", (dir / fs::path(acproj).filename()).string().c_str(), ec.message().c_str());
+        io &= !ec;
+    }
 
     // assemble what was written
     std::vector<asmcore::Source> outSources;
@@ -360,47 +362,54 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "asmc: %d error(s), %d warning(s); nothing written\n", r.errorCount(), r.warningCount());
         return 1;
     }
+    // The output files: a missing folder is made (out_file.h). At the first file that cannot be written its name and
+    // the reason go to stderr and nothing more is written; "-> FILE" is printed only for files that were written.
     bool io = true;
+    auto putFile = [&](const std::string& p, const void* data, size_t n) { if (io) io = writeFile(p, data, n); return io; };
+    auto putText = [&](const std::string& p, const std::string& t) { return putFile(p, t.data(), t.size()); };
     for (asmcore::Domain d : {asmcore::Domain::Main, asmcore::Domain::Peri}) {
         const asmcore::DomainImage& im = r.image(d);
         if (!im.present) continue;
         std::string base = prefix + (d == asmcore::Domain::Main ? ".main" : ".peri");
-        io &= writeFile(base + ".bin", im.bytes.data(), im.bytes.size());
-        io &= writeText(base + ".layout.json", r.layoutJson(d));                  // the sideband ImageLayout: never inside the .bin
-        if (hex) io &= writeText(base + ".hex", r.intelHex(d));
-        std::printf("%s: code %u bytes, image %zu bytes -> %s.bin\n", asmcore::domainName(d), im.codeSize, im.bytes.size(), base.c_str());
+        putFile(base + ".bin", im.bytes.data(), im.bytes.size());
+        putText(base + ".layout.json", r.layoutJson(d));                         // the sideband ImageLayout: never inside the .bin
+        if (hex) putText(base + ".hex", r.intelHex(d));
+        if (io) std::printf("%s: code %u bytes, image %zu bytes -> %s.bin\n", asmcore::domainName(d), im.codeSize, im.bytes.size(), base.c_str());
     }
     if (artifacts) {
-        io &= writeText(prefix + ".sram.hex", r.sramWordsHex());
-        io &= writeText(prefix + ".boot.json", r.bootPlanJson());
-        io &= writeText(prefix + ".memory.json", r.memoryProofJson());
-        io &= writeText(prefix + ".sections.json", r.sectionMapJson());
-        io &= writeText(prefix + ".descriptors.json", r.descriptorMapJson());
-        io &= writeText(prefix + ".services.json", r.servicesJson());
-        io &= writeText(prefix + ".events.json", r.eventVectorsJson());
-        io &= writeText(prefix + ".validation.json", r.validationReportJson());
-        io &= writeText(prefix + ".manifest.json", r.buildManifestJson(sources));
+        putText(prefix + ".sram.hex", r.sramWordsHex());
+        putText(prefix + ".boot.json", r.bootPlanJson());
+        putText(prefix + ".memory.json", r.memoryProofJson());
+        putText(prefix + ".sections.json", r.sectionMapJson());
+        putText(prefix + ".descriptors.json", r.descriptorMapJson());
+        putText(prefix + ".services.json", r.servicesJson());
+        putText(prefix + ".events.json", r.eventVectorsJson());
+        putText(prefix + ".validation.json", r.validationReportJson());
+        putText(prefix + ".manifest.json", r.buildManifestJson(sources));
     }
-    if (artifacts) {
+    if (artifacts && io) {
         const std::vector<asmcore::ProfileGap> gaps = asmcore::profileGaps(opt.profile);
         if (!gaps.empty()) std::printf("note: %zu profile group(s) are unconfirmed planning values, so the images and timing are planning-only (asmc --profile-gaps)\n", gaps.size());
     }
-    if (eeprom) {
+    if (eeprom && io) {
         std::vector<uint8_t> image;
         asmcore::EepromMap emap;
         std::string err;
         if (!asmcore::buildEeprom(r, opt.profile, image, emap, err)) { std::fprintf(stderr, "asmc: EEPROM image: %s\n", err.c_str()); return 1; }
-        io &= writeFile(prefix + ".eeprom.bin", image.data(), image.size());
-        io &= writeText(prefix + ".eeprom.hex", asmcore::intelHex(image));
-        io &= writeText(prefix + ".eeprom.json", emap.json());
-        io &= writeText(prefix + ".eeprom.sym", asmcore::eepromSymbols(r).json());          // the names (kept apart: the image can be passed on without them)
-        std::printf("EEPROM: %zu bytes -> %s.eeprom.bin (", image.size(), prefix.c_str());
-        for (int i = 0; i < asmcore::ER_COUNT; i++) std::printf("%s%s @0x%04X %u", i ? ", " : "", asmcore::eepromRegionName(i), emap.region[i].addr, emap.region[i].size);
-        std::printf(")\n");
+        putFile(prefix + ".eeprom.bin", image.data(), image.size());
+        putText(prefix + ".eeprom.hex", asmcore::intelHex(image));
+        putText(prefix + ".eeprom.json", emap.json());
+        putText(prefix + ".eeprom.sym", asmcore::eepromSymbols(r).json());                  // the names (kept apart: the image can be passed on without them)
+        if (io) {
+            std::printf("EEPROM: %zu bytes -> %s.eeprom.bin (", image.size(), prefix.c_str());
+            for (int i = 0; i < asmcore::ER_COUNT; i++) std::printf("%s%s @0x%04X %u", i ? ", " : "", asmcore::eepromRegionName(i), emap.region[i].addr, emap.region[i].size);
+            std::printf(")\n");
+        }
     }
-    if (list) io &= writeText(prefix + ".lst", r.listing());
-    if (map) io &= writeText(prefix + ".map", r.map());
-    if (dbg) io &= writeText(prefix + ".dbg.json", r.debugJson());
+    if (list) putText(prefix + ".lst", r.listing());
+    if (map) putText(prefix + ".map", r.map());
+    if (dbg) putText(prefix + ".dbg.json", r.debugJson());
+    if (!io) { std::fprintf(stderr, "asmc: could not write an output file; the build stopped there\n"); return 2; }
     for (const asmcore::WcetResult& w : r.wcet)
         std::printf("WCET %s: %s\n", w.name.c_str(), !w.bounded ? "unbounded"
                     : (std::to_string(w.cycles) + " cycles" + (w.fetchCycles ? " (" + std::to_string(w.cycles - w.fetchCycles) + " executing + " + std::to_string(w.fetchCycles) + " fetching the instructions)" : std::string())).c_str());
@@ -413,6 +422,5 @@ int main(int argc, char** argv) {
     if (!fetch.model.empty() && !r.wcet.empty())
         std::printf("fetch time counted as: %s; waiting for the other sequencer (shared bus, arbiters) is not counted\n", fetch.model.c_str());
     if (r.warningCount()) std::printf("%d warning(s)\n", r.warningCount());
-    if (!io) { std::fprintf(stderr, "asmc: could not write an output file\n"); return 2; }
     return 0;
 }

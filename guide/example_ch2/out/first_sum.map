@@ -1,0 +1,19 @@
+call model: inline, max call depth 0
+
+Main image: 86 bytes
+  offset  size   entries  use      section
+  0000  22     0        0/256    code
+  0018  44     11       11/64    MainMoveDesc_32b
+  0044  6      3        3/64     MainBranchDesc_16b
+  004A  2      1        1/32     MainCsrOneByteDesc_16b
+  004C  2      1        1/32     MainCsrMultiByteDesc_16b
+  004E  2      2        2/64     MainAluDesc_8b
+  0050  6      6        6/256    MAIN_CONST_POOL
+
+symbols
+  label  main:start = 0 (0x0000)
+  label  main:loop = 6 (0x0006)
+  label  main:finish = 19 (0x0013)
+  label  main:done = 21 (0x0015)
+  csr  CTRL = 16 (0x10)
+  csr  RESULT = 288 (0x120)

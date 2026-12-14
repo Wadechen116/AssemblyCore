@@ -1,0 +1,134 @@
+{
+  "format": "acblk",
+  "version": 1,
+  "name": "count",
+  "next_id": 24,
+  "sections": [
+    {
+      "domain": "main",
+      "x": 0,
+      "y": 0,
+      "blocks": [
+        {
+          "id": "b1",
+          "type": "directive",
+          "fields": {"name": ".csr", "args": "AE_CTRL = 0x010"}
+        },
+        {
+          "id": "b2",
+          "type": "label",
+          "fields": {"name": "start"}
+        },
+        {
+          "id": "b3",
+          "type": "set",
+          "fields": {"name": "total"},
+          "parts": {
+            "value": {
+              "id": "b4",
+              "type": "num",
+              "fields": {"value": "0", "kind": "", "sign": "", "width": ""}
+            }
+          }
+        },
+        {
+          "id": "b5",
+          "type": "loop",
+          "fields": {"mode": "for", "count": "4", "counter": ""},
+          "stacks": {
+            "BODY": [
+              {
+                "id": "b6",
+                "type": "change",
+                "fields": {"name": "total"},
+                "parts": {
+                  "value": {
+                    "id": "b7",
+                    "type": "num",
+                    "fields": {"value": "3", "kind": "", "sign": "", "width": ""}
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "b8",
+          "type": "if",
+          "fields": {"cond": "ALU_CMP_TRUE"},
+          "parts": {
+            "test": {
+              "id": "b9",
+              "type": "v_cmp",
+              "fields": {"op": "==", "mode": ""},
+              "parts": {
+                "a": {
+                  "id": "b10",
+                  "type": "v_var",
+                  "fields": {"name": "total"}
+                },
+                "b": {
+                  "id": "b11",
+                  "type": "num",
+                  "fields": {"value": "12", "kind": "", "sign": "", "width": ""}
+                }
+              }
+            }
+          },
+          "stacks": {
+            "THEN": [
+              {
+                "id": "b12",
+                "type": "csr_write8",
+                "fields": {"csr": "AE_CTRL", "imm": "0x01"},
+                "comment": "total is 12: OK",
+                "parts": {
+                  "csr": {
+                    "id": "b15",
+                    "type": "csr_ref",
+                    "fields": {"name": "AE_CTRL"}
+                  },
+                  "imm": {
+                    "id": "b16",
+                    "type": "num",
+                    "fields": {"value": "0x01", "kind": "", "sign": "", "width": ""}
+                  }
+                }
+              }
+            ],
+            "ELSE": [
+              {
+                "id": "b17",
+                "type": "csr_write8",
+                "fields": {"csr": "AE_CTRL", "imm": "0x02"},
+                "comment": "anything else: error",
+                "parts": {
+                  "csr": {
+                    "id": "b20",
+                    "type": "csr_ref",
+                    "fields": {"name": "AE_CTRL"}
+                  },
+                  "imm": {
+                    "id": "b21",
+                    "type": "num",
+                    "fields": {"value": "0x02", "kind": "", "sign": "", "width": ""}
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "b22",
+          "type": "label",
+          "fields": {"name": "done"}
+        },
+        {
+          "id": "b23",
+          "type": "jmp",
+          "fields": {"target": "done", "safe": ""}
+        }
+      ]
+    }
+  ]
+}

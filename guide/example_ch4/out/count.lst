@@ -1,0 +1,68 @@
+; ==== Main : code 29 bytes, image 106 bytes (call model: inline) ====
+; PC    BYTES          CYC  SOURCE
+0000  80              3  4     MOV CONST(0, 2) -> MAIN_SCRATCHPAD[0..1]
+0001  81              3  5     MOV CONST(0, 2) -> MAIN_SCRATCHPAD[26..27]
+0002  82              3  6     MOV CONST(1, 2) -> MAIN_SCRATCHPAD[28..29]
+0003  83              3  7     MOV CONST(4, 2) -> MAIN_SCRATCHPAD[30..31]
+0004  84              3  9     MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA
+0005  85              3  10    MOV CONST(3, 2) -> MAIN_SCRATCHPAD[2..3]
+0006  86              3  11    MOV MAIN_SCRATCHPAD[2..3] -> ALU_OPB
+0007  C0              1  12    ALU ADD unsigned
+0008  87              3  13    MOV ALU_OUT[0..1] -> MAIN_SCRATCHPAD[0..1]
+0009  88              3  14    MOV MAIN_SCRATCHPAD[26..27] -> ALU_OPA
+000A  89              3  15    MOV MAIN_SCRATCHPAD[28..29] -> ALU_OPB
+000B  C0              1  16    ALU ADD unsigned
+000C  8A              3  17    MOV ALU_OUT[0..1] -> MAIN_SCRATCHPAD[26..27]
+000D  88              3  18    MOV MAIN_SCRATCHPAD[26..27] -> ALU_OPA
+000E  8B              3  19    MOV MAIN_SCRATCHPAD[30..31] -> ALU_OPB
+000F  C1              1  20    ALU CMP.EQ unsigned
+0010  40              1  21    BR.COND ALU_CMP_TRUE, loop_b5_end
+0011  41              1  22    JMP loop_b5
+0012  84              3  24    MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA
+0013  8C              3  25    MOV CONST(12, 2) -> MAIN_SCRATCHPAD[2..3]
+0014  86              3  26    MOV MAIN_SCRATCHPAD[2..3] -> ALU_OPB
+0015  C1              1  27    ALU CMP.EQ unsigned
+0016  42              1  28    BR.COND ALU_CMP_TRUE, if_b8_then
+0017  00 02           3  29    EXEC_CSR WRITE8 AE_CTRL, 0x02
+0019  43              1  30    JMP if_b8_end
+001A  00 01           3  32    EXEC_CSR WRITE8 AE_CTRL, 0x01
+001C  43              1  35    JMP done
+
+; ---- tables ----
+; MainMoveDesc_32b @0020 (13 x 4 bytes)
+;   [0] 70000001  MAIN_CONST_POOL[0..1] -> MAIN_SCRATCHPAD[0..1]
+;   [1] 70001A01  MAIN_CONST_POOL[0..1] -> MAIN_SCRATCHPAD[26..27]
+;   [2] 70021C01  MAIN_CONST_POOL[2..3] -> MAIN_SCRATCHPAD[28..29]
+;   [3] 70041E01  MAIN_CONST_POOL[4..5] -> MAIN_SCRATCHPAD[30..31]
+;   [4] 03000001  MAIN_SCRATCHPAD[0..1] -> ALU_OPA[0..1]
+;   [5] 70060201  MAIN_CONST_POOL[6..7] -> MAIN_SCRATCHPAD[2..3]
+;   [6] 04020001  MAIN_SCRATCHPAD[2..3] -> ALU_OPB[0..1]
+;   [7] 50000001  ALU_OUT[0..1] -> MAIN_SCRATCHPAD[0..1]
+;   [8] 031A0001  MAIN_SCRATCHPAD[26..27] -> ALU_OPA[0..1]
+;   [9] 041C0001  MAIN_SCRATCHPAD[28..29] -> ALU_OPB[0..1]
+;   [10] 50001A01  ALU_OUT[0..1] -> MAIN_SCRATCHPAD[26..27]
+;   [11] 041E0001  MAIN_SCRATCHPAD[30..31] -> ALU_OPB[0..1]
+;   [12] 70080201  MAIN_CONST_POOL[8..9] -> MAIN_SCRATCHPAD[2..3]
+; MainBranchDesc_16b @0054 (4 x 2 bytes)
+;   [0] 1412  BR.COND ALU_CMP_TRUE -> 12
+;   [1] 0004  BR.COND ALWAYS -> 04
+;   [2] 141A  BR.COND ALU_CMP_TRUE -> 1A
+;   [3] 001C  BR.COND ALWAYS -> 1C
+; MainCsrOneByteDesc_16b @005C (1 x 2 bytes)
+;   [0] 0010  WRITE8 csr=010
+; MainCsrMultiByteDesc_16b @005E (0 x 2 bytes)
+; MainAluDesc_8b @005E (2 x 1 bytes)
+;   [0] 00  ARITH arg=00
+;   [1] 40  CMP arg=00
+; MAIN_CONST_POOL @0060 (10 x 1 bytes)
+;   00 00 01 00 04 00 03 00 0C 00 
+
+; ---- ImageLayout: sideband latches, NOT part of the image bytes (logical byte offsets) ----
+;   main_move_desc_offset = 32 (0x0020)
+;   main_branch_desc_offset = 84 (0x0054)
+;   main_csr_onebyte_desc_offset = 92 (0x005C)
+;   main_csr_multibyte_desc_offset = 94 (0x005E)
+;   main_alu_desc_offset = 94 (0x005E)
+;   main_const_pool_offset = 96 (0x0060)
+; ---- physical placement: shared SRAM, words 0..26 of the window [0, 512) ----
+

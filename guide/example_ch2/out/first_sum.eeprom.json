@@ -1,0 +1,20 @@
+{
+ "format":"asmcore-eeprom-1",
+ "profile":"planning-default",
+ "capacity":65536,
+ "i2c_address":80,
+ "address_bytes":2,
+ "erased":255,
+ "regions":[
+  {"name":"main.code","register":"main_code_addr","address":0,"logical_start":0,"bytes":24},
+  {"name":"main.desc","register":"main_desc_addr","address":24,"logical_start":24,"bytes":56},
+  {"name":"main.const","register":"main_const_addr","address":80,"logical_start":80,"bytes":6},
+  {"name":"peri.code","register":"peri_code_addr","address":86,"logical_start":0,"bytes":0},
+  {"name":"peri.desc","register":"peri_desc_addr","address":86,"logical_start":0,"bytes":0},
+  {"name":"peri.devmap","register":"peri_devmap_addr","address":86,"logical_start":0,"bytes":0}
+ ],
+ "domains":[
+  {"domain":"main","present":true,"code_bytes":22,"logical_image_bytes":86,"image_layout":[24,68,74,76,78,80]},
+  {"domain":"peri","present":false,"code_bytes":0,"logical_image_bytes":0,"image_layout":[]}
+ ]
+}

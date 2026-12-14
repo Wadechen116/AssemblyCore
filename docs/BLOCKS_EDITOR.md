@@ -54,7 +54,7 @@
   - **Hardware Names**：每個 `.equ` 名稱是一個可以插進任何數字插槽的元件。
   - 滑鼠停在積木上看說明（位址、種類、描述）；Typeblock 也能用部件名稱找到它們（打 `AE_CTRL` 就列出它的四個積木）。每個積木產生的那一行都測試過能用該描述產生的定義組譯。
 - **Typeblock**：在畫布上**直接打字**（或 Ctrl+Space）：打積木名稱，或**一整行組譯器**（`ALU ADD unsigned`、`start:`、`.equ X = 1`），Enter 插入；↑↓／Tab 選候選、Esc 取消。有選取的指令就接在它下面，所以**一行一行連續打就是整個程式**（只靠鍵盤可以打出 `01_hello_csr`）。
-- **變數與運算式**：Variables 抽屜的 **set**／**change**，Expressions 抽屜的 **variable**／**calculation**／**comparison**。把 calculation 拖進 set 的值（占位的 0 會被換掉），再往裡面放 variable、數字。變數是暫存區的 2 位元組，位置自動挑、避開你手寫的位元組與 loop 計數。comparison 插進 if／while／wait until 的 **test** 就不必自己放 ALU 比較。
+- **變數與運算式**：Variables 抽屜的 **set**／**change**，Expressions 抽屜的 **variable**／**calculation**／**comparison**。放出來的 set／change，值的插槽是空的（黑洞）：把 calculation 拖進 set 的值，再往裡面放 variable、數字；只要一個數字，就在黑洞上雙擊直接打（例如 0）。變數是暫存區的 2 位元組，位置自動挑、避開你手寫的位元組與 loop 計數。comparison 插進 if／while／wait until 的 **test** 就不必自己放 ALU 比較。
 - **if／while／wait until**（Control 抽屜，只在 Main）：if 有 then／else 兩個槽；while 有 cond（算條件）與 body；wait until 有 cond。條件預設 `ALU_CMP_TRUE`，要在它**前面**放 ALU 比較（`if`）或讓 cond 的最後一個積木是 ALU 運算（`while`／`wait until`），否則積木上會有 W506 提示。
 - **loop**（Control 抽屜，只在 Main）：標題上的下拉選 `for`（再填「times」次數，選填「counter at」）或 `forever`；展開成暫存區計數的迴圈。計數器位置留空＝自動，巢狀迴圈互不覆蓋。
 
@@ -100,7 +100,7 @@
 
 ## 執行顯示（積木上看模擬器在做什麼）
 
-**只在偵錯期間**出現：按 F5（或 Start Debugging）才開始顯示，**按停止就全部消失、積木回到靜止的樣子**。工具列的「執行顯示」按鈕可以分別開關三項（設定記在 `blocks.exec.values／flash／heat`）：
+**只在除錯期間**出現：按 F5（或 Start Debugging）才開始顯示，**按停止就全部消失、積木回到靜止的樣子**。工具列的「執行顯示」按鈕可以分別開關三項（設定記在 `blocks.exec.values／flash／heat`）：
 
 | 項目 | 看到什麼 |
 |---|---|
@@ -111,6 +111,6 @@
 
 只有「積木與生成的程式一致」時才顯示（改了積木、還沒重新建置時，行號可能已經移位，所以先不顯示）。
 
-> **建置與偵錯用的是積木生成的文字。** 把一個文字檔「Show Current File as Blocks」之後，積木生成的文字（多一行 `; Generated from ...` 標頭）會在**下一次建置前**自動寫進工作區（原文字另存成 `.bak`，一次）。所以開始偵錯時，偵錯的是積木真正生成的程式，積木上的執行顯示也對得上行號；不需要先改動一個積木才同步。
+> **建置與除錯用的是積木生成的文字。** 把一個文字檔「Show Current File as Blocks」之後，積木生成的文字（多一行 `; Generated from ...` 標頭）會在**下一次建置前**自動寫進工作區（原文字另存成 `.bak`，一次）。所以開始除錯時，除錯的是積木真正生成的程式，積木上的執行顯示也對得上行號；不需要先改動一個積木才同步。
 
-**游標旗子**：偵錯時，Main 與 Peri **各一面旗子**（M 琥珀、P 青）立在它接下來要執行的那個積木前面；單步現在作用的那一個旗子有白框和「STEP」。要換焦點：按偵錯工具列下面的**游標列**（Main／Peri 兩塊），或 `Ctrl+F11`／`Ctrl+Shift+F11` 直接單步 Main／Peri。兩個游標在同一個積木上時，Peri 的旗子掛在 Main 的下面。
+**游標旗子**：除錯時，Main 與 Peri **各一面旗子**（M 琥珀、P 青）立在它接下來要執行的那個積木前面；單步現在作用的那一個旗子有白框和「STEP」。要換焦點：按除錯工具列下面的**游標列**（Main／Peri 兩塊），或 `Ctrl+F11`／`Ctrl+Shift+F11` 直接單步 Main／Peri。兩個游標在同一個積木上時，Peri 的旗子掛在 Main 的下面。

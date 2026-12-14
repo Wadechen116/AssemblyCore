@@ -6,6 +6,7 @@
 #include <sstream>
 
 #include "asmcore/hardware.h"
+#include "out_file.h"
 
 namespace fs = std::filesystem;
 
@@ -19,12 +20,8 @@ bool readFile(const std::string& p, std::string& out) {
     out = ss.str();
     return true;
 }
-bool writeFile(const std::string& p, const std::string& text) {
-    std::ofstream o(p, std::ios::binary);
-    if (!o) return false;
-    o << text;
-    return (bool)o;
-}
+// a missing output folder is made; a file that cannot be written is named on stderr with the reason (out_file.h)
+bool writeFile(const std::string& p, const std::string& text) { return asmcli::writeOutText("asmhw", p, text); }
 
 void usage() {
     std::puts(
@@ -89,8 +86,7 @@ int main(int argc, char** argv) {
         if (!out.empty()) { incOut = out + ".inc"; envOut = out + ".env.cfg"; }
         else { incOut = asmcore::hardwareIncludePath(input, hw); envOut = asmcore::hardwareEnvPath(input, hw); }
         const std::string src = fs::path(input).filename().string();
-        bool ok = writeFile(incOut, asmcore::generateInc(hw, src)) & writeFile(envOut, asmcore::generateEnv(hw, src));
-        if (!ok) { std::fprintf(stderr, "asmhw: cannot write %s / %s\n", incOut.c_str(), envOut.c_str()); return 2; }
+        if (!writeFile(incOut, asmcore::generateInc(hw, src)) || !writeFile(envOut, asmcore::generateEnv(hw, src))) return 2;   // (the reason is printed)
         std::printf("wrote %s and %s\n", incOut.c_str(), envOut.c_str());
         return 0;
     }
@@ -110,7 +106,7 @@ int main(int argc, char** argv) {
             hw.includeFile = fs::relative(fs::absolute(fs::path(incPath), ec), base, ec).generic_string();
             if (!envPath.empty()) hw.envFile = fs::relative(fs::absolute(fs::path(envPath), ec), base, ec).generic_string();
         }
-        if (!writeFile(out, asmcore::serializeHardware(hw))) { std::fprintf(stderr, "asmhw: cannot write %s\n", out.c_str()); return 2; }
+        if (!writeFile(out, asmcore::serializeHardware(hw))) return 2;            // (the reason is printed)
         std::printf("wrote %s: %zu CSR(s), %zu device(s), %zu service(s), %zu constant(s)%s\n", out.c_str(), hw.csrs.size(), hw.devices.size(), hw.services.size(), hw.consts.size(), ok ? "" : " (with warnings above)");
         return ok ? 0 : 1;
     }

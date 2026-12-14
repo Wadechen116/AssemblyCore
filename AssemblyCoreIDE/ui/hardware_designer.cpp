@@ -33,6 +33,7 @@
 #include "asmcore/sim.h"
 #include "hardware_link.h"
 #include "live_relay.h"
+#include "resource_dirs.h"
 
 namespace acide {
 
@@ -722,6 +723,11 @@ void HardwareDesigner::loadSensorFields(const asmcore::HwSensor& sn) {
 }
 
 QString HardwareDesigner::sensorLibrary() const {
+    const QString home = installHome();                      // ACIDE_HOME first (resource_dirs.h), then up from the program
+    if (!home.isEmpty()) {
+        const std::string atHome = findSensorLibrary(*ctx_.workspace.fileSystem(), s(home));
+        if (!atHome.empty()) return q(atHome);
+    }
     return q(findSensorLibrary(*ctx_.workspace.fileSystem(), s(QCoreApplication::applicationDirPath())));
 }
 

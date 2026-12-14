@@ -1,0 +1,28 @@
+{
+ "spec":"MicroISA-v31",
+ "unit":"logical_byte_offset",
+ "domain":"Peri",
+ "profile":"planning-default",
+ "logical_code_start":0,
+ "code_bytes":4,
+ "logical_image_bytes":11,
+ "sideband_field_bits":16,
+ "fields":{
+  "peri_xfer_onebyte_desc_offset":4,
+  "peri_xfer_multibyte_desc_offset":4,
+  "peri_publish_desc_offset":6,
+  "peri_branch_desc_offset":8,
+  "peri_csr_onebyte_desc_offset":10,
+  "device_map_offset":10
+ },
+ "sections":[
+  {"name":"code","offset":0,"size":4,"entries":0,"entry_bytes":1,"depth":256},
+  {"name":"PeriXferOneByteDesc_16b","offset":4,"size":0,"entries":0,"entry_bytes":2,"depth":32},
+  {"name":"PeriXferMultiByteDesc_16b","offset":4,"size":2,"entries":1,"entry_bytes":2,"depth":32},
+  {"name":"PeriPublishDesc_16b","offset":6,"size":2,"entries":1,"entry_bytes":2,"depth":64},
+  {"name":"PeriBranchDesc_16b","offset":8,"size":2,"entries":1,"entry_bytes":2,"depth":64},
+  {"name":"PeriCsrOneByteDesc_16b","offset":10,"size":0,"entries":0,"entry_bytes":2,"depth":32},
+  {"name":"DeviceMap","offset":10,"size":1,"entries":1,"entry_bytes":1,"depth":8}
+ ],
+ "note":"ImageLayout is delivered to the independent sideband latches; it is NOT part of the image bytes and is never prepended or appended to them. Values are logical BYTE offsets, not physical word addresses."
+}

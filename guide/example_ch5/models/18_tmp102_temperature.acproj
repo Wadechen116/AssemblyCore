@@ -1,0 +1,11 @@
+# AssemblyCoreIDE project
+name = 18_tmp102_temperature
+source = board.gen.inc
+source = tmp102.asm
+hardware = board.achw
+environment = board.gen.env.cfg
+scenario = tmp102.scn
+call_model = inline
+dataflow = warn
+output_dir = out_sample18
+sample_expect = ok

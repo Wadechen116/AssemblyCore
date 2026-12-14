@@ -25,7 +25,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a console that cannot
 argv = sys.argv[1:]
 def opt(name, default):
     return argv[argv.index(name) + 1] if name in argv else default
-bin_dir = opt("--bin-dir", os.path.join(here, "..", "build"))
+bin_dir = os.path.abspath(opt("--bin-dir", os.path.join(here, "..", "build")))      # a relative DIR is taken from the current folder
 out_dir = os.path.abspath(opt("--out", os.path.join(here, "out")))
 RES = int(opt("--res-base", "0x600"), 0)
 check_only = "--check" in argv

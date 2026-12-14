@@ -1,0 +1,13 @@
+# AssemblyCore recording (docs/SIM.md 4e): the transactions the I2C devices answered, in order.
+# <cycle> <device> R|W <reg>/<addrLen> <len> ack|nack [bytes ...] [src=<what answered>]
+#! version = 1
+#! by = asmsim
+#! program = ch341_mpu6050.asm
+#! device = mpu6050 addr=0x68 kind=virtual
+39514 mpu6050 W 0x6B/1 1 ack 00 src=sim
+65047 mpu6050 W 0x38/1 1 ack 01 src=sim
+91187 mpu6050 R 0x75/1 1 ack 68 src=sim
+426739 mpu6050 R 0x3A/1 1 ack 01 src=sim
+469291 mpu6050 R 0x43/1 6 ack CF 4C 0F 19 00 1F src=sim
+844351 mpu6050 R 0x3A/1 1 ack 01 src=sim
+886903 mpu6050 R 0x43/1 6 ack 31 01 EB 20 FF C4 src=sim

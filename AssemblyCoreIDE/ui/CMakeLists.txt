@@ -37,3 +37,16 @@ if(MSVC)
 endif()
 add_test(NAME acide_ui_tests COMMAND acide_ui_tests)
 set_tests_properties(acide_ui_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Guide_Manual.md walkthroughs: replay the manual's IDE steps offscreen and check every stated result (a = chapters 0-3, b = 4, 5, 7, 8).
+# With ACIDE_GUIDE_FIGURES=<dir> they also write the manual's screenshots there (guide/figures).
+foreach(part a b)
+  add_executable(acide_guide_${part} ../tests/guide_walkthrough_${part}.cpp)
+  target_link_libraries(acide_guide_${part} PRIVATE acide_ui Qt6::Test)
+  target_compile_definitions(acide_guide_${part} PRIVATE ACIDE_SAMPLE_DIR="${CMAKE_CURRENT_LIST_DIR}/../../sample" ACIDE_GUIDE_DIR="${CMAKE_CURRENT_LIST_DIR}/../../guide" ACIDE_TRANSLATIONS_DIR="${CMAKE_CURRENT_LIST_DIR}/translations")
+  if(MSVC)
+    target_compile_options(acide_guide_${part} PRIVATE /wd4701)
+  endif()
+  add_test(NAME acide_guide_${part} COMMAND acide_guide_${part})
+  set_tests_properties(acide_guide_${part} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()
