@@ -3,3 +3,8 @@
 *.spec text eol=lf
 *.desktop text eol=lf
 packaging/rocky8/NOTICE text eol=lf
+# The manual's chapters, example projects and reference outputs are compared byte for byte by the walkthrough tests
+# (acide_guide_a/_b, manual_example, manual_commands, manual_sync): never convert their line endings (core.autocrlf=true
+# turned them into CRLF on a Windows checkout and the tests failed). Stored as committed (LF); binary figures untouched.
+guide/** -text
+Guide_Manual.md -text

@@ -157,7 +157,7 @@ line = .include "other.inc"
 
 ```ini
 [connection bench]          ; 一塊轉接器（PC 與真實 I2C bus 之間）
-type = ch341                ; 第一版只有 ch341（Windows；serial / sc18im / ch347 之後）
+type = ch341                ; 連線類型，可用的類型與速度見核心的 hwConnectionTypes()（目前只有 ch341，Windows）
 speed = 400                 ; I2C kHz：ch341 為 20 / 100 / 400 / 750
 description = CH341A 模組，I2C 模式，3.3 V
 

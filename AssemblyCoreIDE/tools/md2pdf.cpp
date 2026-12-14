@@ -1,5 +1,5 @@
 // md2pdf: a Markdown file becomes a PDF (A4), with Qt only (QTextDocument reads the Markdown, QPdfWriter writes the pages).
-//   md2pdf INPUT.md OUTPUT.pdf [--title "Title"] [--font-size POINTS] [--chapter-pages] [--no-header] [--no-outline]
+//   md2pdf INPUT.md OUTPUT.pdf [--title "Title"] [--font-size POINTS] [--code-size POINTS] [--chapter-pages] [--no-header] [--no-outline]
 // Tables, headings, lists, code blocks, images and the inline marks of GitHub Markdown are supported; the text may be Chinese (a CJK font of the
 // system is used).
 //   Page:     a header (the title, and on the right the chapter of the page) and a footer with "page / pages" on every page but the first
@@ -68,6 +68,7 @@ const QChar BreakMark(0xE000);                                           // (pri
 struct Options {
     QString input, output, title;
     double pointSize = 10;
+    double codeSize = 0;                                  // code blocks; 0 = 0.92 x pointSize
     bool chapterPages = false;
     bool headerFooter = true;
     bool outline = true;
@@ -362,7 +363,7 @@ void styleCode(Layout& L) {
             c.setBlockFormat(bf);
             c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
             QTextCharFormat cf;
-            cf.setFontPointSize(L.opt.pointSize * 0.92);
+            cf.setFontPointSize(L.opt.codeSize > 0 ? L.opt.codeSize : L.opt.pointSize * 0.92);
             if (b.text().startsWith(QLatin1String("$ "))) cf.setForeground(QColor("#1e40af"));     // a command of a transcript
             c.mergeCharFormat(cf);
             if (b == g.last) break;
@@ -894,12 +895,14 @@ bool parseOptions(int argc, char** argv, Options& opt) {
         const char* a = argv[i];
         if (std::strcmp(a, "--title") == 0 && i + 1 < argc) opt.title = QString::fromUtf8(argv[++i]);
         else if (std::strcmp(a, "--font-size") == 0 && i + 1 < argc) opt.pointSize = QString::fromUtf8(argv[++i]).toDouble();
+        else if (std::strcmp(a, "--code-size") == 0 && i + 1 < argc) opt.codeSize = QString::fromUtf8(argv[++i]).toDouble();
         else if (std::strcmp(a, "--chapter-pages") == 0) opt.chapterPages = true;
         else if (std::strcmp(a, "--no-header") == 0) opt.headerFooter = false;
         else if (std::strcmp(a, "--no-outline") == 0) opt.outline = false;
         else { std::fprintf(stderr, "md2pdf: unknown option %s\n", a); return false; }
     }
     if (opt.pointSize < 6 || opt.pointSize > 30) opt.pointSize = 10;
+    if (opt.codeSize != 0 && (opt.codeSize < 6 || opt.codeSize > 30)) opt.codeSize = 0;
     return true;
 }
 
@@ -910,7 +913,7 @@ int main(int argc, char** argv) {
     QGuiApplication app(argc, argv);
     Layout L;
     if (!parseOptions(argc, argv, L.opt)) {
-        std::fprintf(stderr, "usage: md2pdf INPUT.md OUTPUT.pdf [--title TITLE] [--font-size POINTS] [--chapter-pages] [--no-header] [--no-outline]\n");
+        std::fprintf(stderr, "usage: md2pdf INPUT.md OUTPUT.pdf [--title TITLE] [--font-size POINTS] [--code-size POINTS] [--chapter-pages] [--no-header] [--no-outline]\n");
         return 2;
     }
     QFile in(L.opt.input);

@@ -13,7 +13,8 @@
 // A CH341 cannot see a NACK (R-13): every transfer that reaches the bus "succeeds", a missing sensor reads 0xFF. The link says so
 // (reportsNack) and the card shows it. Only USB failures (unplugged, the DLL refused) count as a failed connection.
 //
-// Standard C++17; the CH341 driver uses CH341DLLA64.DLL through LoadLibrary on Windows and reports "not supported" elsewhere.
+// Standard C++17. The link of a connection comes from the adapter layer (adapters/link_registry.h): the registry maps the connection type to
+// the provider that serves it (CH341: adapters/ch341_sdk_provider, WCH's CH341DLLA64.DLL through LoadLibrary, "not supported" off Windows).
 #include <atomic>
 #include <functional>
 #include <map>
@@ -22,30 +23,12 @@
 #include <string>
 #include <vector>
 
+#include "adapters/ch341_sdk_provider.h"
+#include "adapters/i2c_link.h"
 #include "asmcore/hardware.h"
 #include "asmcore/sim.h"
 
 namespace acide {
-
-// One adapter between the PC and a real I2C bus. Implementations are safe to call from several threads (one transfer at a time).
-class I2cLink {
-public:
-    virtual ~I2cLink() {}
-    virtual bool open(std::string& error) = 0;
-    virtual void close() = 0;
-    virtual bool isOpen() const = 0;
-    virtual bool setSpeed(int khz) = 0;
-    // One transaction: START, address+W, `wr` (may be empty), then -- rdLen > 0 -- repeated START, address+R, rdLen bytes; STOP.
-    // false + error: the transfer failed (USB, unplugged). ack = false: the device did not answer (only a link that reportsNack()).
-    virtual bool xfer(int addr7, const std::vector<uint8_t>& wr, int rdLen, std::vector<uint8_t>& rd, bool& ack, std::string& error) = 0;
-    virtual std::string label() const = 0;            // "CH341 #0"
-    virtual bool reportsNack() const = 0;
-};
-
-// A CH341 (index 0..3 as the WCH driver numbers them). The DLL is loaded the first time one is opened.
-std::unique_ptr<I2cLink> makeCh341Link(int index, int khz);
-// Whether CH341 support can work on this PC: "" = yes, otherwise why not (not Windows, CH341DLLA64.DLL not found).
-std::string ch341Unavailable();
 
 // For tests and for trying the IDE without hardware: registers per 7-bit address, write-then-read like a register sensor.
 class FakeLink : public I2cLink {
@@ -70,7 +53,7 @@ private:
     std::map<int, uint8_t> ptr_;
 };
 
-// Who makes the link of a connection. The default makes the real driver of the connection's type; tests put fakes in its place.
+// Who makes the link of a connection. The default asks the link registry for the provider of the connection's type; tests put fakes in its place.
 using LinkMaker = std::function<std::shared_ptr<I2cLink>(const asmcore::HwConnection& c, int index)>;
 void setLinkMakerForTests(LinkMaker m);                // empty = the real drivers
 

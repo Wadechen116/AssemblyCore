@@ -901,9 +901,20 @@ std::vector<HwProblem> validateHardware(const Hardware& hw) {
         const std::string w = "connection " + c.name;
         if (!identOk(c.name)) err(w, "'" + c.name + "' is not a valid name (letters, digits and _, not starting with a digit)");
         else if (!conns.insert(c.name).second) err(w, "there is already a connection named " + c.name);
-        if (c.type != "ch341") err(w, "type '" + c.type + "' is not supported (ch341)");
-        else if (c.speed != 20 && c.speed != 100 && c.speed != 400 && c.speed != 750) err(w, "a CH341 runs at 20, 100, 400 or 750 kHz");
-        if (c.type == "ch341") warn(w, "a CH341 does not report NACK: a device that is not connected reads 0xFF (docs/EDGE_SENSORS.md R-13)");
+        const HwConnectionType* t = findHwConnectionType(c.type);
+        if (!t) {
+            std::string names;
+            for (const HwConnectionType& x : hwConnectionTypes()) names += (names.empty() ? "" : ", ") + x.name;
+            err(w, "type '" + c.type + "' is not supported (" + names + ")");
+            continue;
+        }
+        if (std::find(t->speeds.begin(), t->speeds.end(), c.speed) == t->speeds.end()) {
+            std::string list;
+            for (size_t i = 0; i < t->speeds.size(); i++)
+                list += (i == 0 ? "" : i + 1 == t->speeds.size() ? " or " : ", ") + std::to_string(t->speeds[i]);
+            err(w, "a " + t->title + " runs at " + list + " kHz");
+        }
+        if (!t->reportsNack) warn(w, "a " + t->title + " does not report NACK: a device that is not connected reads 0xFF (docs/EDGE_SENSORS.md R-13)");
     }
     std::set<std::string> sourced;
     std::map<std::string, std::map<int, std::string>> busAddr;          // connection -> real address -> device
@@ -929,6 +940,20 @@ std::vector<HwProblem> validateHardware(const Hardware& hw) {
         else used[a] = d.device;
     }
     return p;
+}
+
+const std::vector<HwConnectionType>& hwConnectionTypes() {
+    // CH341: CH341SetStream selects 20 / 100 / 400 / 750 kHz; it cannot see a NACK (R-13); the WCH driver numbers up to 4 of them.
+    static const std::vector<HwConnectionType> types = {
+        {"ch341", "CH341", {20, 100, 400, 750}, false, 3},
+    };
+    return types;
+}
+
+const HwConnectionType* findHwConnectionType(const std::string& name) {
+    for (const HwConnectionType& t : hwConnectionTypes())
+        if (t.name == name) return &t;
+    return nullptr;
 }
 
 const HwConnection* Hardware::findConnection(const std::string& n) const {
