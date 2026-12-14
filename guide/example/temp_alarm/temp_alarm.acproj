@@ -1,0 +1,12 @@
+# AssemblyCoreIDE project
+name = temp_alarm
+source = board.gen.inc
+source = main.asm
+source = peri.asm
+environment = board.gen.env.cfg
+hardware = board.achw
+scenario = temp_alarm.scn
+scenario = breakpoints.scn
+call_model = inline
+dataflow = warn
+output_dir = out

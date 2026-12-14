@@ -1,0 +1,5 @@
+; scenario for the chapter 5 example: run until both sides stop, then check what Main got
+run idle max 1000000
+expect slot.service_id == 1 :: the result is SID_TEMP
+expect scratch[0] == 0x01 && scratch[1] == 0x90 :: 25 degC / 0.0625 = 400 = 0x0190, high byte first
+expect peri.error == 0 :: the sensor answered (ACK)

@@ -1,0 +1,37 @@
+{
+ "spec":"MicroISA-v31",
+ "descriptor_byte_order":"little",
+ "domains":[
+  {"domain":"Main","tables":[
+   {"table":"MainMoveDesc_32b","offset":24,"entry_bytes":4,"count":11,"depth":64,"entries":[
+    {"index":0,"bytes":"01 00 00 70","value":1879048193,"decoded":"MOV CONST(0, 2) -> MAIN_SCRATCHPAD[0..1]","used":true,"users":[{"file":"main.asm","line":10,"pc":2}]},
+    {"index":1,"bytes":"01 02 02 70","value":1879179777,"decoded":"MOV CONST(1, 2) -> MAIN_SCRATCHPAD[2..3]","used":true,"users":[{"file":"main.asm","line":11,"pc":3}]},
+    {"index":2,"bytes":"01 04 02 70","value":1879180289,"decoded":"MOV CONST(1, 2) -> MAIN_SCRATCHPAD[4..5]","used":true,"users":[{"file":"main.asm","line":12,"pc":4}]},
+    {"index":3,"bytes":"01 06 04 70","value":1879311873,"decoded":"MOV CONST(5, 2) -> MAIN_SCRATCHPAD[6..7]","used":true,"users":[{"file":"main.asm","line":13,"pc":5}]},
+    {"index":4,"bytes":"01 00 00 03","value":50331649,"decoded":"MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA","used":true,"users":[{"file":"main.asm","line":15,"pc":6}]},
+    {"index":5,"bytes":"01 00 02 04","value":67239937,"decoded":"MOV MAIN_SCRATCHPAD[2..3] -> ALU_OPB","used":true,"users":[{"file":"main.asm","line":16,"pc":7}]},
+    {"index":6,"bytes":"01 00 00 50","value":1342177281,"decoded":"MOV ALU_OUT[0..1] -> MAIN_SCRATCHPAD[0..1]","used":true,"users":[{"file":"main.asm","line":18,"pc":9}]},
+    {"index":7,"bytes":"01 00 02 03","value":50462721,"decoded":"MOV MAIN_SCRATCHPAD[2..3] -> ALU_OPA","used":true,"users":[{"file":"main.asm","line":19,"pc":10},{"file":"main.asm","line":23,"pc":14}]},
+    {"index":8,"bytes":"01 00 04 04","value":67371009,"decoded":"MOV MAIN_SCRATCHPAD[4..5] -> ALU_OPB","used":true,"users":[{"file":"main.asm","line":20,"pc":11}]},
+    {"index":9,"bytes":"01 02 00 50","value":1342177793,"decoded":"MOV ALU_OUT[0..1] -> MAIN_SCRATCHPAD[2..3]","used":true,"users":[{"file":"main.asm","line":22,"pc":13}]},
+    {"index":10,"bytes":"01 00 06 04","value":67502081,"decoded":"MOV MAIN_SCRATCHPAD[6..7] -> ALU_OPB","used":true,"users":[{"file":"main.asm","line":24,"pc":15}]}
+   ]},
+   {"table":"MainBranchDesc_16b","offset":68,"entry_bytes":2,"count":3,"depth":64,"entries":[
+    {"index":0,"bytes":"13 14","value":5139,"decoded":"BR.COND ALU_CMP_TRUE, finish","used":true,"users":[{"file":"main.asm","line":26,"pc":17}]},
+    {"index":1,"bytes":"06 00","value":6,"decoded":"JMP loop","used":true,"users":[{"file":"main.asm","line":27,"pc":18}]},
+    {"index":2,"bytes":"15 00","value":21,"decoded":"JMP done","used":true,"users":[{"file":"main.asm","line":31,"pc":21}]}
+   ]},
+   {"table":"MainCsrOneByteDesc_16b","offset":74,"entry_bytes":2,"count":1,"depth":32,"entries":[
+    {"index":0,"bytes":"10 00","value":16,"decoded":"EXEC_CSR WRITE8 CTRL, 0x01","used":true,"users":[{"file":"main.asm","line":9,"pc":0}]}
+   ]},
+   {"table":"MainCsrMultiByteDesc_16b","offset":76,"entry_bytes":2,"count":1,"depth":32,"entries":[
+    {"index":0,"bytes":"20 04","value":1056,"decoded":"EXEC_CSR WRITE_SP RESULT, len=2, ptr=0","used":true,"users":[{"file":"main.asm","line":29,"pc":19}]}
+   ]},
+   {"table":"MainAluDesc_8b","offset":78,"entry_bytes":1,"count":2,"depth":64,"entries":[
+    {"index":0,"bytes":"00","value":0,"decoded":"ALU ADD unsigned","used":true,"users":[{"file":"main.asm","line":17,"pc":8},{"file":"main.asm","line":21,"pc":12}]},
+    {"index":1,"bytes":"40","value":64,"decoded":"ALU CMP.EQ unsigned","used":true,"users":[{"file":"main.asm","line":25,"pc":16}]}
+   ]},
+   {"table":"MAIN_CONST_POOL","offset":80,"entry_bytes":1,"count":6,"depth":256,"bytes":"00 00 01 00 05 00"}
+  ]}
+ ]
+}

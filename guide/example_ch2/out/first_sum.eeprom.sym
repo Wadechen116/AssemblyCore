@@ -1,0 +1,17 @@
+{
+ "format":"asmcore-eeprom-sym-1",
+ "main_labels":[
+  {"pc":0,"name":"start"},
+  {"pc":6,"name":"loop"},
+  {"pc":19,"name":"finish"},
+  {"pc":21,"name":"done"}
+ ],
+ "peri_labels":[],
+ "csrs":[
+  {"address":16,"name":"CTRL"},
+  {"address":288,"name":"RESULT"}
+ ],
+ "services":[],
+ "devices":[],
+ "consts":[]
+}

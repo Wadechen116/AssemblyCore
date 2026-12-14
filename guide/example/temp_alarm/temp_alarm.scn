@@ -1,0 +1,32 @@
+; temp_alarm.scn - checks the whole chain automatically: asmsim --scenario temp_alarm.scn (see the guide, chapter 3).
+; The TMP102 of board.achw reads 25 degC, 35 degC from cycle 20,000,000 and 22 degC from cycle 40,000,000 (gen temp = table ... step).
+
+; 1. Peri reads the sensor and publishes the raw register
+run until slot.valid max 2000000
+expect slot.service_id == 1 :: the result is SID_TEMP_RAW
+expect slot[0] == 0x19 && slot[1] == 0x00 :: 25 degC = 6400 = 0x1900, high byte first
+
+; 2. Main converts it, writes the CSRs and decides the alarm (TEMP_ALARM is 0xFF until then)
+run until csr[0x132] != 0xFF max 2000000
+expect csr[0x130] == 0x90 && csr[0x131] == 0x01 :: 0x1900 >> 4 = 400 = 0x0190 (400 x 0.0625 = 25.0 degC)
+expect csr[0x132] == 0 :: 400 < 480 (30 degC): no alarm
+
+; 3. the sensor jumps to 35 degC: the alarm comes on
+run until csr[0x132] == 1 max 30000000
+expect now >= 20000000 :: not before the sensor changed
+expect csr[0x130] == 0x30 && csr[0x131] == 0x02 :: 35 degC = 0x2300 >> 4 = 560 = 0x0230
+; 4. back to 22 degC: the alarm goes off again
+run until csr[0x132] == 0 max 30000000
+expect now >= 40000000 :: not before the sensor changed
+expect csr[0x130] == 0x60 && csr[0x131] == 0x01 :: 22 degC = 0x1600 >> 4 = 352 = 0x0160
+expect slot.overrun == 0 :: Main took every reading before the next one came
+expect peri.error == 0
+
+; 5. the sensor does not answer once (NACK): Peri reports the error and publishes nothing, the next round reads again
+inject in 0 nack addr=0x48 count=1
+run until peri.error max 1000000
+expect peri.error == 1 :: the NACK set the error latch
+expect slot.valid == 0 :: and nothing was published
+run until slot.valid max 1000000
+expect peri.error == 0 :: the next round cleared the latch (PERI_RESET) ...
+expect slot[0] == 0x16 && slot[1] == 0x00 :: ... and read 22 degC again

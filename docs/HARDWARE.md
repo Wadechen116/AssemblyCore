@@ -167,8 +167,8 @@ tmp102 = live bench addr=0x49
 hdc1080 = replay rec/hdc_bench.rec on_mismatch=virtual   ; 裝置 = replay 檔案 [on_mismatch=stop|virtual]；檔名有空白時加 "…"
 ```
 
-- `replay`：依序由錄製檔回答，檔案相對於 `.achw` 所在的資料夾（格式見 `docs/SIM.md` 4e）。檔案讀不到或沒有這個裝置的交易時，IDE 不會開始偵錯，並說明原因。
-- `on_mismatch`：程式送出的交易和錄製的下一筆不同時怎麼做。這裡的「錄製」對重播是錄製檔；對即時轉送是這次偵錯已經錄下的交易，倒轉或重新開始後由它回答。
+- `replay`：依序由錄製檔回答，檔案相對於 `.achw` 所在的資料夾（格式見 `docs/SIM.md` 4e）。檔案讀不到或沒有這個裝置的交易時，IDE 不會開始除錯，並說明原因。
+- `on_mismatch`：程式送出的交易和錄製的下一筆不同時怎麼做。這裡的「錄製」對重播是錄製檔；對即時轉送是這次除錯已經錄下的交易，倒轉或重新開始後由它回答。
   - `stop`（預設）：停止並報錯。
   - `virtual`：改用裝置原本的模型，從它的初始狀態開始。
   - `live`：只能用在即時轉送；丟掉錄製剩下的部分，改由真實 sensor 回答。
@@ -186,6 +186,7 @@ asmhw gen    board.achw [-o PREFIX]     產生定義檔與環境檔（檔名依 
 asmhw check  board.achw                 驗證；並用真的組譯器與模擬器檢查產生的檔案
 asmhw import --inc defs.inc [--env env.cfg] -o board.achw     由既有檔案建立描述（不遺失任何內容）
 ```
+輸出檔的資料夾不存在時會自動建立；仍寫不出時在 stderr 指出檔案與原因（`asmhw: cannot write FILE: 原因`）。
 結束碼：0 正常、1 描述有錯誤、2 用法／讀寫錯誤。可放進建置腳本；`sample/check_samples.py` 就用它確認「專案裡的產生檔就是現在描述會產生的」。
 
 ## 驗證規則（白話）

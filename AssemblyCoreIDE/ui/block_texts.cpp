@@ -169,6 +169,8 @@ const char* const* blockTextsForTranslation(int& count) {
         QT_TRANSLATE_NOOP("SimParamGroup", "Data path"),
         QT_TRANSLATE_NOOP("SimParamGroup", "Result slot"),
         QT_TRANSLATE_NOOP("SimParamGroup", "Status flags"),
+        QT_TRANSLATE_NOOP("SimParamGroup", "Simulator pace"),
+        QT_TRANSLATE_NOOP("SimParamGroup", "Program store"),
     };
     count = (int)(sizeof(texts) / sizeof(texts[0]));
     return texts;

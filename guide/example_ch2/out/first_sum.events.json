@@ -1,0 +1,8 @@
+{
+ "spec":"MicroISA-v31",
+ "vectors":[
+ ],
+ "timing":[
+ ],
+ "note":"Event vector sources, numbering, priority and loading are defined by the target profile; this lists the vectors the program declares with .vector. A null value means: no upper bound can be shown (do not claim a response time)."
+}

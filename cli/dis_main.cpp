@@ -11,6 +11,7 @@
 #include "asmcore/disasm.h"
 #include "asmcore/eeprom.h"
 #include "asmcore/sram.h"
+#include "out_file.h"
 
 using namespace asmcore;
 
@@ -125,7 +126,7 @@ int main(int argc, char** argv) {
         EepromDisasmCheck c;
         if (!checkEepromDisassembly(eep, emap, pf, haveSyms ? &syms : nullptr, annotate, c, err)) { std::fprintf(stderr, "asmdis: %s\n", err.c_str()); return 2; }
         const std::string text = "; disassembled from " + eepromPath + (haveSyms ? ", names from " + eepromSymPath : std::string(" (no symbol file: L_xxxx labels)")) + "\n" + c.source;
-        if (!outPath.empty()) { std::ofstream o(outPath, std::ios::binary); o << text; if (!o) { std::fprintf(stderr, "asmdis: cannot write %s\n", outPath.c_str()); return 2; } }
+        if (!outPath.empty()) { if (!asmcli::writeOutText("asmdis", outPath, text)) return 2; }      // (a missing folder is made; the reason is printed)
         else std::fputs(text.c_str(), stdout);
         const int shift = (int)std::count(text.begin(), text.end() - (long)c.source.size(), '\n');             // (the "disassembled from" line in front)
         for (const DisasmIssue& i : c.decodeIssues) {
@@ -233,9 +234,7 @@ int main(int argc, char** argv) {
     std::string text = r.source(annotate);
     if (outPath.empty()) std::fputs(text.c_str(), stdout);
     else {
-        std::ofstream out(outPath, std::ios::binary);
-        out << text;
-        if (!out) { std::fprintf(stderr, "asmdis: cannot write %s\n", outPath.c_str()); return 2; }
+        if (!asmcli::writeOutText("asmdis", outPath, text)) return 2;            // (a missing folder is made; the reason is printed)
     }
     int status = r.ok ? 0 : 1;
     if (check) {

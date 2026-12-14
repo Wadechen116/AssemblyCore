@@ -1,0 +1,39 @@
+{
+ "spec":"MicroISA-v31",
+ "profile":"planning-default",
+ "sequence":["hold the Main and Peri sequencers in reset / halt (the program SRAM holds nothing valid after power-on)","write every 32-bit word of the table 'sram_writes' to the ONE shared SRAM (no byte write enables)","load MainImageLayout and PeriImageLayout into their independent sideband latches ('sideband_writes')","assert image_valid for each loaded image, lock the shared SRAM write path, clear the runtime state of both Frontends","release the Main and Peri sequencers: both start at logical PC 0"],
+ "pad_byte":0,
+ "sram_writes":[
+  {"domain":"Main","word":0,"word_hex":"0x0000","data":"0x81800100"},
+  {"domain":"Main","word":1,"word_hex":"0x0001","data":"0x85848382"},
+  {"domain":"Main","word":2,"word_hex":"0x0002","data":"0x888786C0"},
+  {"domain":"Main","word":3,"word_hex":"0x0003","data":"0x8A8789C0"},
+  {"domain":"Main","word":4,"word_hex":"0x0004","data":"0x204140C1"},
+  {"domain":"Main","word":5,"word_hex":"0x0005","data":"0x00004220"},
+  {"domain":"Main","word":6,"word_hex":"0x0006","data":"0x70000001"},
+  {"domain":"Main","word":7,"word_hex":"0x0007","data":"0x70020201"},
+  {"domain":"Main","word":8,"word_hex":"0x0008","data":"0x70020401"},
+  {"domain":"Main","word":9,"word_hex":"0x0009","data":"0x70040601"},
+  {"domain":"Main","word":10,"word_hex":"0x000A","data":"0x03000001"},
+  {"domain":"Main","word":11,"word_hex":"0x000B","data":"0x04020001"},
+  {"domain":"Main","word":12,"word_hex":"0x000C","data":"0x50000001"},
+  {"domain":"Main","word":13,"word_hex":"0x000D","data":"0x03020001"},
+  {"domain":"Main","word":14,"word_hex":"0x000E","data":"0x04040001"},
+  {"domain":"Main","word":15,"word_hex":"0x000F","data":"0x50000201"},
+  {"domain":"Main","word":16,"word_hex":"0x0010","data":"0x04060001"},
+  {"domain":"Main","word":17,"word_hex":"0x0011","data":"0x00061413"},
+  {"domain":"Main","word":18,"word_hex":"0x0012","data":"0x00100015"},
+  {"domain":"Main","word":19,"word_hex":"0x0013","data":"0x40000420"},
+  {"domain":"Main","word":20,"word_hex":"0x0014","data":"0x00010000"},
+  {"domain":"Main","word":21,"word_hex":"0x0015","data":"0x00000005"}
+ ],
+ "sideband_writes":[
+  {"domain":"Main","field":"main_move_desc_offset","value":24,"bits":16},
+  {"domain":"Main","field":"main_branch_desc_offset","value":68,"bits":16},
+  {"domain":"Main","field":"main_csr_onebyte_desc_offset","value":74,"bits":16},
+  {"domain":"Main","field":"main_csr_multibyte_desc_offset","value":76,"bits":16},
+  {"domain":"Main","field":"main_alu_desc_offset","value":78,"bits":16},
+  {"domain":"Main","field":"main_const_pool_offset","value":80,"bits":16}
+ ],
+ "notes":["Only the DATA is fixed here. The order and protocol of the sideband loads, the write ports and the lock/valid handshake are defined by the target profile / boot interface contract.","The external ROM container (how the images and sideband fields are stored and checked) is boot / product integration, not part of the ISA; no header is invented here."]
+}

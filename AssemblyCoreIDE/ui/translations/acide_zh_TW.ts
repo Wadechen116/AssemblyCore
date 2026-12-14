@@ -64,7 +64,7 @@
     </message>
     <message>
         <source>Debug to here</source>
-        <translation>偵錯到這裡</translation>
+        <translation>除錯到這裡</translation>
     </message>
     <message>
         <source>Starts the simulator from cycle 0 at full speed and stops it at the cycle of the finding, so that you can look at the state</source>
@@ -72,7 +72,7 @@
     </message>
     <message>
         <source>Start debugging first (F5), then use this</source>
-        <translation>請先開始偵錯 (F5)，再使用這個功能</translation>
+        <translation>請先開始除錯 (F5)，再使用這個功能</translation>
     </message>
     <message>
         <source>Could not mend in the blocks: </source>
@@ -1976,7 +1976,7 @@ The sources changed since this build: build the program again to write what they
     </message>
     <message>
         <source>While debugging, the time line shows the history of the running simulator (the last instructions of both sequencers). Double click on it: wind the simulator back to that cycle.</source>
-        <translation>偵錯時，時間軸顯示正在執行的模擬器的歷史（兩個序列器最近的指令）。在上面雙擊：把模擬器倒回到那個週期。</translation>
+        <translation>除錯時，時間軸顯示正在執行的模擬器的歷史（兩個序列器最近的指令）。在上面雙擊：把模擬器倒回到那個週期。</translation>
     </message>
     <message>
         <source>follow</source>
@@ -2200,11 +2200,11 @@ Double click on the time line: wind the simulator back to that cycle (what is la
     <name>IsaTopView</name>
     <message>
         <source>Start debugging (F5) to see the diagram live: the values below are what the simulator holds.</source>
-        <translation>開始偵錯 (F5) 才能即時看到這張圖：下面的數值是模擬器目前持有的內容。</translation>
+        <translation>開始除錯 (F5) 才能即時看到這張圖：下面的數值是模擬器目前持有的內容。</translation>
     </message>
     <message>
         <source>Start debugging to see where the %1 decoder is</source>
-        <translation>請先開始偵錯，才看得到 %1 decoder 在哪一行</translation>
+        <translation>請先開始除錯，才看得到 %1 decoder 在哪一行</translation>
     </message>
     <message>
         <source>ISA Top</source>
@@ -3859,6 +3859,14 @@ Use this value?</source>
         <source>Status flags</source>
         <translation>狀態旗標</translation>
     </message>
+    <message>
+        <source>Simulator pace</source>
+        <translation>模擬器速度</translation>
+    </message>
+    <message>
+        <source>Program store</source>
+        <translation>程式儲存</translation>
+    </message>
 </context>
 <context>
     <name>SimParamMeasure</name>
@@ -4945,7 +4953,7 @@ Use this value?</source>
     </message>
     <message>
         <source>What the blocks show while the simulator runs or is stopped</source>
-        <translation>模擬器執行或停住時，積木上顯示什麼（只在偵錯期間；按停止就回到靜止）</translation>
+        <translation>模擬器執行或停住時，積木上顯示什麼（只在除錯期間；按停止就回到靜止）</translation>
     </message>
     <message>
         <source>Values: what each block just did</source>
@@ -6815,11 +6823,11 @@ An IDE for the Sensor Micro-Sequencer ISA, built on the AssemblyCore assembler.<
     </message>
     <message>
         <source>Debug: running (%1 cycles/s)</source>
-        <translation>偵錯：執行中（每秒 %1 週期）</translation>
+        <translation>除錯：執行中（每秒 %1 週期）</translation>
     </message>
     <message>
         <source>Debug: running (full speed)</source>
-        <translation>偵錯：執行中（全速）</translation>
+        <translation>除錯：執行中（全速）</translation>
     </message>
     <message>
         <source>, cycle %1</source>
@@ -7151,7 +7159,7 @@ An IDE for the Sensor Micro-Sequencer ISA, built on the AssemblyCore assembler.<
     </message>
     <message>
         <source>Going back: the real sensors&apos; transactions up to now are answered from this session&apos;s recording (%1 recorded); the sensors are read again only past its end</source>
-        <translation>倒轉：真實 sensor 到目前為止的交易，由這次偵錯的錄製回答（已錄 %1 筆）；跑過錄製的最後一筆後才會再讀寫 sensor</translation>
+        <translation>倒轉：真實 sensor 到目前為止的交易，由這次除錯的錄製回答（已錄 %1 筆）；跑過錄製的最後一筆後才會再讀寫 sensor</translation>
     </message>
     <message>
         <source>Recover unsaved changes</source>

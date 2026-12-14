@@ -1,0 +1,17 @@
+; AssemblyCore hardware description. Edited with the Hardware Designer (or by hand); `asmhw` generates the .inc and the environment file from it.
+
+[hardware]
+name = board
+
+[device temp]
+addr = 0x48
+index = 0
+symbol = DEV_TEMP
+kind = virtual
+field value = 0x00 s16be scale=0.0625 unit=degC
+gen value = fixed value=25
+
+[service SID_TEMP]
+id = 1
+len = 2
+wire = big

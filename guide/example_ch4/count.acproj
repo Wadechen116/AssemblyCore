@@ -1,0 +1,8 @@
+# AssemblyCoreIDE project (guide chapter 4 example)
+name = count
+source = count.generated.asm
+blocks = count.acblk
+scenario = count.scn
+call_model = inline
+dataflow = warn
+output_dir = out

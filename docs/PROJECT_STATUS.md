@@ -55,10 +55,10 @@ AssemblyCore 是 Sensor Micro-Sequencer ISA v1.6 r10（規格 v31）的組譯器
 | — | 「模擬器」分頁：參數與執行並排 | `c350052` |
 | — | 即時執行（直到中斷點或暫停），由 `sim.speed` 調速；參數運行中立即生效 | `40cbfe8` |
 | — | 範例 `14_main_peri_sim`（Main＋Peri 同跑，附參數檔） | `1f9d3c6` |
-| — | 速度控制：偵錯工具列下拉選單、`Ctrl+Alt+↑/↓` 加減速 | `9d6dc5c` |
+| — | 速度控制：除錯工具列下拉選單、`Ctrl+Alt+↑/↓` 加減速 | `9d6dc5c` |
 | S4 | ISA Top 架構圖（資料驅動、即時、連接線加粗） | `33c5fd4`、`7c1fe4a` |
 | S5 | 雙游標（Main／Peri 各一個，各有自己的單步：`Ctrl+F11`、`Ctrl+Shift+F11`） | `8fc6805` |
-| S3 | 軌跡環形緩衝：時間軸是偵錯的即時歷史，可倒回 | `463e11f` |
+| S3 | 軌跡環形緩衝：時間軸是除錯的即時歷史，可倒回 | `463e11f` |
 | S6 | 時間軸連結：把相關的事件連起來，可查詢「為什麼」 | `511dd79` |
 | S7 | 搶資源建模（見 2.2） | `b69523f`、`799ba30` |
 
@@ -83,11 +83,11 @@ AssemblyCore 是 Sensor Micro-Sequencer ISA v1.6 r10（規格 v31）的組譯器
 
 ### 2.4 積木編輯器
 
-M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與驗收）、B2（硬體描述抽屜）、B4 第一批（if／while／wait until、變數與運算式、級聯積木）。偵錯時積木上顯示執行狀態（值、閃爍與流向、熱度與次數），按停止後回復靜止。
+M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與驗收）、B2（硬體描述抽屜）、B4 第一批（if／while／wait until、變數與運算式、級聯積木）。除錯時積木上顯示執行狀態（值、閃爍與流向、熱度與次數），按停止後回復靜止。
 
 ### 2.5 工具（md2pdf）
 
-`AssemblyCoreIDE/tools/md2pdf.cpp`：只用 Qt 把 Markdown 轉成 A4 PDF（支援中文與表格）。用法 `md2pdf INPUT.md OUTPUT.pdf [--title 標題] [--font-size 點數]`。2026-11-23 起：支援圖片（`![說明](檔.svg)`，路徑相對於 Markdown；SVG 以 1800 像素寬讀入，約 260 dpi，圖寬等於版面寬）；**表格不被頁面切開**（放不下就整張移到下一頁，上方以冒號結尾的引言或標題跟著走；超過一頁長的表格除外）；標題不會單獨留在頁尾；短的程式碼區塊不被切開；`--font-size` 設定內文字級（預設 10，印出來約 7 pt；14.5 約 10 pt）。結尾會報告加了幾個分頁、還有幾張表格被切開。MSVC 上需要專案已有的 `ui/msvc_stdext_compat.h`（已加進 CMake）。
+`AssemblyCoreIDE/tools/md2pdf.cpp`：只用 Qt 把 Markdown 轉成 A4 PDF（支援中文與表格）。用法 `md2pdf INPUT.md OUTPUT.pdf [--title 標題] [--font-size 點數] [--chapter-pages] [--no-header] [--no-outline]`。支援圖片（`![說明](檔)`，路徑相對於 Markdown；SVG 以 1800 像素寬讀入、圖寬等於版面寬；點陣圖一個像素對一個輸出像素（144 dpi），比版面寬才縮小、絕不放大），圖下方置中印出說明文字（alt），圖與說明不分頁；標題不會單獨留在頁尾；短的程式碼區塊不被切開；`--font-size` 設定內文字級（預設 10，印出來約 7 pt；14.5 約 10 pt）。2026-12-14 起：**頁首**（標題，右邊是該頁所在的 # 章）與**頁尾頁碼**（「12 / 102」，第 1 頁不印；`--no-header` 關掉，版面同舊版）；**PDF 書籤**（# 與 ## 標題；Qt 6.5 的 QPdfWriter 沒有這個 API，md2pdf 寫完 PDF 後以「增量更新」附加 /Outlines 物件與新的 catalog）；連到標題的連結（`[文字](#錨點)`，錨點與 GitHub 相同）在 PDF 裡可點、跳到該頁；**目錄**（每項只有一個連到標題的連結的清單）自動補上靠右的頁碼與點線（`--no-outline` 關掉書籤與連結）；程式碼區塊有淺灰底色與邊框（相鄰兩個區塊是兩個框，指令與輸出分得開），長行任意處折行、續行縮排並加小箭頭，`$ ` 開頭的指令行為藍色；一般文字與表格裡的長字、長路徑也會折行，不會超出右邊界；段落或清單項目裡以「→」開頭的行照原樣換行；表格的標題列在每一頁重複；放不下的表格只有在該頁剩不到 40% 時才整張移到下一頁（上方以冒號結尾的引言或標題跟著走），否則就地分頁；修正 Qt 在部分表格第一格前多插一個空行（標題列「碼」「選項」偏低）與清單內程式碼區塊後的段落被當成程式碼（不折行）的問題；`--chapter-pages`：每個 # 標題（第一個除外）從新的一頁開始（操作手冊用）。結尾會報告頁數、加了幾個分頁、幾張表格分頁、書籤與連結數。MSVC 上需要專案已有的 `ui/msvc_stdext_compat.h`（已加進 CMake）。
 
 ### 2.6 計時器、Status Flag 與長時間執行（2026-11-04，`2bb63fa`、`f0ee607`）
 
@@ -221,14 +221,14 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 使用者回報的三個問題，都在模擬器頁面的 ISA Top 架構圖：
 
 * **最上面那條 EXEC_CSR 連接線的名稱被標題列遮住**：那條線離圖的上緣只有 8 個單位，名稱寫在線的上方，落在畫布之外。畫布上方現在留 16 個單位（`isa_top_view.cpp` 的 `kTopRoom`；繪圖、點擊判定、`boxRect`、畫布大小與「符合視窗」都算進去）。換別的配置檔（`isatop.layout`）也適用。
-* **「開始偵錯 (F5) 才能即時看到這張圖…」這行字和同一條線疊在一起**：它原本直接寫在圖上，現在是標題列裡的一個標籤（`isaTopHint`），偵錯開始後隱藏；頁面窄時它被截短，不會把按鈕擠出去。
+* **「開始除錯 (F5) 才能即時看到這張圖…」這行字和同一條線疊在一起**：它原本直接寫在圖上，現在是標題列裡的一個標籤（`isaTopHint`），除錯開始後隱藏；頁面窄時它被截短，不會把按鈕擠出去。
 * **時間軸開關**：標題列新增可切換的「時間軸」按鈕（`isaTopTimeline`），關掉時下方整塊（執行控制、勾選列、週期滑動顯示區、定序器列表）隱藏，架構圖用掉整頁；設定存在 `simulator.timeline`。
 
 測試：`theSimulatorPageHoldsTheParametersAndTheExecutionTogether` 增加這三項的檢查（Linux offscreen）；Windows 上的實際畫面未以測試執行。
 
 **時間軸重新顯示時會卡一下**（使用者回報，同日）：在 Linux 上量測，切換本身只要幾毫秒，時間花在時間軸的重畫——十萬週期的執行縮到一個畫面寬時有幾萬道指令，每一道（以及基準列的每一道、每一個標記）都各畫一次，即使它們落在同一個像素。一塊 1756×134 的區域重畫一次 29 ms，而顯示時會畫兩次。
 現在每個像素只畫一道指令、每種標記一個（被選取或游標所在的那一道一定畫）；基準列也只從畫面內的第一道開始。重畫 29 ms → 5 ms，重新顯示 70–88 ms → 約 22 ms（Linux offscreen）。平常的重畫（游標移動、拖曳、即時更新）同樣受惠。
-另外，時間軸隱藏期間不再跟著偵錯更新（每次更新要統計整段歷史），重新顯示時補讀一次。
+另外，時間軸隱藏期間不再跟著除錯更新（每次更新要統計整段歷史），重新顯示時補讀一次。
 測試 `aLongRunIsDrawnOnePerPixel`：十萬週期的執行畫出來的指令數不超過寬度的兩倍。**這個卡頓沒有在 Windows 上重現與量測**（依規定不從 WSL 執行 Windows 介面），修正是依 Linux 上量到的成本做的，要請使用者在實機上確認。
 
 ### 2.21 積木：每一個選單都查過，修正四個問題（2026-11-23）
@@ -347,7 +347,7 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 錄製檔 `.rec`（文字，一行一筆交易）；core 的重播裝置（`SimConfig::replays`，讀到第幾筆存在模擬器狀態裡），交易對不上時可設定，預設停止（`StopReason::ReplayMismatch`）。細節見 `docs/SIM.md` 4e。
 * asmsim：`--record`、`--replay DEV=FILE`、`--replay-mismatch`，對不上時結束碼 3；順便修正停止原因名稱表缺 3 個名稱的問題（遇到取消、時間到、連線失敗會讀到表外）。
 * `.achw`：`裝置 = replay 檔案 [on_mismatch=stop|virtual]`；live 可加 `on_mismatch=stop|virtual|live`（`docs/HARDWARE.md`）。
-* IDE：即時轉送時真實 sensor 的回答存進這次偵錯的錄製，每次停下寫到輸出資料夾的 `.rec`（本機設定 `live.record`，預設開）。倒轉、重新開始時已發生的交易由錄製回答，不再送給 sensor，原本的確認視窗改成輸出面板的一行說明。硬體設計器新增「重播」來源、「對不上時」欄、「錄製」勾選；ISA Top 重播卡片是紫色。
+* IDE：即時轉送時真實 sensor 的回答存進這次除錯的錄製，每次停下寫到輸出資料夾的 `.rec`（本機設定 `live.record`，預設開）。倒轉、重新開始時已發生的交易由錄製回答，不再送給 sensor，原本的確認視窗改成輸出面板的一行說明。硬體設計器新增「重播」來源、「對不上時」欄、「錄製」勾選；ISA Top 重播卡片是紫色。
 * 範例 25 `25_replay_mpu6050`（錄製檔是 asmsim 從虛擬模組錄的範例資料，陀螺儀數值手改，已在檔頭與 README 註明）；`check_samples.py` 會讀 `[datasource]` 的 replay。
 * 測試：模擬器測試新增 1 組（總共 402 項）、services 新增（總共 603 項）、UI 測試新增 `aReplayedDeviceAnswersFromItsRecording` 並擴充 `theLiveRelayTalksToARealSensor`；新增 20 段繁中翻譯。
 * 尚未做：從 CSV 讀資料；實機錄製要等 CH341 實測。
@@ -389,6 +389,14 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 測試：services 新增 16 項（加入、移除、排序、改名、找 `.include`、檔案系統改名）；UI 測試 `theProjectTreeEditsTheProject`。新增 50 段繁中翻譯。
 * 尚未確認：實際用滑鼠拖曳（測試直接呼叫拖放的處理函式，Qt 的拖放事件在 offscreen 測試送不到）。
 
+### 2.42 操作手冊 Guide_Manual（2026-12-14）
+
+* `Guide_Manual.md`／`Guide_Manual.pdf`（repo 根目錄）：繁體中文的 step by step 操作手冊，第 0～11 章與附錄：安裝、畫面導覽、第一個專案（手敲代碼）、完整專案從無到有（Peri 讀 I2C 溫度感測器 → Main 換算 → CSR，含硬體設計器、虛擬 TMP102、雙核除錯、EEPROM 燒錄檔）、積木拼接、虛擬 I2C Edge 裝置（建立方法、檔案格式、數值產生器、錯誤注入）、真實 I2C（CH341、錄製與重播；實機步驟標【未實機驗證】）、模擬器分頁與 ISA Top（所有參數）、進階功能、範例導覽、命令列工具、疑難排解、名詞解釋。
+* 來源在 `guide/chapters/*.md`，由 `guide/build_manual.py` 產生手冊與 PDF（`--pdf <md2pdf>`）；不要直接改 `Guide_Manual.md`。手冊用到的範例在 `guide/example*/`，截圖在 `guide/figures/`（由重播測試產生）。
+* 「照著做就會得到一樣的結果」由自動測試保證：`acide_guide_a`（第 0～3 章）、`acide_guide_b`（第 4、5、7、8 章）照手冊順序 offscreen 操作真正的 IDE 並逐步比對畫面、數值與檔案（`ACIDE_GUIDE_FIGURES=<資料夾>` 時同時寫出截圖）；`manual_commands`（`guide/check_guide.py`）重跑手冊裡所有指令範例並比對輸出；`manual_example`（`guide/check_example.py`）建置第 3 章專案、跑情境腳本並確認手冊裡的檔案與 `guide/example` 相同；`manual_sync` 確認手冊是各章產生的最新版。另請一個未參與撰寫的 agent 只看手冊照做一遍，依其意見修正。
+* 同時修正：情境腳本停止原因名稱表太短（`scenario.cpp` 讀到陣列外，`replay_mismatch` 等 4 種印成亂碼；新增 `scenarioStopName()` 與測試）；`asmc` 等工具自動建立輸出資料夾，寫入失敗時印出檔名與原因、不再印出沒寫成的「->」；腳本的 `--bin-dir` 接受相對路徑；沒開專案時切換語言，重建的視窗也顯示歡迎頁；翻譯統一為「除錯」並補上「模擬器速度」「程式儲存」兩個參數群組；`md2pdf` 支援程式碼換行與底色、頁首頁尾與頁碼、PDF 書籤與可點的目錄、每章新頁、圖說、長表格重複表頭（`--chapter-pages`、`--no-header`、`--no-outline`）；環境變數 `ACIDE_HOME` 指定安裝根目錄（IDE 先在那裡找 `sample/`、`docs/`、`lib/sensors`，給 repo 以外的建置資料夾與測試用）；RPM 與發佈資料夾附上 `guide/`、手冊與 `lib/sensors`；`docs/BLOCKS_EDITOR.md`、`sample/22` README 與程式不一致處。
+* 未驗證：手冊的 CH341 實機步驟、Rocky 8.10 真實桌面、沒裝 VC++ 執行階段的 Windows。
+
 ### 2.41 Rocky Linux 8 套件（RPM，2026-12-14）
 
 * `packaging/rocky8/`：在 WSL 的 `Rocky8Build`（Rocky 8.10、gcc-toolset-12）從原始碼編譯，產生單一 RPM `dist/rocky8/assemblycore-ide-<版本>.el8.x86_64.rpm`（約 21 MB），內含 IDE、5 個命令列工具、範例、文件，以及 Qt 6.5.3 執行環境（官方 linux 版，最高只需 glibc 2.28）、`libxcb-cursor`（EPEL 8，驗過簽章）與 xcb-util 函式庫。目標是 OSD 工具那台 Rocky 8.10（離線、使用者沒有管理權限，由同事安裝）。說明在 `packaging/rocky8/README.md`。
@@ -417,7 +425,7 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
   - 名稱與位置：預設位置是最近一個專案所在資料夾的上一層；沒有最近專案時留空、請使用者選，不會預設到系統磁碟。
   - 摘要：列出會寫入的所有檔案；按「建立」才寫入，完成後自動開啟專案。目標資料夾已存在且不是空的就拒絕，錯誤顯示在頁面上。
 * 3 個範本都能組譯且零警告。從範例建立時複製整個範例資料夾，不含建置輸出（`out*`）、`.bak` 與 `.acide`；範例的 `include_dir = ../common` 會把 `sample/common` 一起複製進新專案並改成 `include_dir = common`，副本在任何位置都能獨立建置（測試：範例 01 複製到暫存資料夾後實際組譯成功）。原範例不會被修改。
-* 歡迎頁（分頁）：新增／開啟專案、最近的專案、範例專案（按兩下＝從範例建立）、文件連結、「啟動時顯示這一頁」。啟動時沒有開專案就顯示，關閉專案後也會顯示（設定 `welcome.show`）。
+* 歡迎頁（分頁）：新增／開啟專案、最近的專案、範例專案（按兩下＝從範例建立）、文件連結、「啟動時顯示這一頁」。啟動時沒有開專案就顯示，關閉專案後、以及沒有開專案時切換介面語言（重建視窗）後也會顯示（設定 `welcome.show`；重建後顯示是 2026-12-14 的修正，`AppShell::setLanguage`，UI 測試 `theRebuiltWindowShowsTheWelcomePageWithoutAProject`）。
 * 「說明」選單：歡迎頁、指令速查（F1；由組譯器的語言表產生，滑鼠提示與編輯器的懸停說明相同）、快捷鍵表（由選單實際的快捷鍵產生）、規格 v24／v31 差異、從 v24 升級、文件資料夾。
 * IDE 從執行檔旁邊（dist）或原始碼目錄（開發時）找 `sample/` 與 `docs/`。
 * 修正：關閉專案或分頁時，原本假設每個分頁都是編輯器，非文件分頁（歡迎頁）會造成當機；從歡迎頁開專案時延後刪除歡迎頁，避免在它自己的按鈕處理中被刪除。
@@ -558,6 +566,8 @@ QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH=$HOME/Qt/6.5.3/gcc_64/lib:$HOME/sysroo
 ```
 
 Windows 建置在 `/mnt/d/WSL/acbuild_msvc`（`build.bat`、`uitest.bat`），警告檢查：`iconv -f cp950 -t utf-8 -c build.log | grep -c "warning C"`。
+
+操作手冊：改 `guide/chapters/*.md` 後執行 `python3 guide/build_manual.py --pdf build/AssemblyCoreIDE/md2pdf`（offscreen）；截圖用 `ACIDE_GUIDE_FIGURES=guide/figures` 跑 `acide_guide_a`、`acide_guide_b`。
 
 Rocky Linux 8 的 RPM：見 `packaging/rocky8/README.md`（在 `Rocky8Build` 執行 `packaging/rocky8/build_rpm.sh <Qt 資料夾> <xcb-util-cursor RPM>`）。
 

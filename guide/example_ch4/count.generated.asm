@@ -1,0 +1,35 @@
+.main
+.csr AE_CTRL = 0x010
+start:
+    MOV CONST(0, 2) -> MAIN_SCRATCHPAD[0..1]
+    MOV CONST(0, 2) -> MAIN_SCRATCHPAD[26..27]
+    MOV CONST(1, 2) -> MAIN_SCRATCHPAD[28..29]
+    MOV CONST(4, 2) -> MAIN_SCRATCHPAD[30..31]
+loop_b5:
+    MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA
+    MOV CONST(3, 2) -> MAIN_SCRATCHPAD[2..3]
+    MOV MAIN_SCRATCHPAD[2..3] -> ALU_OPB
+    ALU ADD unsigned
+    MOV ALU_OUT[0..1] -> MAIN_SCRATCHPAD[0..1]
+    MOV MAIN_SCRATCHPAD[26..27] -> ALU_OPA
+    MOV MAIN_SCRATCHPAD[28..29] -> ALU_OPB
+    ALU ADD unsigned
+    MOV ALU_OUT[0..1] -> MAIN_SCRATCHPAD[26..27]
+    MOV MAIN_SCRATCHPAD[26..27] -> ALU_OPA
+    MOV MAIN_SCRATCHPAD[30..31] -> ALU_OPB
+    ALU CMP.EQ unsigned
+    BR.COND ALU_CMP_TRUE, loop_b5_end
+    JMP loop_b5
+loop_b5_end:
+    MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA
+    MOV CONST(12, 2) -> MAIN_SCRATCHPAD[2..3]
+    MOV MAIN_SCRATCHPAD[2..3] -> ALU_OPB
+    ALU CMP.EQ unsigned
+    BR.COND ALU_CMP_TRUE, if_b8_then
+    EXEC_CSR WRITE8 AE_CTRL, 0x02    ; anything else: error
+    JMP if_b8_end
+if_b8_then:
+    EXEC_CSR WRITE8 AE_CTRL, 0x01    ; total is 12: OK
+if_b8_end:
+done:
+    JMP done

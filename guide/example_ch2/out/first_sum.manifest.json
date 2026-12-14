@@ -1,0 +1,13 @@
+{
+ "spec":"MicroISA-v31",
+ "tool":"asmcore",
+ "hash":"fnv1a64 (an integrity check, not a security hash)",
+ "profile":{"id":"planning-default","hash":"90E9BDBE7050FDF8","unconfirmed":["pc_width","same_region","placement","eeprom","layout","descriptor_endian","device_map","alu","events","latency"],"note":"groups listed in unconfirmed are planning values nobody has confirmed against the hardware: images, timing and WCET are planning-only"},
+ "call_model":"inline",
+ "sources":[
+  {"name":"main.asm","bytes":1337,"hash":"81D434D3EF897070"}
+ ],
+ "images":[
+  {"domain":"Main","logical_bytes":86,"hash":"8A8937C12003568B","layout_hash":"B63F1A67260EFD54"}
+ ]
+}

@@ -1,0 +1,7 @@
+{
+ "spec":"MicroISA-v31",
+ "drop_policy":"keep_old_drop_new",
+ "services":[
+ ],
+ "note":"service_id is the logical payload contract of the ResultSlot (1..15); dev_sel is the physical endpoint. The slot has no payload length or result type: the Main handler must know both from this contract."
+}

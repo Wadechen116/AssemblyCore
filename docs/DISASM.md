@@ -13,6 +13,8 @@ asmdis --main --check imu.main.bin                 # 印出組合語言，並檢
 asmdis --peri --annotate --labels names.txt -o peri.asm imu.peri.bin
 ```
 
+`-o FILE` 的資料夾不存在時會自動建立；仍寫不出時在 stderr 指出檔案與原因（`asmdis: cannot write FILE: 原因`），結束碼 2。
+
 | 選項 | 說明 |
 |---|---|
 | `--main` / `--peri` | 映像檔屬於哪個 domain（必要；映像檔本身不帶這個資訊） |

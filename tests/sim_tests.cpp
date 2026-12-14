@@ -1493,6 +1493,21 @@ static void t_scenario() {
     Simulator sim2(r, cfg);
     ScenarioResult bad = runScenario(sim2, "run 10\nexpect now == 99 :: wrong on purpose\nbogus command\n");
     check(!bad.pass && bad.failures == 2, "failing checks and unknown commands are reported", std::to_string(bad.failures));
+    {   // every stop reason has its own scenario name (the table once ended at "condition": later reasons printed garbage)
+        const char* want[] = {"none", "cycle_limit", "instr_limit", "breakpoint", "watchpoint", "fault", "idle", "condition",
+                              "cancelled", "time_limit", "device_link", "replay_mismatch"};
+        bool ok = true;
+        std::string got;
+        for (int i = 0; i <= (int)StopReason::ReplayMismatch; ++i) {
+            const char* n = scenarioStopName((StopReason)i);
+            got += std::string(n) + " ";
+            ok = ok && std::string(n) == want[i];
+        }
+        check(ok, "every stop reason has its scenario name, up to replay_mismatch", got);
+        Simulator sim4(r, cfg);
+        ScenarioResult st = runScenario(sim4, "run 10\nexpect_stop cycle_limit\n");
+        check(st.pass && st.checks == 1, "expect_stop takes the scenario name", std::to_string(st.failures));
+    }
 }
 
 // ---- hardware parameters (sim_params.h): the catalog, the values, and what each one does to the running simulator -----------------------------

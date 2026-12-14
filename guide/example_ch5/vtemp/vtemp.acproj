@@ -1,0 +1,10 @@
+# AssemblyCoreIDE project
+name = vtemp
+source = board.gen.inc
+source = read_temp.asm
+environment = board.gen.env.cfg
+hardware = board.achw
+scenario = read_temp.scn
+call_model = inline
+dataflow = warn
+output_dir = out

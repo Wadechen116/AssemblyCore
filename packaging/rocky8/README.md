@@ -14,6 +14,8 @@
 | `/usr/lib64/assemblycore-ide/lib/` | Qt 6.5.3（Core、Gui、Widgets、DBus、OpenGL、XcbQpa）、ICU 56、`libxcb-cursor`（EPEL 8）、xcb-util 系列與 `libxkbcommon-x11`（取自 Rocky 8 套件） |
 | `/usr/lib64/assemblycore-ide/plugins/` | Qt 外掛：platforms（xcb、offscreen、minimal）、xcbglintegrations、imageformats、platforminputcontexts |
 | `/usr/lib64/assemblycore-ide/sample/`、`docs/` | 範例專案與文件（IDE 的歡迎頁、新專案精靈、說明選單會在這裡找到） |
+| `/usr/lib64/assemblycore-ide/guide/`、`Guide_Manual.md`、`Guide_Manual.pdf` | 操作手冊與手冊步驟用到的範例檔 |
+| `/usr/lib64/assemblycore-ide/lib/sensors/` | 硬體設計器可匯入的 sensor 範例定義（TMP102、HDC1080、MPU6050） |
 | `/usr/bin/assemblycore-ide`、`/usr/bin/asmc` … | 捷徑 |
 | `/usr/share/applications/assemblycore-ide.desktop` | 應用程式選單項目 |
 | `/usr/share/licenses/assemblycore-ide/NOTICE` | 第三方元件說明（**內容是占位，對外發佈前要依公司規定補齊**） |

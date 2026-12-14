@@ -1,0 +1,11 @@
+{
+ "spec":"MicroISA-v31",
+ "profile":"planning-default",
+ "sram_depth_words":1024,
+ "unit":"32-bit words; ranges are half-open [first, end)",
+ "main":{"domain":"Main","base_word":0,"occupied_words":22,"occupied_range":[0,22],"reserved_words":512,"reserved_window":[0,512],"logical_bytes":86,"capacity_bytes":2048},
+ "peri":{"domain":"Peri","base_word":512,"occupied_words":0,"occupied_range":[512,512],"reserved_words":512,"reserved_window":[512,1024],"logical_bytes":0,"capacity_bytes":2048},
+ "checks":{"occupied_ranges_disjoint":true,"reserved_windows_disjoint":true,"windows_inside_sram":true,"images_within_capacity":true},
+ "ok":true,
+ "notes":["occupied range = [base, base + ceil(logical bytes / 4)) words; reserved window = [base, base + ceil(capacity / 4)) words; both are word addresses","the images are padded to whole words and never share a word (their windows are disjoint)"]
+}

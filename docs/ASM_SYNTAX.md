@@ -27,6 +27,8 @@ asmc [選項] file.asm [file2.asm ...]
 
 輸出：`PREFIX.main.bin`、`PREFIX.peri.bin`（映像檔，第 8 節）。有錯誤時不寫任何檔案，結束碼 1。
 
+**輸出資料夾**：`PREFIX`（以及 `--artifacts`、`--eeprom`、`--list`、`--map`、`--dbg`、`--hex` 的每個檔）所在的資料夾不存在時，`asmc` 會先建立它（含所有上層資料夾，如 `mkdir -p`），所以 `asmc hello.asm -o out/hello` 不必先 `mkdir out`。仍然建不了資料夾或寫不出檔案（例如沒有寫入權限、同名的檔案擋住資料夾）時，`asmc` 在 stderr 指出是哪一個檔案和原因（例如 `asmc: cannot write out/hello.main.bin: cannot make the folder out: Not a directory`），不再寫後面的檔案，最後一行是 `asmc: could not write an output file; the build stopped there`，結束碼 2；`-> 檔名` 那一行只對真的寫成的檔案印出。`asmsim`、`asmdis`、`asmhw`、`asmblk` 寫檔（`--trace`、`--events`、`--vcd`、`--record`、`-o`、`gen`、`import`）也一樣：自動建立資料夾，寫不出時說明檔案與原因，結束碼 2。
+
 **WCET 的兩種算法**。不加上面三個選項時，WCET 只是指令的執行週期（原本的行為）。加了任何一個，`asmc` 就和 AssemblyCoreIDE、模擬器用同一種算法：參數中的 `latency.*`、`clock.*_hz` 取代 profile 的數字，並加上硬體取出每道指令的時間（`fetch.source` 預設是 I2C EEPROM；`frontend` 為程式 SRAM；`sram` 或 `fetch.read_mode = instant` 不加）。輸出分開列出，例如 `WCET T: 33443 cycles (10 executing + 33433 fetching the instructions)`。不含等另一個 sequencer 的時間。映像不受這些選項影響。要得到和 IDE 相同的數字：專案有 `.simparams` 就用 `--params 那個檔`，沒有就用 `--fetch-time`。參數清單：`asmsim --list-params`。
 
 建置本專案（只需要 C++17 編譯器與 CMake）：`cmake -S . -B build && cmake --build build && ctest --test-dir build`。

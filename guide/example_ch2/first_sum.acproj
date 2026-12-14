@@ -1,0 +1,6 @@
+# AssemblyCoreIDE project
+name = first_sum
+source = main.asm
+call_model = inline
+dataflow = warn
+output_dir = out

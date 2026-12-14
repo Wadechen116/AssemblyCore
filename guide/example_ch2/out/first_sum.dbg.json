@@ -1,0 +1,44 @@
+{
+ "tool":"asmcore","isa":"Sensor Micro-Sequencer ISA v1.6 r10","callModel":"inline","maxCallDepth":0,
+ "domains":[
+  {"name":"Main","codeSize":22,"imageSize":86,"baseWord":0,"reservedWords":512,"layout":[24,68,74,76,78,80],"sections":[{"name":"code","offset":0,"size":22,"entries":0,"depth":256},{"name":"MainMoveDesc_32b","offset":24,"size":44,"entries":11,"depth":64},{"name":"MainBranchDesc_16b","offset":68,"size":6,"entries":3,"depth":64},{"name":"MainCsrOneByteDesc_16b","offset":74,"size":2,"entries":1,"depth":32},{"name":"MainCsrMultiByteDesc_16b","offset":76,"size":2,"entries":1,"depth":32},{"name":"MainAluDesc_8b","offset":78,"size":2,"entries":2,"depth":64},{"name":"MAIN_CONST_POOL","offset":80,"size":6,"entries":6,"depth":256}]}
+ ],
+ "instrs":[
+  {"domain":"Main","pc":0,"len":2,"file":"main.asm","line":9,"text":"EXEC_CSR WRITE8 CTRL, 0x01","cycles":3,"synthetic":false,"table":"MainCsrOneByteDesc_16b","desc":0},
+  {"domain":"Main","pc":2,"len":1,"file":"main.asm","line":10,"text":"MOV CONST(0, 2) -> MAIN_SCRATCHPAD[0..1]","cycles":3,"synthetic":false,"table":"MainMoveDesc_32b","desc":0},
+  {"domain":"Main","pc":3,"len":1,"file":"main.asm","line":11,"text":"MOV CONST(1, 2) -> MAIN_SCRATCHPAD[2..3]","cycles":3,"synthetic":false,"table":"MainMoveDesc_32b","desc":1},
+  {"domain":"Main","pc":4,"len":1,"file":"main.asm","line":12,"text":"MOV CONST(1, 2) -> MAIN_SCRATCHPAD[4..5]","cycles":3,"synthetic":false,"table":"MainMoveDesc_32b","desc":2},
+  {"domain":"Main","pc":5,"len":1,"file":"main.asm","line":13,"text":"MOV CONST(5, 2) -> MAIN_SCRATCHPAD[6..7]","cycles":3,"synthetic":false,"table":"MainMoveDesc_32b","desc":3},
+  {"domain":"Main","pc":6,"len":1,"file":"main.asm","line":15,"text":"MOV MAIN_SCRATCHPAD[0..1] -> ALU_OPA","cycles":3,"synthetic":false,"table":"MainMoveDesc_32b","desc":4},
+  {"domain":"Main","pc":7,"len":1,"file":"main.asm","line":16,"text":"MOV MAIN_SCRATCHPAD[2..3] -> ALU_OPB","cycles":3,"synthetic":false,"table":"MainMoveDesc_32b","desc":5},
+  {"domain":"Main","pc":8,"len":1,"file":"main.asm","line":17,"text":"ALU ADD unsigned","cycles":1,"synthetic":false,"table":"MainAluDesc_8b","desc":0},
+  {"domain":"Main","pc":9,"len":1,"file":"main.asm","line":18,"text":"MOV ALU_OUT[0..1] -> MAIN_SCRATCHPAD[0..1]","cycles":3,"synthetic":false,"table":"MainMoveDesc_32b","desc":6},
+  {"domain":"Main","pc":10,"len":1,"file":"main.asm","line":19,"text":"MOV MAIN_SCRATCHPAD[2..3] -> ALU_OPA","cycles":3,"synthetic":false,"table":"MainMoveDesc_32b","desc":7},
+  {"domain":"Main","pc":11,"len":1,"file":"main.asm","line":20,"text":"MOV MAIN_SCRATCHPAD[4..5] -> ALU_OPB","cycles":3,"synthetic":false,"table":"MainMoveDesc_32b","desc":8},
+  {"domain":"Main","pc":12,"len":1,"file":"main.asm","line":21,"text":"ALU ADD unsigned","cycles":1,"synthetic":false,"table":"MainAluDesc_8b","desc":0},
+  {"domain":"Main","pc":13,"len":1,"file":"main.asm","line":22,"text":"MOV ALU_OUT[0..1] -> MAIN_SCRATCHPAD[2..3]","cycles":3,"synthetic":false,"table":"MainMoveDesc_32b","desc":9},
+  {"domain":"Main","pc":14,"len":1,"file":"main.asm","line":23,"text":"MOV MAIN_SCRATCHPAD[2..3] -> ALU_OPA","cycles":3,"synthetic":false,"table":"MainMoveDesc_32b","desc":7},
+  {"domain":"Main","pc":15,"len":1,"file":"main.asm","line":24,"text":"MOV MAIN_SCRATCHPAD[6..7] -> ALU_OPB","cycles":3,"synthetic":false,"table":"MainMoveDesc_32b","desc":10},
+  {"domain":"Main","pc":16,"len":1,"file":"main.asm","line":25,"text":"ALU CMP.EQ unsigned","cycles":1,"synthetic":false,"table":"MainAluDesc_8b","desc":1},
+  {"domain":"Main","pc":17,"len":1,"file":"main.asm","line":26,"text":"BR.COND ALU_CMP_TRUE, finish","cycles":1,"synthetic":false,"table":"MainBranchDesc_16b","desc":0,"branch":true,"target":19},
+  {"domain":"Main","pc":18,"len":1,"file":"main.asm","line":27,"text":"JMP loop","cycles":1,"synthetic":false,"table":"MainBranchDesc_16b","desc":1,"branch":true,"target":6,"fall":false},
+  {"domain":"Main","pc":19,"len":2,"file":"main.asm","line":29,"text":"EXEC_CSR WRITE_SP RESULT, len=2, ptr=0","cycles":6,"synthetic":false,"table":"MainCsrMultiByteDesc_16b","desc":0},
+  {"domain":"Main","pc":21,"len":1,"file":"main.asm","line":31,"text":"JMP done","cycles":1,"synthetic":false,"table":"MainBranchDesc_16b","desc":2,"branch":true,"target":21,"fall":false}
+ ],
+ "procs":[
+ ],
+ "callSites":[
+ ],
+ "symbols":[
+  {"name":"main:start","kind":"label","value":0,"file":"main.asm","line":8},
+  {"name":"main:loop","kind":"label","value":6,"file":"main.asm","line":14},
+  {"name":"main:finish","kind":"label","value":19,"file":"main.asm","line":28},
+  {"name":"main:done","kind":"label","value":21,"file":"main.asm","line":30},
+  {"name":"CTRL","kind":"csr","value":16,"file":"main.asm","line":4},
+  {"name":"RESULT","kind":"csr","value":288,"file":"main.asm","line":5}
+ ],
+ "vectors":[
+ ],
+ "wcet":[
+ ]
+}
