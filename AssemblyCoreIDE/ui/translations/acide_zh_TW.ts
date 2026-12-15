@@ -2121,6 +2121,53 @@ Double click on the time line: wind the simulator back to that cycle (what is la
     </message>
 </context>
 <context>
+    <name>HwDiagnostics</name>
+    <message>
+        <source>Adapter Diagnostics</source>
+        <translation>轉接器診斷</translation>
+    </message>
+    <message>
+        <source>What this PC sees of its USB-I2C adapters. Copy or save it and attach it to a verification record or a problem report (the report is in English).</source>
+        <translation>這台電腦看到的 USB-I2C 轉接器。可複製或存檔，附在驗證紀錄或問題回報中（報告內容為英文）。</translation>
+    </message>
+    <message>
+        <source>&amp;Refresh</source>
+        <translation>重新整理(&amp;R)</translation>
+    </message>
+    <message>
+        <source>Look for adapters again and remake the report</source>
+        <translation>重新尋找轉接器並重新產生報告</translation>
+    </message>
+    <message>
+        <source>&amp;Copy</source>
+        <translation>複製(&amp;C)</translation>
+    </message>
+    <message>
+        <source>Copy the report to the clipboard</source>
+        <translation>把報告複製到剪貼簿</translation>
+    </message>
+    <message>
+        <source>&amp;Save...</source>
+        <translation>儲存(&amp;S)...</translation>
+    </message>
+    <message>
+        <source>Save the report as a text file</source>
+        <translation>把報告存成文字檔</translation>
+    </message>
+    <message>
+        <source>Save the Adapter Report</source>
+        <translation>儲存轉接器報告</translation>
+    </message>
+    <message>
+        <source>Text files (*.txt);;All files (*)</source>
+        <translation>文字檔 (*.txt);;所有檔案 (*)</translation>
+    </message>
+    <message>
+        <source>Cannot write %1: %2</source>
+        <translation>無法寫入 %1：%2</translation>
+    </message>
+</context>
+<context>
     <name>InstructionReference</name>
     <message>
         <source>Instruction Quick Reference</source>
@@ -4826,6 +4873,10 @@ Use this value?</source>
     <message>
         <source>The documents were not found next to the IDE (a folder named &quot;docs&quot;).</source>
         <translation>在 IDE 旁邊找不到文件（名為 &quot;docs&quot; 的資料夾）。</translation>
+    </message>
+    <message>
+        <source>Common errors and fixes</source>
+        <translation>常見錯誤與修法</translation>
     </message>
 </context>
 <context>
@@ -7613,6 +7664,26 @@ AUTO %2 處（看一眼即可）、CHECK %3 處（請確認）、TODO %4 處（�
     <message>
         <source>No known sensor was found on %1 (%2 other address(es) answered: assign them in the Hardware Designer&apos;s [Scan the bus]).</source>
         <translation>在 %1 上沒有找到已知的 sensor（另有 %2 個位址有回應：可在硬體設計器的 [掃描匯流排] 中指定）。</translation>
+    </message>
+    <message>
+        <source>A&amp;dapter Diagnostics...</source>
+        <translation>轉接器診斷(&amp;D)...</translation>
+    </message>
+    <message>
+        <source>What this PC sees of its USB-I2C adapters, as a report to copy or save</source>
+        <translation>這台電腦看到的 USB-I2C 轉接器，整理成可複製或儲存的報告</translation>
+    </message>
+    <message>
+        <source>&amp;Quick Start</source>
+        <translation>快速上手(&amp;Q)</translation>
+    </message>
+    <message>
+        <source>Common Errors and Fixes</source>
+        <translation>常見錯誤與修法</translation>
+    </message>
+    <message>
+        <source>v24 Upgrade Rules (U01..U06)</source>
+        <translation>v24 升級規則（U01～U06）</translation>
     </message>
 </context>
 <context>

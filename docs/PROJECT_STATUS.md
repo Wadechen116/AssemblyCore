@@ -389,6 +389,16 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 測試：services 新增 16 項（加入、移除、排序、改名、找 `.include`、檔案系統改名）；UI 測試 `theProjectTreeEditsTheProject`。新增 50 段繁中翻譯。
 * 尚未確認：實際用滑鼠拖曳（測試直接呼叫拖放的處理函式，Qt 的拖放事件在 offscreen 測試送不到）。
 
+### 2.47 Edge 自動偵測 P5：實機驗證工具（軟體部分完成，實機測試暫緩，2026-12-15）
+
+* 使用者決定：硬體不足，V-1～V-11 的實機測試延後；P5 先交付驗證工具，硬體到了照文件做。狀態：軟體部分完成（驗證工具、診斷報告、自動測試），實機測試暫緩（硬體不足）。
+* 命令列工具 `acide_hwcheck`（`AssemblyCoreIDE/tools/hwcheck/`，不用 Qt，隨發佈資料夾）：`list`（轉接器與列不出來的類型，V-1）、`watch [--seconds N]`（插拔事件附時間，V-2）、`scan --type T [--serial S|--index N] [--khz K] [--project X.acproj] [--sensors DIR]`（每個位址讀到的 byte、對上的 sensor、P4 的規劃，不寫任何檔案；V-5、V-6、V-11）、`report`；`--out FILE`、`--ch341-driver library|sdk`；結束碼 0／2／3／4。
+* 診斷報告 `services/hw_report.*`（英文、格式固定）；IDE 的 說明 > 轉接器診斷...（`ui/hw_diagnostics.*`：[重新整理]、[複製]、[儲存...]），含轉接器狀態、`live.*` 設定、專案連線的綁定、最近 5 次掃描。
+* 測試：services `t_edge_p5`（V-2、V-3、V-11 的軟體部分）、`acide_hwcheck_tests`（`t_usage`、`t_list`、`t_watch`、`t_scan`、`t_report`）；每個 V 項目對應的測試列在 `AssemblyCoreIDE/docs/IDE_PLAN.md` P5 清單的「自動測試」欄。
+* 修正（補測試時發現）：(1) 除錯中拔掉轉接器再插回，下一個除錯工作階段會拿到連線池裡已失效的連線（`LiveRelay::adapterRemoved` 現在把它從連線池移除，`live_relay.cpp`）；(2) 除錯暫停中拔掉轉接器，卡片要等下一個畫面才變紅（`Debugger` 收到拔除後立即重送畫面，`debugger.cpp`）。UI 新增 `theEdgeScanStopsFromTheBar`（V-4）、`theEdgeScanStartsAtOnceWhenAutodetectIsAuto`（V-10 auto）、`theCardOfAnAddedDeviceFollowsItsAdapter`（V-7、V-3）、`theAdapterDiagnosticsReportWhatThePcSees`、`theAdapterReportKeepsTheLastFiveScans`。
+* 文件：`docs/EDGE_HW_VERIFICATION.md`（準備、V-1～V-11 步驟、應有的畫面與輸出、先用的指令、要記錄什麼）、`docs/EDGE_HW_RECORD.md`（紀錄表，全部「未測」）；手冊新增 6.6「實機驗證與診斷」（原 6.6～6.8 改為 6.7～6.9）與 10.6 `acide_hwcheck`（原 10.6、10.7 改為 10.7、10.8）。
+* 細節：`docs/EDGE_SENSORS.md` 10.20。
+
 ### 2.46 Edge 自動偵測 P4：插上轉接器時加入 Edge 裝置（2026-12-15）
 
 * 使用者決定：(1a) 插上專案沒用到的轉接器時，編輯器上方提示列「[Scan and add devices] [Not now]」，按了才掃描；(2b) 一律新增裝置，即使已有同一種 sensor 的模擬裝置；(3a) 有回應但對不上 sensor 定義的位址只列出、不加入；(4a) 除錯中不提示，除錯結束後才提示；(5a) 專案沒有 `.achw` 時提示列是「Create and add devices」，先建立新的 `.achw` 再套用。
@@ -538,6 +548,7 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 
 以下都有自動測試，但沒有人實際開 IDE 用滑鼠試過；數值是初估：
 
+* Edge 自動偵測（2.43～2.47）：沒有接任何 USB-I2C 轉接器實測；照 `docs/EDGE_HW_VERIFICATION.md` 做 V-1～V-11，結果填 `docs/EDGE_HW_RECORD.md`。
 * 設定對話框（2.40）：版面與說明文字是否好懂、深色主題下紅字警示是否清楚、改語言後主視窗重建是否正常。
 * 新專案精靈與歡迎頁（2.39）：精靈三頁的版面與文字、在 dist 中能否找到範例和文件、從範例建立後直接建置、歡迎頁在深色主題下是否清楚、按 F1 開指令速查。
 * v24 升級（2.38）：用真實的 v24 程式轉換一次，逐一檢查 CHECK 標註是否合理；IDE「工具 > 從 v24 升級…」的對話框與結果視窗。
@@ -634,6 +645,7 @@ Windows 的 UI 測試：`cmd.exe /c 'D:\WSL\acbuild_msvc\uitest.bat' [測試名�
 | `AssemblyCoreIDE/docs/IDE_PLAN.md` | IDE 各階段計畫與狀態 |
 | `AssemblyCoreIDE/docs/DEBUGGING.md`、`ARCHITECTURE.md` | 除錯；架構（分層、服務層與 UI 元件、擴充點；2026-11-20 更新） |
 | `docs/EEPROM.md` | EEPROM 映像：建置、驗證、反組譯、從映像除錯 |
+| `docs/EDGE_HW_VERIFICATION.md`、`docs/EDGE_HW_RECORD.md` | Edge 自動偵測的實機驗證步驟（V-1～V-11、`acide_hwcheck`、診斷報告）與紀錄表 |
 | `docs/HW_FAULT_DETECTION.md` | 給硬體團隊的錯誤偵測對照表（由 `gen_hw_fault_table.py` 產生） |
 | `docs/V31_MIGRATION.md`、`docs/SPEC_V24_VS_V31.md` | v31 遷移檢查清單、v24 與 v31 的差異 |
 | `docs/EXTENDING.md`、`docs/LANG_SERVICE.md` | 規格變動時改哪裡、語言服務層 |

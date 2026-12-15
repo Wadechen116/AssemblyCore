@@ -17,6 +17,7 @@ Windows 版**沒有安裝程式**，整個發佈資料夾（名稱是 `msvc2026`
 | `asmsim.exe` | 模擬器 | 命令列執行、追蹤、驗證燒錄檔 |
 | `asmdis.exe` | 反組譯器 | 由邏輯映像檔（`.main.bin`、`.peri.bin`）或 EEPROM 燒錄檔還原組合語言 |
 | `asmhw.exe`、`asmblk.exe` | 硬體描述工具、積木檔工具 | 命令列 |
+| `acide_hwcheck.exe` | USB-I2C 轉接器檢查工具 | 命令列：列出轉接器、監看插拔、掃描匯流排、輸出診斷報告（第 10 章 10.6） |
 | `Qt6Core.dll`、`Qt6Gui.dll`、`Qt6Widgets.dll`、`Qt6Network.dll` | Qt 6 執行環境 | 不可刪 |
 | `platforms\`、`styles\`、`imageformats\`、`tls\`、`networkinformation\`、`generic\` | Qt 外掛 | 不可刪；少了 `platforms\qwindows.dll`，IDE 完全打不開 |
 | `msvcp140.dll`、`msvcp140_1.dll`、`msvcp140_2.dll`、`vcruntime140.dll`、`vcruntime140_1.dll` | VC++ 執行階段 | 見 0.1.3 |
@@ -117,7 +118,7 @@ sudo dnf remove assemblycore-ide
    - **開始**（Start）：兩個按鈕 **新增專案...**（New Project...）、**開啟專案...**（Open Project...）。
    - **最近的專案**（Recent projects）：第一次啟動時顯示灰字「還沒有最近的專案」。
    - **範例專案**（Sample projects）：列出 `sample` 資料夾中的範例（`01 hello csr`、`02 imu gyro` …），下方灰字「按兩下範例，會複製一份成為新專案（範例本身不會被修改）。」
-   - **文件**（Documents）：連結 **組合語言語法**、**從規格 v24 升級**、**規格 v24 與 v31 的差異**（點了會用系統預設的程式開啟 `.md` 檔）。
+   - **文件**（Documents）：連結 **快速上手**、**組合語言語法**、**從規格 v24 升級**、**常見錯誤與修法**、**規格 v24 與 v31 的差異**（點了會用系統預設的程式開啟 `.md` 檔）。
    - 最下方是勾選框 **啟動時顯示這一頁**（Show this page at startup），預設已勾選。
 3. 看主視窗下方的狀態列（右側由左到右）：
    - **就緒等級：L0**（橘色粗體）——建置結果可以信任到什麼程度，見第 8 章。

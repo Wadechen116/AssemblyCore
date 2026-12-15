@@ -581,7 +581,7 @@ private slots:
         checkTrue("0.3 the grey line under the samples", labels.contains(Z("\u6309\u5169\u4e0b\u7bc4\u4f8b\uff0c\u6703\u8907\u88fd\u4e00\u4efd\u6210\u70ba\u65b0\u5c08\u6848\uff08\u7bc4\u4f8b\u672c\u8eab\u4e0d\u6703\u88ab\u4fee\u6539\uff09\u3002")), labels.join(" | "));
         QStringList docs;
         for (QPushButton* b : page->findChild<QWidget*>("welcomeDocs")->findChildren<QPushButton*>()) docs << b->text();
-        check("0.3 the documents", docs.join(" | "), Z("\u7d44\u5408\u8a9e\u8a00\u8a9e\u6cd5 | \u5f9e\u898f\u683c v24 \u5347\u7d1a | \u898f\u683c v24 \u8207 v31 \u7684\u5dee\u7570"));
+        check("0.3 the documents", docs.join(" | "), Z("\u5feb\u901f\u4e0a\u624b | \u7d44\u5408\u8a9e\u8a00\u8a9e\u6cd5 | \u5f9e\u898f\u683c v24 \u5347\u7d1a | \u5e38\u898b\u932f\u8aa4\u8207\u4fee\u6cd5 | \u898f\u683c v24 \u8207 v31 \u7684\u5dee\u7570"));
         // the status bar (manual 0.3 step 3)
         check("0.3 readiness chip", W()->readinessChipText(), Z("\u5c31\u7dd2\u7b49\u7d1a\uff1aL0"));
         check("0.3 parameters chip", W()->findChild<QPushButton*>("paramsChip")->text(), Z("\u53c3\u6578\uff1a\u521d\u59cb\u503c"));
@@ -640,7 +640,7 @@ private slots:
               Z("\u5c08\u6848 | \u5927\u7db1 | \u554f\u984c | \u8f38\u51fa | \u5efa\u7f6e\u6458\u8981 | \u53c3\u7167 | \u7d44\u8b6f\u6e05\u55ae | \u72c0\u614b | \u8a18\u61b6\u9ad4 | \u8a0a\u865f | CSR | \u76e3\u770b | "
                 "Decoder \u89e3\u78bc | \u7a0b\u5f0f SRAM | \u547c\u53eb\u5806\u758a | \u4e2d\u65b7\u9ede | \u4e8b\u4ef6 | \u81ea\u52d5\u9664\u932f | \u8a9e\u8a00(L)"));
         check("1.2.7 Help", menuItems(topMenu(Z("\u8aaa\u660e(H)"))).join(" | "),
-              Z("\u6b61\u8fce\u9801(W) | \u6307\u4ee4\u901f\u67e5(I) | \u5feb\u6377\u9375(K) | \u898f\u683c v24 \u8207 v31 \u7684\u5dee\u7570 | \u5f9e\u898f\u683c v24 \u5347\u7d1a | \u6587\u4ef6\u8cc7\u6599\u593e | \u95dc\u65bc(A)"));
+              Z("\u6b61\u8fce\u9801(W) | \u6307\u4ee4\u901f\u67e5(I) | \u5feb\u6377\u9375(K) | \u5feb\u901f\u4e0a\u624b(Q) | \u5e38\u898b\u932f\u8aa4\u8207\u4fee\u6cd5 | \u898f\u683c v24 \u8207 v31 \u7684\u5dee\u7570 | \u5f9e\u898f\u683c v24 \u5347\u7d1a | v24 \u5347\u7d1a\u898f\u5247\uff08U01\uff5eU06\uff09 | \u6587\u4ef6\u8cc7\u6599\u593e | \u8f49\u63a5\u5668\u8a3a\u65b7(D)... | \u95dc\u65bc(A)"));
         // the shortcuts of the tables
         const struct { const char16_t* menu; const char16_t* item; const char* key; } keys[] = {
             {u"\u6a94\u6848(F)", u"\u65b0\u589e\u5c08\u6848(N)...", "Ctrl+Shift+N"}, {u"\u6a94\u6848(F)", u"\u95dc\u9589\u5c08\u6848(P)", "Ctrl+Shift+W"},

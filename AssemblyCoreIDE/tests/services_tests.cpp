@@ -3597,6 +3597,345 @@ static void t_edge_scan() {
     setLinkMakerForTests(nullptr);
 }
 
+// P5 (AssemblyCoreIDE/docs/IDE_PLAN.md "P5 real-hardware checklist"): the software half of V-2, V-3 and V-11 with adapters on a bus of their
+// own. PortProvider stands in for a vendor family: every plugged adapter has its index, its serial number (none: CH341) and a bus; a link
+// finds its adapter when it opens, the way the library's provider does (by serial number when the id has one, otherwise by index), and
+// fails once that adapter is pulled out -- also when it is plugged in again (a new USB handle is needed).
+namespace {
+class PortProvider : public adapters::IAdapterProvider {
+public:
+    struct Port {
+        int index = 0;
+        std::string serial;
+        int gen = 0;                                       // which plug-in this is (a link opened on an earlier one is dead)
+        std::shared_ptr<FakeLink> bus;
+    };
+    PortProvider(std::string type, std::string title, bool nack) : type_(std::move(type)), title_(std::move(title)), nack_(nack) {}
+    std::string type() const override { return type_; }
+    std::string unavailable() const override { return std::string(); }
+    bool list(std::vector<adapters::AdapterInfo>& out, std::string&) override {
+        std::lock_guard<std::mutex> g(m_);
+        out.clear();
+        for (const Port& p : ports) {
+            adapters::AdapterInfo a;
+            a.id = adapters::AdapterId{type_, p.serial, p.index};
+            a.label = title_ + (p.serial.empty() ? " #" + std::to_string(p.index) : " " + p.serial);
+            a.reportsNack = nack_;
+            out.push_back(a);
+        }
+        return true;
+    }
+    std::unique_ptr<I2cLink> makeLink(const adapters::AdapterId& id, int) override;
+    void plug(int index, const std::string& serial, std::shared_ptr<FakeLink> bus) {
+        std::lock_guard<std::mutex> g(m_);
+        Port p;
+        p.index = index;
+        p.serial = serial;
+        p.gen = ++gens_;
+        p.bus = bus;
+        std::string e;
+        bus->open(e);
+        ports.push_back(p);
+    }
+    void pullIndex(int index) {
+        std::lock_guard<std::mutex> g(m_);
+        ports.erase(std::remove_if(ports.begin(), ports.end(), [&](const Port& p) { return p.index == index; }), ports.end());
+    }
+    void pullSerial(const std::string& serial) {
+        std::lock_guard<std::mutex> g(m_);
+        ports.erase(std::remove_if(ports.begin(), ports.end(), [&](const Port& p) { return p.serial == serial; }), ports.end());
+    }
+    // the plug-in an id finds now (0: none), and its bus
+    int find(const adapters::AdapterId& id, std::shared_ptr<FakeLink>* bus = nullptr) {
+        std::lock_guard<std::mutex> g(m_);
+        for (const Port& p : ports)
+            if (id.serial.empty() ? p.index == id.index : p.serial == id.serial) {
+                if (bus) *bus = p.bus;
+                return p.gen;
+            }
+        return 0;
+    }
+    std::shared_ptr<FakeLink> busOf(int gen) {
+        std::lock_guard<std::mutex> g(m_);
+        for (const Port& p : ports) if (p.gen == gen) return p.bus;
+        return nullptr;
+    }
+    const std::string& title() const { return title_; }
+    bool nack() const { return nack_; }
+    std::vector<Port> ports;
+    int made = 0;
+private:
+    std::mutex m_;
+    std::string type_, title_;
+    bool nack_;
+    int gens_ = 0;
+};
+class PortLink : public I2cLink {
+public:
+    PortLink(PortProvider* p, adapters::AdapterId id) : p_(p), id_(std::move(id)) {}
+    bool open(std::string& error) override {
+        gen_ = p_->find(id_);
+        if (!gen_) { error = "no " + p_->title() + " " + (id_.serial.empty() ? "#" + std::to_string(id_.index) : id_.serial) + " is plugged in"; return false; }
+        return true;
+    }
+    void close() override { gen_ = 0; }
+    bool isOpen() const override { return gen_ != 0; }
+    bool setSpeed(int) override { return true; }
+    bool xfer(int addr7, const std::vector<uint8_t>& wr, int rdLen, std::vector<uint8_t>& rd, bool& ack, std::string& error) override {
+        std::shared_ptr<FakeLink> bus = gen_ ? p_->busOf(gen_) : nullptr;
+        if (!bus) { error = label() + " is gone (unplugged?)"; return false; }
+        const bool ok = bus->xfer(addr7, wr, rdLen, rd, ack, error);
+        if (!p_->nack()) ack = true;                       // a CH341 cannot see a NACK: nothing there reads 0xFF
+        return ok;
+    }
+    std::string label() const override { return p_->title() + (id_.serial.empty() ? " #" + std::to_string(id_.index) : " " + id_.serial); }
+    bool reportsNack() const override { return p_->nack(); }
+private:
+    PortProvider* p_;
+    adapters::AdapterId id_;
+    int gen_ = 0;
+};
+std::unique_ptr<I2cLink> PortProvider::makeLink(const adapters::AdapterId& id, int) {
+    if (id.type != type_) return nullptr;
+    made++;
+    return std::unique_ptr<I2cLink>(new PortLink(this, id));
+}
+std::shared_ptr<FakeLink> mpuBus() {                       // an MPU6050 at 0x68: WHO_AM_I 0x68, gyro X 40 counts
+    auto b = std::make_shared<FakeLink>("bus", true);
+    b->regs[0x68][0x75] = 0x68;
+    b->regs[0x68][0x43] = 0x00;
+    b->regs[0x68][0x44] = 0x28;
+    return b;
+}
+std::shared_ptr<FakeLink> otherBus() {                     // something at 0x48 only
+    auto b = std::make_shared<FakeLink>("bus", true);
+    b->regs[0x48][0x00] = 0x12;
+    return b;
+}
+}  // namespace
+
+static void t_edge_p5() {
+    std::printf("\nedge P5 (software half of the real-hardware checklist)\n");
+    using namespace asmcore;
+    using namespace adapters;
+    setLinkMakerForTests(nullptr);                                     // the links come from the registry, as in the IDE
+    LinkRegistry& ide = LinkRegistry::instance();
+    auto p347 = std::make_shared<PortProvider>("ch347", "CH347", true);
+    auto p341 = std::make_shared<PortProvider>("ch341", "CH341", false);
+    std::shared_ptr<IAdapterProvider> old347 = ide.add(p347), old341 = ide.add(p341);
+    LinkRegistry reg;
+    reg.add(p347);
+    reg.add(p341);
+    auto disp = std::make_shared<QueueDispatcher>();
+    auto hp = std::make_shared<ManualHotplug>();
+    LeaseBook& book = LeaseBook::instance();
+    Hardware hw;
+    std::vector<std::string> errs;
+    parseHardware("[hardware]\nname = t\n[sensor MPU6050]\ntype = gyroscope\naddr = 0x68\nid = 0x75:0x68\n[sensor HDC1080]\ntype = humidity\naddr = 0x40\nid = 0xFE:0x54\n"
+                  "[device imu]\naddr = 0x68\nindex = 0\n[connection bench]\ntype = ch347\n[connection cheap]\ntype = ch341\n[datasource]\nimu = live bench\n", hw, errs);
+    const std::vector<ScanProbe> probes = scanProbesOf(hw);
+    auto seen = [](const std::vector<ScanHit>& hits) {
+        std::string s;
+        for (const ScanHit& h : hits) s += std::to_string(h.addr) + (h.matches.empty() ? "" : "=" + h.matches[0]) + " ";
+        return s;
+    };
+    {
+        AdapterWatch w(reg, disp, hp, book);
+        std::vector<std::string> ev;
+        w.arrived.connect([&](const AdapterInfo& x) { ev.push_back("+" + x.id.key() + "@" + std::to_string(x.id.index)); });
+        w.removed.connect([&](const AdapterInfo& x) { ev.push_back("-" + x.id.key()); });
+        auto fire = [&] { hp->fire(); disp->runPending(); };
+        std::string why;
+        w.start(why);
+
+        // V-2, an adapter with a serial number: the connection bound to it finds it in any port
+        p347->plug(0, "SN1", mpuBus());
+        fire();
+        const AdapterPick bound(0, "SN1");
+        std::vector<ScanHit> hits;
+        std::string err = scanConnection(hw.connections[0], bound, probes, hits);
+        check(err.empty() && hits.size() == 1 && hits[0].addr == 0x68 && hits[0].matches == std::vector<std::string>{"MPU6050"}, "V-2: SN1 in port 0: its bus is scanned", err + " | " + seen(hits));
+        p347->pullSerial("SN1");
+        fire();
+        check(ev == std::vector<std::string>({"+ch347:SN1@0", "-ch347:SN1"}) && !w.find(AdapterId{"ch347", "SN1", 0}), "V-2: pulled out: removed from the list");
+        p347->plug(0, "SN2", otherBus());                              // another adapter takes port 0, SN1 goes into port 1
+        p347->plug(1, "SN1", mpuBus());
+        fire();
+        const AdapterStatus* st = w.find(AdapterId{"ch347", "SN1", 0});
+        check(ev.size() == 4 && ev[2] == "+ch347:SN2@0" && ev[3] == "+ch347:SN1@1" && st && st->info.id.index == 1 && st->state == AdapterState::Free,
+              "V-2: plugged into another port (index 1, SN2 now has index 0): the list finds SN1 by its serial number at index 1");
+        err = scanConnection(hw.connections[0], bound, probes, hits);
+        check(err.empty() && hits.size() == 1 && hits[0].addr == 0x68 && hits[0].matches == std::vector<std::string>{"MPU6050"},
+              "V-2: the connection bound to SN1 (stored index 0) still reaches SN1's bus, not SN2's at index 0", err + " | " + seen(hits));
+        AdapterInfo sn1 = st ? st->info : AdapterInfo(), sn2;
+        sn2.id = AdapterId{"ch347", "SN2", 0};
+        auto pick = [&](const std::string& c) { return c == "bench" ? bound : AdapterPick(); };
+        check(edgeAdapterUsed(hw, sn1, pick) && !edgeAdapterUsed(hw, sn2, pick),
+              "V-2: re-plugged in another port it is still the project's (nothing is offered); SN2 in its old port is a new adapter");
+        {   // the relay of a debug session binds by serial number: a pull-out reported with the new index marks it
+            std::shared_ptr<LiveRelay> relay = LiveRelay::fromHardware(hw, pick);
+            check(relay && relay->adapterRemoved(AdapterId{"ch347", "SN2", 0}).empty() && relay->adapterRemoved(AdapterId{"ch347", "SN1", 7}) == std::vector<std::string>({"bench"}),
+                  "V-2: SN2 pulled out from SN1's old port marks nothing; SN1 pulled out from any port marks bench");
+        }
+
+        // V-2, an adapter without a serial number (CH341): it goes by index
+        ev.clear();
+        p341->plug(0, "", mpuBus());
+        fire();
+        LeaseBook::LeasePtr dbg = book.take(AdapterId{"ch341", "", 0}, "debug", "CH341 #0");
+        disp->runPending();
+        p341->pullIndex(0);
+        fire();
+        st = w.find(AdapterId{"ch341", "", 0});
+        check(st && st->state == AdapterState::Unplugged, "V-2: a CH341 in use pulled out: unplugged");
+        p341->plug(1, "", mpuBus());                                    // back, in another port
+        fire();
+        const AdapterStatus* at1 = w.find(AdapterId{"ch341", "", 1});
+        st = w.find(AdapterId{"ch341", "", 0});
+        check(st && st->state == AdapterState::Unplugged && at1 && at1->state == AdapterState::Free && ev.back() == "+ch341:#1@1",
+              "V-2: a CH341 in another port is another adapter (index 1, free); #0 stays pulled out");
+        err = scanConnection(hw.connections[1], AdapterPick(0), probes, hits);
+        check(err == "no CH341 #0 is plugged in", "V-2: the connection set to index 0 does not find it in another port, and says so", err);
+        err = scanConnection(hw.connections[1], AdapterPick(1), probes, hits);
+        check(err.empty() && hits.size() == 1 && hits[0].addr == 0x68, "V-2: ...set to index 1 it does", err);
+        {
+            Hardware h2 = hw;
+            h2.connections[0].type = "ch341";
+            std::shared_ptr<LiveRelay> relay = LiveRelay::fromHardware(h2, [](const std::string&) { return AdapterPick(0); });
+            check(relay && relay->adapterRemoved(AdapterId{"ch341", "", 1}).empty() && relay->adapterRemoved(AdapterId{"ch341", "", 0}).size() == 1,
+                  "V-2: by index: pulling out #1 does not mark a connection on #0");
+        }
+        p341->pullIndex(1);
+        p341->plug(0, "", mpuBus());                                    // back in its own port
+        fire();
+        st = w.find(AdapterId{"ch341", "", 0});
+        check(st && st->state == AdapterState::InUse && !w.find(AdapterId{"ch341", "", 1}), "V-2: a CH341 back in its own port is the same adapter again (in use)");
+        dbg.reset();
+        disp->runPending();
+
+        // V-11: a CH341 cannot see a NACK; the scan goes by what the registers read and the plan is made from that
+        {
+            auto bus = std::make_shared<FakeLink>("bus", true);
+            bus->regs[0x50][0x00] = 0x12;                              // something without a known identity
+            bus->regs[0x50][0x01] = 0x34;
+            bus->regs[0x68][0x75] = 0x68;                              // an MPU6050 (0x00 / 0x01 read 0)
+            bus->regs[0x77][0x00] = 0xFF;                              // reads 0xFF at 0x00 / 0x01 and has no known identity: cannot be told from nothing
+            bus->regs[0x77][0x01] = 0xFF;
+            p341->pullIndex(0);
+            p341->plug(0, "", bus);
+            fire();
+            const size_t before = bus->log.size();
+            err = scanConnection(hw.connections[1], AdapterPick(0), probes, hits);
+            bool writes = false, twoBytes = true;
+            for (size_t i = before; i < bus->log.size(); i++) {
+                writes |= bus->log[i].compare(0, 2, "W ") == 0;
+                if (bus->log[i].find(" 00 /") != std::string::npos) twoBytes &= bus->log[i].find("/2") != std::string::npos;
+            }
+            check(err.empty() && hits.size() == 2 && hits[0].addr == 0x50 && !hits[0].byAck && hits[0].bytes == std::vector<uint8_t>({0x12, 0x34}) &&
+                  hits[1].addr == 0x68 && hits[1].matches == std::vector<std::string>{"MPU6050"} && !writes && twoBytes,
+                  "V-11: no NACK: an address counts when registers 0x00..0x01 do not both read 0xFF (2 bytes read, nothing written); 0x77 (reads FF FF) and the absent HDC1080 (0x40) are not found",
+                  err + " | " + seen(hits));
+            const AdapterStatus* ch = w.find(AdapterId{"ch341", "", 0});
+            check(ch && !ch->info.reportsNack, "V-11: the adapter list says this adapter cannot see a NACK");
+            const EdgePlan plan = planEdge(Hardware(), ch ? ch->info : AdapterInfo(), hits, hw.sensors);
+            check(plan.connection.type == "ch341" && plan.connection.name == "ch341_0" && plan.devices.size() == 1 && plan.devices[0].realAddr == 0x68 &&
+                  plan.devices[0].device.sensor == "MPU6050" && plan.unknown.size() == 1 && plan.unknown[0].addr == 0x50 &&
+                  plan.unknown[0].bytes == std::vector<uint8_t>({0x12, 0x34}), "V-11: the plan: MPU6050 added, 0x50 listed with what it reads (12 34)");
+            std::vector<std::string> msgs;
+            Hardware h;
+            check(applyEdgePlan(h, plan, msgs, err) && h.connections.size() == 1 && h.connections[0].type == "ch341" && h.connections[0].speed == 100,
+                  "V-11: it applies: a CH341 connection at 100 kHz", err);
+            p341->pullIndex(0);
+            fire();
+        }
+        w.stop();
+    }
+
+    // V-2 / V-3 in a debug session: SN1 pulled out while the simulation uses it, plugged back in, and the next session
+    {
+        const char* text = "[hardware]\nname = t\n[device imu]\naddr = 0x68\nindex = 0\nkind = virtual\nfield gx = 0x43 s16be scale=0.5 unit=dps\ngen gx = fixed value=7\n"
+                           "[connection bench]\ntype = ch347\n[datasource]\nimu = live bench\n";
+        Hardware dh;
+        parseHardware(text, dh, errs);
+        DebugRig r(".devmap 0, I2C, 0x68, DEV_IMU\n.main\nh: JMP h\n.peri\n EXEC_XFER WRITE dev=DEV_IMU, addr=0x6B, addrlen=1, data=0x00\n"
+                   "l: EXEC_XFER READ dev=DEV_IMU, len=2, ptr=0, ext=[0x43]\n JMP l\n",
+                   "hardware = b.achw\nenvironment = b.env.cfg\n");
+        r.fs->write("/p/b.achw", text);
+        r.fs->write("/p/b.env.cfg", generateEnv(dh));
+        AdapterWatch w(reg, r.disp, hp, book);
+        std::string why;
+        w.start(why);
+        r.dbg.setAdapterWatch(&w);
+        std::vector<std::string> unplugged;
+        r.dbg.liveUnplugged.connect([&](const std::string& c, const std::string& l) { unplugged.push_back(c + "|" + l); });
+        r.dbg.setLivePick("bench", AdapterPick(0, "SN1"));             // bound to SN1 when it had index 0; SN1 is now in port 1
+        std::shared_ptr<FakeLink> bus;
+        p347->find(AdapterId{"ch347", "SN1", 0}, &bus);
+        if (bus) bus->log.clear();
+        RunSpec spec;
+        spec.maxCycles = 30000;
+        spec.stopOnIdle = false;
+        auto lastDevice = [&]() -> const asmcore::sim::DeviceStatus* {
+            for (size_t i = r.ups.size(); i-- > 0;) if (r.ups[i].view && r.ups[i].view->devices.size() == 1) return &r.ups[i].view->devices[0];
+            return nullptr;
+        };
+        check(bus && r.begin(why) && r.dbg.liveRelay() && r.dbg.liveRelay()->connections()[0]->link->label() == "CH347 SN1",
+              "V-2: debugging: the connection bound to SN1 opens it in its new port", why);
+        size_t n = r.stops.size();
+        r.dbg.run(spec);
+        r.waitStop(n + 1, 10000);
+        const asmcore::sim::DeviceStatus* d = lastDevice();
+        check(bus && bus->log.size() >= 2 && bus->log[0] == "W 68 6B 00" && d && d->kind == "live" && d->source == "CH347 SN1" && d->fields.size() == 1 && d->fields[0].value == 20,
+              "V-2: Peri's transactions reach SN1's bus; the card's source is the adapter (a real device)", d ? d->source : "");
+        // V-3: pulled out while the simulation uses it
+        p347->pullSerial("SN1");
+        hp->fire();
+        r.disp->runPending();
+        check(unplugged == std::vector<std::string>({"bench|CH347 SN1"}) && r.dbg.liveRelay()->connections()[0]->unplugged,
+              "V-3: pulled out while debugging: liveUnplugged names the connection and the adapter (the IDE logs it)");
+        const size_t sent = bus->log.size();
+        n = r.stops.size();
+        r.ups.clear();
+        r.dbg.run(spec);
+        r.waitStop(n + 1, 10000);
+        d = lastDevice();
+        check(!r.reasons.empty() && r.reasons.back() == asmcore::sim::StopReason::DeviceLink && bus->log.size() == sent,
+              "V-3: its next transaction fails like any USB failure: the run stops (DeviceLink, the IDE then asks as in 10.6.1)");
+        check(d && d->source == "CH347 SN1 (unplugged)", "V-3: the card's source says it was pulled out (the ISA Top paints it red)", d ? d->source : "");
+        // plugged back in (port 2): not taken back in this session
+        p347->plug(2, "SN1", bus);
+        hp->fire();
+        r.disp->runPending();
+        n = r.stops.size();
+        r.ups.clear();
+        r.dbg.run(spec);
+        r.waitStop(n + 1, 10000);
+        d = lastDevice();
+        check(unplugged.size() == 1 && r.dbg.liveRelay()->connections()[0]->unplugged && bus->log.size() == sent && d && d->source == "CH347 SN1 (unplugged)" &&
+              !r.reasons.empty() && r.reasons.back() == asmcore::sim::StopReason::DeviceLink,
+              "V-3: plugged back in: this session does not take it back (still unplugged, the sensor is not reached)", d ? d->source : "");
+        // the next debug session uses it again, in its new port (a link of its own: the pulled-out one is never reused)
+        r.dbg.stop();                                                   // and start again at once, as Apply / the Frontend switch do: the old
+        r.disp->runPending();                                           // simulator may still hold the dead link
+        r.loadedCount = 0;
+        r.ups.clear();
+        check(r.begin(why) && r.dbg.liveRelay() && !r.dbg.liveRelay()->connections()[0]->unplugged, "V-2: the next debug session opens SN1 again (port 2)", why);
+        n = r.stops.size();
+        r.dbg.run(spec);
+        r.waitStop(n + 1, 10000);
+        d = lastDevice();
+        check(bus->log.size() > sent && d && d->source == "CH347 SN1" && !r.reasons.empty() && r.reasons.back() != asmcore::sim::StopReason::DeviceLink,
+              "V-2: ...and its transactions reach the sensor again", (d ? d->source : std::string("no device")) + " | sent " + std::to_string(bus->log.size() - sent) +
+              " | stop " + (r.reasons.empty() ? std::string("none") : std::to_string((int)r.reasons.back())) + " | stops " + std::to_string(r.stops.size() - n));
+        r.dbg.stop();
+        r.disp->runPending();
+        r.dbg.setAdapterWatch(nullptr);
+        w.stop();
+    }
+    ide.add(old347);
+    ide.add(old341);
+}
+
 int main() {
     t_realfs();
     t_paths();
@@ -3629,6 +3968,7 @@ int main() {
     t_adapter_watch();
     t_edge_plan();
     t_edge_scan();
+    t_edge_p5();
     t_live_run();
     t_auto_debug();
     t_auto_fix();

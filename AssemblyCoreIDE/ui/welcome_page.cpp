@@ -186,7 +186,8 @@ private:
             const struct { const char* file; QString title; } docs[] = {
                 {"QUICK_START.md", tr("Quick start")},
                 {"ASM_SYNTAX.md", tr("Assembly syntax")},
-                {"V24_UPGRADE.md", tr("Upgrading from spec v24")},
+                {"UPGRADE_FROM_V24.md", tr("Upgrading from spec v24")},
+                {"COMMON_ERRORS.md", tr("Common errors and fixes")},
                 {"SPEC_V24_VS_V31.md", tr("Spec v24 vs v31")},
             };
             for (const auto& d : docs) {

@@ -9,8 +9,9 @@ IDE 做的事情（建置、模擬、反組譯、硬體描述、積木）都有�
 | `asmdis` | 反組譯器：邏輯映像或燒錄檔 → `.asm`，並可檢查能不能組回同一份 |
 | `asmhw` | 硬體描述 `.achw` → 定義檔與模擬器環境檔 |
 | `asmblk` | 積木檔 `.acblk` ↔ `.asm` |
+| `acide_hwcheck` | USB-I2C 轉接器的驗證工具：列出轉接器、監看插拔、掃描 bus、診斷報告（10.6；只有 Windows 版列得出轉接器） |
 
-所有工具的結束碼：**0 成功、1 內容有問題（組譯錯誤、情境腳本失敗、fault、檢查不符）、2 用法或檔案讀寫錯誤**（`asmsim` 另有 3，見 10.2）。工具的訊息都是英文（翻譯只涵蓋 IDE 介面）。
+所有工具的結束碼：**0 成功、1 內容有問題（組譯錯誤、情境腳本失敗、fault、檢查不符）、2 用法或檔案讀寫錯誤**（`asmsim` 另有 3，見 10.2；`acide_hwcheck` 的 3、4 見 10.6）。工具的訊息都是英文（翻譯只涵蓋 IDE 介面）。
 
 ## 10.0 本手冊的指令慣例（所有章節通用）
 
@@ -925,11 +926,60 @@ $ asmblk check ../02_imu_gyro/imu_gyro.asm
 
 ---
 
-## 10.6 本章指令的實測環境
+## 10.6 acide_hwcheck（USB-I2C 轉接器驗證工具）
+
+`acide_hwcheck` 不開 IDE 就能確認這台電腦看得到哪些 USB-I2C 轉接器、bus 上讀得到什麼，給第 6 章 6.6 的實機驗證用（步驟在 `docs/EDGE_HW_VERIFICATION.md`）。它在 Windows 發佈資料夾裡、IDE 執行檔旁邊（`acide_hwcheck.exe`，和廠商 DLL 放在一起）。**只有 Windows 版列得出轉接器**；Linux 版每種類型都列不出來（說明原因），可以用來確認指令本身。它只讀、不寫入任何專案檔案；輸出是英文。
+
+### 10.6.1 全部用法（`acide_hwcheck --help`）
+
+<!-- check: skip reason="acide_hwcheck is built next to the IDE, not with the five tools this checker runs; its listings depend on the adapters plugged in" -->
+```
+$ acide_hwcheck --help
+usage: acide_hwcheck COMMAND [options]
+  list                                   the USB-I2C adapters plugged in now, per connection type, and the types that
+                                         cannot be listed (and why)
+  watch [--seconds N]                    print each adapter plugged in or pulled out, with the time, for N seconds
+                                         (default 30; Ctrl+C stops)
+  scan --type T [--serial S | --index N] [--khz K] [--project X.acproj] [--sensors DIR]
+                                         scan addresses 0x08..0x77 of one adapter, then show the plan the IDE would make
+                                         from it (dry run: no file is written)
+  report [--project X.acproj]            the adapter report (as Help > Adapter Diagnostics in the IDE)
+common options:
+  --out FILE                             also write the output to FILE
+  --ch341-driver library|sdk             which code reaches a CH341 (default: library when this build has it)
+  --help                                 this text
+exit codes: 0 ok, 2 usage error, 3 no adapter of that type / serial / index, 4 scan failed or adapter could not be opened
+```
+
+| 指令 | 說明 | 驗證項目 |
+|---|---|---|
+| `list` | 每種連線類型一行：幾台（每台一行 `<標籤>  type=… index=… serial=…`，CH341 多 `no-nack`）、`none plugged in`，或 `cannot be listed -- <原因>`；最後一行 `total: …` | V-1 |
+| `watch [--seconds N]` | 先列出目前的轉接器，之後每次插上或拔除印一行 `<時間>  plugged in   …`／`<時間>  pulled out   …`，N 秒後（預設 30）或按 Ctrl+C 結束 | V-2 |
+| `scan --type T` | 掃描一台轉接器的位址 0x08～0x77：每個有回應的位址讀到的值、認得的 sensor，接著 `plan (dry run: nothing is written)` 列出 IDE 插上時會加入的連線與裝置（6.5）。`--serial`／`--index` 選哪一台（都不給：第一台），`--khz` 改速度（要是該類型的速度之一），`--project` 讓規劃考慮專案已有的裝置，`--sensors` 指定 sensor 定義資料夾（預設發佈資料夾的 `lib/sensors/`） | V-5、V-6、V-11 |
+| `report` | 第 6 章 6.6 的報告。它不讀 IDE 的設定與綁定，也沒有掃描紀錄；要看那些，用 IDE 的 說明 > Adapter Diagnostics... | 附在紀錄表 |
+
+共同選項：`--out FILE` 把輸出也寫到檔案；`--ch341-driver library|sdk` 選 CH341 走哪一套程式（同 IDE 設定 `live.ch341_driver`）。結束碼：**0 成功、2 用法錯誤、3 找不到指定的轉接器、4 掃描失敗或轉接器開不起來**（例如 IDE 正在除錯中使用它）。
+
+### 10.6.2 常用的指令
+
+在 Windows 的命令視窗（發佈資料夾已加進 PATH，10.0.1）；`<序號>` 換成 `list` 印出的序號：
+<!-- check: skip reason="needs USB-I2C adapters (Windows build); not verified on hardware yet" -->
+```
+$ acide_hwcheck list
+$ acide_hwcheck watch --seconds 60
+$ acide_hwcheck scan --type ch347 --serial <序號> --project D:\ac_work\22_ch341_mpu6050\22_ch341_mpu6050.acproj
+$ acide_hwcheck scan --type ch341 --index 0 --khz 100
+$ acide_hwcheck report --out adapter_report.txt
+```
+（**未實機驗證**：本手冊撰寫時沒有接轉接器執行過，所以不附輸出；輸出的格式見 `docs/EDGE_HW_VERIFICATION.md` 第 2、3 節。）
+
+---
+
+## 10.7 本章指令的實測環境
 
 2026-12-14，WSL（Linux）上自己建置的工具（10.0.1 的第三種方式）。所有指令都在 `sample` 的複製資料夾執行；範例本身沒有被修改。Windows 發佈資料夾裡的 `.exe` 是同一份原始碼建置的，輸出相同。
 
-## 10.7 本章重點
+## 10.8 本章重點
 
 - 先把工具放上 PATH（10.0.1），把 `sample` 複製一份再操作（10.0.2）；輸出資料夾不用先建（10.0.3）。Windows 上用 10.0.4 的對照表換掉 `cat`、`head` 這類 shell 指令。
 - 結束碼：0 成功、1 內容有問題、2 用法或檔案讀寫錯誤；`asmsim` 的 3 是重播對不上。
@@ -938,4 +988,5 @@ $ asmblk check ../02_imu_gyro/imu_gyro.asm
 - `asmdis --check`：反組譯並確認能組回同一份；燒錄檔語法沒錯但內容錯時，只有 `asmsim --verify-eeprom` 抓得到。
 - `asmhw check／gen／import`：檢查硬體描述、產生定義檔與環境檔、從現有檔案建立描述。
 - `asmblk check／gen`：檢查積木檔、產生 `.asm`。
+- `acide_hwcheck list／watch／scan／report`：實機驗證前先確認轉接器與 bus（只讀，不寫專案檔案）；結果與報告附在 `docs/EDGE_HW_RECORD.md`。
 - 出錯時看第 11 章：診斷碼（11.1～11.3）、fault 與燒錄檔（11.4）、命令列常見錯誤（11.5）。

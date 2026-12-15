@@ -404,7 +404,7 @@ MISMATCH: 139 byte(s) compared, 1 differ, 1 instruction(s) differ
 
 ### 重播的裝置收到錄製裡沒有的交易
 
-- **症狀**：`asmsim --replay …` 停下，最後一行 `replay mismatch: 裝置: …`，結束碼 3。例如錄製用完了：`the recording has no more transactions (6 used); the program sent R 0x43/1 len 6`；或程式送的交易不同：`transaction 5 of the recording is R 0x43/1 len 6 (cycle 469291); the program sent R 0x43/1 len 4`（第 6 章 6.6.4 的兩個實例）。
+- **症狀**：`asmsim --replay …` 停下，最後一行 `replay mismatch: 裝置: …`，結束碼 3。例如錄製用完了：`the recording has no more transactions (6 used); the program sent R 0x43/1 len 6`；或程式送的交易不同：`transaction 5 of the recording is R 0x43/1 len 6 (cycle 469291); the program sent R 0x43/1 len 4`（第 6 章 6.8.4 的兩個實例）。
 - **原因**：程式送出的交易（暫存器、長度、讀寫、寫入值）和錄製檔的下一筆不同，或錄製已用完。
 - **解法**：程式改過就重新錄製（`--record`）；或加 `--replay-mismatch virtual`（IDE／硬體描述：`on_mismatch=virtual`），讓裝置從那裡起改用自己的模型回答。
 
@@ -494,7 +494,7 @@ MISMATCH: 139 byte(s) compared, 1 differ, 1 instruction(s) differ
 <!-- check: run repo excerpt rc=0 -->
 ```
 $ python3 tools/check_dist.py
-/mnt/d/swork/AssemblyCore/dist/msvc2026: 35 program(s) and DLL(s) read, 61 DLL name(s) imported
+/mnt/d/swork/AssemblyCore/dist/msvc2026: 36 program(s) and DLL(s) read, 61 DLL name(s) imported
   in the folder: 11
   Windows:       50
 OK       every DLL is in the folder or part of Windows

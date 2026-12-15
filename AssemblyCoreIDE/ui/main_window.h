@@ -22,6 +22,7 @@
 #include "edge_scan.h"
 #include "code_editor.h"
 #include "find_bar.h"
+#include "hw_report.h"
 #include "panel_registry.h"
 
 class QPushButton;
@@ -63,6 +64,11 @@ public:
     QFrame* edgeBar() const { return edgeBar_; }
     const EdgePlan* edgePlan() const { return edgePlan_.get(); }        // the plan of the last scan (null before one)
     QDialog* edgeDialog() const { return edgeDialog_; }
+    // ---- Edge auto-detection P5 (docs/EDGE_HW_VERIFICATION.md): Help > Adapter Diagnostics
+    HwReport adapterReport() const;                                      // the facts now: adapters, settings, the project's connections, the last scans
+    QString adapterReportText() const;                                   // formatHwReport of adapterReport() (English)
+    QDialog* showAdapterDiagnostics();                                   // the window (brought to the front when it is open)
+    const std::vector<HwReport::Scan>& busScans() const { return busScans_; }   // the last bus scans (at most 5, oldest first)
     std::vector<asmcore::HwSensor> sensorLibraryDefinitions() const;    // the sensor definitions of lib/sensors (ACIDE_HOME first, then up from the program)
     HardwareDesigner* currentDesigner() const;
     bool detachBlocks();                                                // the block program of the current tab becomes plain text again (see the .cpp)
@@ -181,6 +187,8 @@ private:
     std::vector<adapters::AdapterInfo> edgePending_;           // plugged in while debugging (offered when it ends, user decision 4a)
     std::unique_ptr<EdgePlan> edgePlan_;
     QDialog* edgeDialog_ = nullptr;
+    int edgeKhz_ = 0;                                          // the I2C clock of the running Edge scan
+    std::vector<HwReport::Scan> busScans_;                     // AppContext::busScanned, the last 5
     QPushButton* adaptersChip_ = nullptr;                    // "USB-I2C: 2" in the status bar: the adapters plugged in; a click lists them again
     void refreshAdaptersChip();
     QPushButton* paramsChip_ = nullptr;                      // "Parameters: 3 changed" in the status bar: a click opens the simulator page

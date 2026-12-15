@@ -181,7 +181,9 @@ void Debugger::setAdapterWatch(adapters::AdapterWatch* w) {
     if (!w) return;
     watchConns_->add(w->removed, [this](const adapters::AdapterInfo& a) {
         if (!relay_) return;
-        for (const std::string& c : relay_->adapterRemoved(a.id)) liveUnplugged.fire(c, a.label);
+        const std::vector<std::string> marked = relay_->adapterRemoved(a.id);
+        for (const std::string& c : marked) liveUnplugged.fire(c, a.label);
+        if (!marked.empty() && active()) session_.setWatchExprs(watchExprs_);   // a fresh view now: the cards say so also while paused
     });
 }
 
