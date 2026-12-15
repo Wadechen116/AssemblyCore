@@ -46,6 +46,10 @@ public:
     std::string cardText(const std::string& device) const;    // every line of the card, '\n' between them; "<none>" if there is no such card
     std::vector<std::string> flashingCards() const;           // device names whose card flashes now
     QRect cardRect(const std::string& device) const;          // in the coordinates of canvas()
+    // Colours of a card by where its answers come from (Card::source): a real Edge device (1 live, 4 pulled out) has its own fill, outline and
+    // wire, so it never looks like a virtual one (0, 2 after a failed connection, 3 replay). Part: "fill", "tag", "outline", "wire".
+    static QColor cardColour(int source, const std::string& part, bool dark = true);
+    int cardSource(const std::string& device) const;          // Card::source of the device's card, -1 if there is no such card
     int hiddenCards() const { return hiddenCards_; }          // virtual devices beyond the most a layout shows
     bool cardsStale() const { return cardsStale_; }           // debugging, and the environment's devices are no longer those being simulated
     // the cards' line (devslot from=) lit now: "trunk", "bus", "branch:<device>"; " nack" appended when that transaction was not acknowledged

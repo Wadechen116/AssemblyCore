@@ -122,8 +122,26 @@ CMake 與 QMake 都能建置、低耦合高彈性、**不做**寫入板子（F4�
 | P1 | 轉接器層重構：`services/adapters/`（`I2cLink`、`IAdapterProvider`、`IHotplugSource`、`LinkRegistry`、`NullProvider`／`NullHotplug`／`ManualHotplug`、CH341 移到 `Ch341SdkProvider`）；核心連線類型表 `hwConnectionTypes()`，檢查與設計器改查表。行為不變 | ✅（2026-12-14） |
 | P2 | 方法 1：AutoDetectDevice 0.3.1（發佈包原樣使用、不修改、不放進本 repo）的 7 種轉接器 provider；防腐層 `adapters/adm/`、交易對應 `xfer_plan`、NACK／斷線判斷、契約測試、`live.ch341_driver`、廠商 DLL 隨 dist 發佈（`docs/EDGE_SENSORS.md` 10.17） | ✅（2026-12-14） |
 | P3 | 插拔監看（`adm_hotplug` 包函式庫的 `adm::HotplugWatcher`）、轉接器清單 `AdapterWatch`、狀態（可用／使用中／使用中被拔除）、`LeaseBook`、連線綁序號、狀態列與設計器的狀態、除錯中被拔除的卡片（`docs/EDGE_SENSORS.md` 10.18）；Linux 需要 .ko 驅動的模組延後到之後的版本 | ✅（2026-12-15） |
-| P4 | 自動產生 Edge 裝置：掃描 → 比對 WHO_AM_I → `EdgePlan` → 確認 → 套用（`[connection]`／`[device]`／`[datasource] live`），ISA Top 出現卡片 | 待做 |
-| P5 | 文件、手冊、翻譯 | 待做 |
+| P4 | 自動產生 Edge 裝置：插上專案沒用到的轉接器 → 編輯器上方提示列 → 背景掃描（`EdgeScan`）→ 比對識別碼（專案與 `lib/sensors/` 的 sensor 定義）→ `EdgePlan` → 確認視窗（每個裝置可取消勾選；不明位址只列出）→ 套用（`[connection]`／`[device]`／`[datasource] live`，存檔、重新產生、綁序號），ISA Top 出現卡片（真實裝置粗外框、分支線同色）；除錯中不提示、沒有 `.achw` 先建立；設定 `live.autodetect`（`docs/EDGE_SENSORS.md` 10.19） | ✅（2026-12-15） |
+| P5 | 實機驗證：照下面的清單接上轉接器逐項確認；文件、手冊（第 6 章）隨 P4 一起更新 | 待做 |
+
+### P5 實機驗證清單（Edge 自動偵測，尚未做）
+
+P1～P4 只用模擬出來的轉接器與連線測試過。接上硬體後逐項確認，結果記在 `docs/EDGE_SENSORS.md` 10.17～10.19：
+
+| # | 項目 | 應有的結果 |
+|---|---|---|
+| V-1 | 7 種轉接器各插一台（CH341、CH347、FTDI、FT4222、CP2112、MCP2221、FT260） | 狀態列「USB-I2C：n」數量正確；輸出面板「[adapters] … plugged in」；設計器「轉接器（本機）」列出它與序號 |
+| V-2 | 拔掉、再插回、換插孔 | 「pulled out」；綁序號的連線在任何插孔都找同一台；沒有序號的（CH341）依 index |
+| V-3 | 除錯中拔掉使用中的轉接器 | 卡片立即紅色「（已拔除）」；下一筆交易照 10.6.1 詢問；插回不接回 |
+| V-4 | 開著專案插上一台沒用到的轉接器（`live.autodetect = ask`） | 提示列出現；[Not now] 關閉；[Scan and add devices] 顯示掃描進度，[Stop] 能停 |
+| V-5 | bus 上接已知 sensor（例如 MPU6050 0x68）與一顆不認識的元件 | 確認視窗列出新連線、MPU6050 一列（可勾選）、不明位址只列出；[Add] 後 `.achw`、`.inc`、環境檔更新，輸出面板逐項記錄，重新建置 |
+| V-6 | 專案已有同位址的模擬 `mpu6050` | 新增 `mpu6050_2`，模擬位址改用下一個空的，`[datasource]` 帶 `addr=0x68` |
+| V-7 | 套用後 F5 | 新裝置的卡片綠色、粗外框、分支線綠色；拔掉時變紅 |
+| V-8 | 除錯中插上 | 不提示；輸出面板說除錯結束後提示；停止除錯後提示列出現 |
+| V-9 | 專案沒有 `.achw` | 提示列 [Create and add devices]；建立 `<專案名>.achw` 並加入 |
+| V-10 | `live.autodetect = auto`／`off` | `auto` 直接掃描並開確認視窗；`off` 不提示 |
+| V-11 | CH341 | 收不到 NACK：掃描用讀到的內容判斷，記錄實際找到哪些位址 |
 
 ## 目前測試（Linux，2026-11-20）
 

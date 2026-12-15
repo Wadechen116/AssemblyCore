@@ -389,6 +389,16 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 測試：services 新增 16 項（加入、移除、排序、改名、找 `.include`、檔案系統改名）；UI 測試 `theProjectTreeEditsTheProject`。新增 50 段繁中翻譯。
 * 尚未確認：實際用滑鼠拖曳（測試直接呼叫拖放的處理函式，Qt 的拖放事件在 offscreen 測試送不到）。
 
+### 2.46 Edge 自動偵測 P4：插上轉接器時加入 Edge 裝置（2026-12-15）
+
+* 使用者決定：(1a) 插上專案沒用到的轉接器時，編輯器上方提示列「[Scan and add devices] [Not now]」，按了才掃描；(2b) 一律新增裝置，即使已有同一種 sensor 的模擬裝置；(3a) 有回應但對不上 sensor 定義的位址只列出、不加入；(4a) 除錯中不提示，除錯結束後才提示；(5a) 專案沒有 `.achw` 時提示列是「Create and add devices」，先建立新的 `.achw` 再套用。
+* `services/`：`edge_plan`（純 C++17：`edgeAdapterUsed`、`edgeProbes`（專案的 sensor 定義＋`lib/sensors/` 函式庫）、`planEdge`、`applyEdgePlan`（先過 `validateHardware`）、`edgePick`）、`edge_scan`（`EdgeScan`：背景執行緒掃描、可取消，結果經 dispatcher 回 UI 執行緒）。
+* 加入的內容：一個 `[connection]`（類型＋序號或 index 為名，綁這台轉接器）；每個對上的 sensor 一個新 `[device]`（`kind = virtual`、DeviceMap 第一個空的 index、模擬位址被占用時改用下一個空的並寫 `addr=`）與 `[datasource] live`；定義來自函式庫時連同 `[sensor]`。DeviceMap 已滿、沒有空位址、沒有定義的略過並說明。
+* 畫面：提示列（掃描進度、[Stop]）；確認視窗列出連線、裝置（每個可取消勾選）、不明位址、略過的；[Add] 存 `.achw` 與產生的 `.inc`／環境檔、綁定轉接器、輸出面板逐項記錄 `[adapters] added to …`、重新建置；使用者的程式不改。ISA Top：真實 Edge 裝置的卡片（live 綠、已拔除紅）有自己的粗外框，分支線同色；虛擬裝置維持細外框、灰色分支線（`IsaTopView::cardColour`）。設定 `live.autodetect`（`ask`／`auto`／`off`）。
+* 測試：services `t_edge_plan`、`t_edge_scan`（31 項）；UI `theEdgeBarOffersToScanAPluggedInAdapter`、`theEdgeOfferCreatesAHardwareDescription`、`theEdgeOfferWaitsForTheDebugSessionToEnd`、`theRealDeviceCardsHaveTheirOwnColours`，並在 `theLiveRelayTalksToARealSensor` 檢查卡片來源。
+* 手冊第 6 章新增 6.5 節操作步驟；`AssemblyCoreIDE/docs/IDE_PLAN.md` P4 完成，P5 改為實機驗證清單。沒有接硬體實測。
+* 細節：`docs/EDGE_SENSORS.md` 10.19。
+
 ### 2.45 Edge 自動偵測 P3：插拔偵測、轉接器清單與使用權（2026-12-15）
 
 * 使用者決定：(1b) 有序號綁序號；(2a) 除錯中被拔除→卡片「已拔除」、下一筆交易照 10.6.1；(3a) 插回不自動接回；(4a) 已確認 AutoDetectDevice 0.3.1 含 CH341 列舉修正（`bff92f4` 是 `7e13e0c` 的祖先）。

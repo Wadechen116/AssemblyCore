@@ -36,6 +36,8 @@ SERVICE_SOURCES = \
     $$IDE_DIR/services/adapters/xfer_plan.cpp \
     $$IDE_DIR/services/adapters/lease_book.cpp \
     $$IDE_DIR/services/adapters/adapter_watch.cpp \
+    $$IDE_DIR/services/edge_plan.cpp \
+    $$IDE_DIR/services/edge_scan.cpp \
     $$IDE_DIR/services/blocks/block_theme.cpp \
     $$IDE_DIR/services/blocks/block_shapes.cpp \
     $$IDE_DIR/services/blocks/block_layout.cpp \

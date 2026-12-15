@@ -85,6 +85,11 @@ std::vector<SettingInfo> buildCatalog() {
                               {{"library", QT_TRANSLATE_NOOP("SettingsCatalog", "AutoDetectDevice library")}, {"sdk", QT_TRANSLATE_NOOP("SettingsCatalog", "WCH SDK (CH341DLLA64.DLL)")}},
                               QT_TRANSLATE_NOOP("SettingsCatalog", "CH341 driver"),
                               QT_TRANSLATE_NOOP("SettingsCatalog", "Which code talks to a CH341 for the real I2C devices: the AutoDetectDevice library (like the other USB-I2C adapters) or WCH's own SDK directly (the driver of earlier versions). Connections opened after the change use it. Only the Windows build has the library; elsewhere the SDK is used.")));
+    v.push_back(choiceSetting("debug", "live.autodetect", "ask",
+                              {{"ask", QT_TRANSLATE_NOOP("SettingsCatalog", "Ask first")}, {"auto", QT_TRANSLATE_NOOP("SettingsCatalog", "Scan without asking")},
+                               {"off", QT_TRANSLATE_NOOP("SettingsCatalog", "Off")}},
+                              QT_TRANSLATE_NOOP("SettingsCatalog", "Add sensors when an adapter is plugged in"),
+                              QT_TRANSLATE_NOOP("SettingsCatalog", "When a USB-I2C adapter that no connection of the project uses is plugged in: offer to look for the sensors on its bus (a bar above the editors), look right away, or do nothing. The sensors found are added to the hardware description only after you confirm them. Not while debugging: the offer comes when the session ends.")));
     v.push_back(boolSetting("debug", "live.hotplug", true, QT_TRANSLATE_NOOP("SettingsCatalog", "Watch for USB-I2C adapters being plugged in"),
                             QT_TRANSLATE_NOOP("SettingsCatalog", "Keeps the list of USB-I2C adapters (status bar, Hardware Designer) up to date as they are plugged in and pulled out. Off: the list is refreshed only when you click the adapter count in the status bar. Needs the Windows build with the AutoDetectDevice library.")));
     return v;

@@ -36,6 +36,9 @@
 #include <QTextBrowser>
 #include <QDialog>
 #include <QVBoxLayout>
+#include <QFrame>
+#include <QHeaderView>
+#include <QTableWidget>
 
 #include "fs.h"
 #include "artifacts.h"
@@ -58,6 +61,7 @@
 #include "sim_panels.h"
 #include "eeprom_tool.h"
 #include "hardware_link.h"
+#include "qt_dispatcher.h"
 #include "i18n.h"
 #include "templates.h"
 #include "text_util.h"
@@ -87,6 +91,31 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
     tabs_->setMovable(true);
     tabs_->setDocumentMode(true);
     find_ = new FindBar;
+    {   // Edge auto-detection (docs/EDGE_SENSORS.md 10.19): a bar above the editors when an adapter is plugged in
+        edgeBar_ = new QFrame;
+        edgeBar_->setObjectName("edgeBar");
+        edgeBar_->setFrameShape(QFrame::StyledPanel);
+        auto* h = new QHBoxLayout(edgeBar_);
+        h->setContentsMargins(8, 4, 8, 4);
+        edgeText_ = new QLabel;
+        edgeText_->setObjectName("edgeText");
+        edgeText_->setWordWrap(true);
+        edgeGo_ = new QPushButton;
+        edgeGo_->setObjectName("edgeGo");
+        edgeNo_ = new QPushButton;
+        edgeNo_->setObjectName("edgeNo");
+        h->addWidget(edgeText_, 1);
+        h->addWidget(edgeGo_);
+        h->addWidget(edgeNo_);
+        edgeBar_->hide();
+        lay->addWidget(edgeBar_);
+        edgeScan_.reset(new EdgeScan(std::make_shared<QtDispatcher>()));              // the scan's results come back on the UI thread
+        connect(edgeGo_, &QPushButton::clicked, this, [this] { startEdgeScan(edgeAdapter_); });
+        connect(edgeNo_, &QPushButton::clicked, this, [this] {
+            if (edgeScan_ && edgeScan_->running()) edgeScan_->cancel();                // [Stop]: what was found so far is still planned
+            else edgeBar_->hide();
+        });
+    }
     lay->addWidget(tabs_, 1);
     lay->addWidget(find_);
     setCentralWidget(central);
@@ -129,6 +158,10 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
                     if (c->unplugged && adapters::sameAdapter(c->adapter(), a.id))
                         line += tr(" -- connection %1 uses it again from the next debug session").arg(QString::fromStdString(c->name));
             ctx_.log.fire(line);
+            offerEdge(a);
+        });
+        conns_.add(ctx.debugger.updated, [this](const SimUpdate&) {
+            if (!edgePending_.empty() && !ctx_.debugger.active()) QTimer::singleShot(0, this, [this] { offerPendingEdge(); });
         });
         conns_.add(ctx.adapters->removed, [this](const adapters::AdapterInfo& a) { ctx_.log.fire(tr("[adapters] %1 pulled out").arg(adapterName(a))); });
         conns_.add(ctx.debugger.liveUnplugged, [this](const std::string& conn, const std::string& label) {
@@ -1851,6 +1884,237 @@ void MainWindow::refreshAdaptersChip() {
     }
     tip += "\n" + tr("Click to look for adapters again.");
     adaptersChip_->setToolTip(tip);
+}
+
+namespace {
+QString edgeHex(int v, int digits) { return "0x" + QString::number(v, 16).toUpper().rightJustified(digits, '0'); }
+}  // namespace
+
+// ---- Edge auto-detection P4 (docs/EDGE_SENSORS.md 10.19) ----------------------------------------------------------------------------------
+void MainWindow::showEdgeBar(const QString& text, const QString& go, const QString& no) {
+    edgeText_->setText(text);
+    edgeGo_->setText(go);
+    edgeGo_->setVisible(!go.isEmpty());
+    edgeNo_->setText(no);
+    edgeNo_->setVisible(!no.isEmpty());
+    edgeBar_->show();
+}
+
+void MainWindow::offerEdge(const adapters::AdapterInfo& a) {
+    const std::string mode = settingValue(ctx_.settings, "live.autodetect");
+    if (mode == "off" || !ctx_.workspace.hasProject()) return;
+    if (ctx_.debugger.active()) {                                        // 4a: the description is not changed while debugging
+        for (const adapters::AdapterInfo& p : edgePending_) if (adapters::sameAdapter(p.id, a.id)) return;
+        edgePending_.push_back(a);
+        ctx_.log.fire(tr("[adapters] %1: looking for its sensors is offered when the debug session ends").arg(adapterName(a)));
+        return;
+    }
+    if (edgeScan_->running()) return;                                    // one at a time
+    const Project& p = ctx_.workspace.project();
+    if (!p.hardware.empty()) {
+        asmcore::Hardware hw;
+        std::vector<std::string> errs;
+        if (loadHardware(ctx_.workspace, p.absolute(p.hardware), hw, errs) &&
+            edgeAdapterUsed(hw, a, [this](const std::string& c) { return ctx_.debugger.livePick(c); }))
+            return;                                                      // a connection of the project already uses it
+    }
+    edgeAdapter_ = a;
+    if (mode == "auto") { startEdgeScan(a); return; }
+    if (p.hardware.empty())
+        showEdgeBar(tr("%1 was plugged in. This project has no hardware description: create one and add the sensors found on the adapter's bus?").arg(adapterName(a)),
+                    tr("Create and add devices"), tr("Not now"));
+    else
+        showEdgeBar(tr("%1 was plugged in: look for sensors on its bus and add them to the hardware description?").arg(adapterName(a)),
+                    tr("Scan and add devices"), tr("Not now"));
+}
+
+void MainWindow::offerPendingEdge() {
+    if (ctx_.debugger.active() || edgePending_.empty()) return;
+    std::vector<adapters::AdapterInfo> v;
+    v.swap(edgePending_);
+    for (const adapters::AdapterInfo& a : v) {
+        if (ctx_.adapters && !ctx_.adapters->find(a.id)) continue;      // pulled out again meanwhile
+        offerEdge(a);
+        if (edgeBar_->isVisible() || edgeScan_->running()) {             // one offer at a time; the rest wait for the next plug-in
+            break;
+        }
+    }
+}
+
+std::vector<asmcore::HwSensor> MainWindow::sensorLibraryDefinitions() const {
+    IFileSystem& fs = *ctx_.workspace.fileSystem();
+    std::string dir;
+    const QString home = installHome();
+    if (!home.isEmpty()) dir = findSensorLibrary(fs, toStd(home));
+    if (dir.empty()) dir = findSensorLibrary(fs, toStd(QCoreApplication::applicationDirPath()));
+    std::vector<asmcore::HwSensor> v;
+    if (dir.empty()) return v;
+    std::vector<std::string> names = fs.list(dir);
+    std::sort(names.begin(), names.end());
+    for (const std::string& n : names) {
+        if (n.size() < 6 || n.compare(n.size() - 5, 5, ".achw") != 0) continue;
+        std::vector<asmcore::HwSensor> one;
+        std::vector<std::string> errs;
+        if (readSensorFile(fs, dir + "/" + n, one, errs)) v.insert(v.end(), one.begin(), one.end());
+    }
+    return v;
+}
+
+void MainWindow::startEdgeScan(const adapters::AdapterInfo& a) {
+    if (!ctx_.workspace.hasProject() || edgeScan_->running()) return;
+    edgeAdapter_ = a;
+    Project& p = ctx_.workspace.project();
+    if (p.hardware.empty()) {                                            // 5a: a description first
+        std::string base = p.name.empty() ? std::string("board") : p.name, name;
+        for (char& c : base) if (!std::isalnum((unsigned char)c) && c != '_' && c != '-') c = '_';
+        std::string path;
+        for (int i = 1;; i++) {
+            path = p.baseDir() + "/" + base + (i == 1 ? std::string() : "_" + std::to_string(i)) + ".achw";
+            if (!ctx_.workspace.fileSystem()->exists(path)) break;
+        }
+        std::string err;
+        if (!createHardware(ctx_.workspace, path, err)) {
+            showEdgeBar(tr("Cannot create a hardware description: %1").arg(fromStd(err)), QString(), tr("Close"));
+            return;
+        }
+        ctx_.log.fire(tr("Created hardware description %1").arg(fromStd(path)));
+        updateTitle();
+        if (openHardwareAct_) openHardwareAct_->setEnabled(true);
+    }
+    asmcore::Hardware hw;
+    std::vector<std::string> errs;
+    if (!loadHardware(ctx_.workspace, p.absolute(p.hardware), hw, errs)) {
+        showEdgeBar(tr("The hardware description cannot be read: %1").arg(fromStd(errs.empty() ? std::string() : errs[0])), QString(), tr("Close"));
+        return;
+    }
+    const std::vector<asmcore::HwSensor> lib = sensorLibraryDefinitions();
+    const EdgePlan shape = planEdge(hw, a, {}, lib);                     // the connection the plan would add: its type and speed
+    showEdgeBar(tr("Looking for sensors on %1 ...").arg(adapterName(a)), QString(), tr("Stop"));
+    const QString name = adapterName(a);
+    edgeScan_->start(shape.connection, edgePick(a), edgeProbes(hw, lib),
+                     [this, name](int addr) { edgeText_->setText(tr("Looking for sensors on %1: address %2").arg(name, edgeHex(addr, 2))); },
+                     [this, a](const std::string& err, const std::vector<ScanHit>& hits) { edgeScanned(a, err, hits); });
+}
+
+void MainWindow::edgeScanned(const adapters::AdapterInfo& a, const std::string& error, const std::vector<ScanHit>& hits) {
+    if (!error.empty()) {
+        showEdgeBar(tr("Looking for sensors on %1 failed: %2").arg(adapterName(a), fromStd(error)), QString(), tr("Close"));
+        ctx_.log.fire(edgeText_->text());
+        return;
+    }
+    if (!ctx_.workspace.hasProject() || ctx_.workspace.project().hardware.empty()) { edgeBar_->hide(); return; }
+    const Project& p = ctx_.workspace.project();
+    asmcore::Hardware hw;
+    std::vector<std::string> errs;
+    if (!loadHardware(ctx_.workspace, p.absolute(p.hardware), hw, errs)) { edgeBar_->hide(); return; }
+    edgePlan_.reset(new EdgePlan(planEdge(hw, a, hits, sensorLibraryDefinitions())));
+    ctx_.log.fire(tr("[adapters] %1: %2 known sensor(s), %3 other address(es) answered").arg(adapterName(a)).arg(edgePlan_->devices.size()).arg(edgePlan_->unknown.size()));
+    if (edgePlan_->empty()) {
+        showEdgeBar(tr("No known sensor was found on %1 (%2 other address(es) answered: assign them in the Hardware Designer's [Scan the bus]).")
+                        .arg(adapterName(a)).arg(edgePlan_->unknown.size()), QString(), tr("Close"));
+        return;
+    }
+    edgeBar_->hide();
+    showEdgePlan();
+}
+
+void MainWindow::showEdgePlan() {
+    if (!edgePlan_) return;
+    if (edgeDialog_) { edgeDialog_->close(); edgeDialog_->deleteLater(); }
+    auto* dlg = new QDialog(this);
+    edgeDialog_ = dlg;
+    dlg->setObjectName("edgePlanDialog");
+    dlg->setWindowTitle(tr("Add the sensors found on %1").arg(adapterName(edgePlan_->adapter)));
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dlg, &QObject::destroyed, this, [this, dlg] { if (edgeDialog_ == dlg) edgeDialog_ = nullptr; });
+    auto* v = new QVBoxLayout(dlg);
+    const EdgePlan& pl = *edgePlan_;
+    auto* head = new QLabel(tr("These changes go into the hardware description (%1). Untick a device to leave it out.")
+                                .arg(fromStd(ctx_.workspace.project().hardware)));
+    head->setWordWrap(true);
+    v->addWidget(head);
+    auto* t = new QTableWidget(0, 3);
+    t->setObjectName("edgePlanTable");
+    t->setHorizontalHeaderLabels({tr("Add"), tr("Address"), tr("What")});
+    t->horizontalHeader()->setStretchLastSection(true);
+    t->verticalHeader()->setVisible(false);
+    t->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    auto row = [&](const QString& a, const QString& b, const QString& c, int device) {
+        const int r = t->rowCount();
+        t->insertRow(r);
+        auto* it = new QTableWidgetItem(a);
+        if (device >= 0) {
+            it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+            it->setCheckState(Qt::Checked);
+            it->setData(Qt::UserRole, device);
+        }
+        t->setItem(r, 0, it);
+        t->setItem(r, 1, new QTableWidgetItem(b));
+        t->setItem(r, 2, new QTableWidgetItem(c));
+    };
+    const asmcore::HwConnectionType* ct = asmcore::findHwConnectionType(pl.connection.type);
+    row(QString(), QString(), tr("Connection %1 (%2, %3 kHz), bound to %4").arg(fromStd(pl.connection.name), ct ? fromStd(ct->title) : fromStd(pl.connection.type))
+                                  .arg(pl.connection.speed).arg(adapterName(pl.adapter)), -1);
+    for (size_t i = 0; i < pl.devices.size(); i++) {
+        const EdgePlan::Device& d = pl.devices[i];
+        QString what = tr("New device %1: %2, DeviceMap %3, live over %4").arg(fromStd(d.device.name), fromStd(d.device.sensor)).arg(d.device.index).arg(fromStd(pl.connection.name));
+        if (d.fromLibrary) what += tr(" (its sensor definition is added from the library)");
+        if (!d.note.empty()) what += " -- " + fromStd(d.note);
+        row(QString(), edgeHex(d.realAddr, 2), what, (int)i);
+    }
+    for (const EdgePlan::Unknown& u : pl.unknown) {
+        QString bytes;
+        for (uint8_t b : u.bytes) bytes += (bytes.isEmpty() ? "" : " ") + edgeHex(b, 2);
+        row(QString(), edgeHex(u.addr, 2), bytes.isEmpty() ? tr("Answers, identity not known (not added)") : tr("Answers (reads %1), identity not known (not added)").arg(bytes), -1);
+    }
+    for (const EdgePlan::Skipped& s : pl.skipped) row(QString(), edgeHex(s.addr, 2), tr("%1: not added -- %2").arg(fromStd(s.sensor), fromStd(s.why)), -1);
+    t->resizeColumnsToContents();
+    v->addWidget(t, 1);
+    auto* bb = new QDialogButtonBox;
+    QPushButton* add = bb->addButton(tr("Add"), QDialogButtonBox::AcceptRole);
+    add->setObjectName("edgeApply");
+    bb->addButton(QDialogButtonBox::Cancel);
+    v->addWidget(bb);
+    connect(bb, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
+    connect(add, &QPushButton::clicked, dlg, [this, dlg, t] {
+        if (!edgePlan_) return;
+        EdgePlan plan = *edgePlan_;
+        for (int r = 0; r < t->rowCount(); r++) {
+            QTableWidgetItem* it = t->item(r, 0);
+            const QVariant di = it ? it->data(Qt::UserRole) : QVariant();
+            if (di.isValid() && di.toInt() >= 0 && di.toInt() < (int)plan.devices.size()) plan.devices[(size_t)di.toInt()].include = it->checkState() == Qt::Checked;
+        }
+        QString err;
+        if (applyEdgePlanNow(plan, &err)) dlg->accept();
+        else warn(tr("Add devices"), err);
+    });
+    dlg->resize(760, 360);
+    dlg->open();
+}
+
+bool MainWindow::applyEdgePlanNow(const EdgePlan& plan, QString* error) {
+    auto fail = [&](const QString& m) { if (error) *error = m; return false; };
+    if (!ctx_.workspace.hasProject() || ctx_.workspace.project().hardware.empty()) return fail(tr("The project has no hardware description"));
+    if (ctx_.debugger.active()) return fail(tr("Stop debugging first: the hardware description is not changed while debugging"));
+    const Project& p = ctx_.workspace.project();
+    const std::string path = p.absolute(p.hardware);
+    asmcore::Hardware hw;
+    std::vector<std::string> errs;
+    if (!loadHardware(ctx_.workspace, path, hw, errs)) return fail(tr("The hardware description cannot be read: %1").arg(fromStd(errs.empty() ? std::string() : errs[0])));
+    std::vector<std::string> msgs;
+    std::string err;
+    if (!applyEdgePlan(hw, plan, msgs, err)) return fail(fromStd(err));
+    applyHardware(ctx_.workspace, path, hw);
+    const HardwareFiles f = hardwareFiles(path, hw);
+    for (const std::string& file : {f.achw, f.include, f.env}) {
+        std::string e;
+        if (!ctx_.workspace.save(file, e)) return fail(fromStd(e));
+    }
+    ctx_.debugger.setLivePick(plan.connection.name, edgePick(plan.adapter));
+    for (const std::string& m : msgs) ctx_.log.fire(tr("[adapters] added to %1: %2").arg(fromStd(p.hardware), fromStd(m)));
+    statusBar()->showMessage(tr("Added the sensors found on %1 to the hardware description").arg(adapterName(plan.adapter)), 5000);
+    ctx_.requestBuild.fire();
+    return true;
 }
 
 }  // namespace acide
