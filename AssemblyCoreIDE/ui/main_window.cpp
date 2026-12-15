@@ -11,6 +11,8 @@
 #include <QDateTime>
 #include <QDialogButtonBox>
 #include <QLabel>
+
+#include "adapter_texts.h"
 #include <QTreeWidget>
 
 #include <QTabBar>
@@ -112,6 +114,30 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
     statusBar()->addPermanentWidget(paramsChip_);
     conns_.add(ctx.debugger.simParams().changed, [this] { paramsChip_->setText(simParamsSummary(ctx_)); });
     paramsChip_->setText(simParamsSummary(ctx_));
+    if (ctx.adapters) {                                                  // the USB-I2C adapters (docs/EDGE_SENSORS.md 10.18)
+        adaptersChip_ = new QPushButton;
+        adaptersChip_->setObjectName("adaptersChip");
+        adaptersChip_->setFlat(true);
+        connect(adaptersChip_, &QPushButton::clicked, this, [this] { if (ctx_.adapters) ctx_.adapters->rescan(); });
+        statusBar()->addPermanentWidget(adaptersChip_);
+        conns_.add(ctx.adapters->changed, [this] { refreshAdaptersChip(); });
+        conns_.add(ctx.adapters->arrived, [this](const adapters::AdapterInfo& a) {
+            QString line = tr("[adapters] %1 plugged in").arg(adapterName(a));
+            std::shared_ptr<LiveRelay> r = ctx_.debugger.liveRelay();
+            if (r)
+                for (const auto& c : r->connections())
+                    if (c->unplugged && adapters::sameAdapter(c->adapter(), a.id))
+                        line += tr(" -- connection %1 uses it again from the next debug session").arg(QString::fromStdString(c->name));
+            ctx_.log.fire(line);
+        });
+        conns_.add(ctx.adapters->removed, [this](const adapters::AdapterInfo& a) { ctx_.log.fire(tr("[adapters] %1 pulled out").arg(adapterName(a))); });
+        conns_.add(ctx.debugger.liveUnplugged, [this](const std::string& conn, const std::string& label) {
+            ctx_.log.fire(tr("[live] connection %1: %2 was pulled out while the simulation uses it. Its devices' cards say so and its next "
+                             "transaction fails (docs/EDGE_SENSORS.md 10.6.1); plugging it back in does not take it back before the next debug session.")
+                              .arg(QString::fromStdString(conn), QString::fromStdString(label)));
+        });
+        refreshAdaptersChip();
+    }
     statusBar()->addPermanentWidget(debugLabel_);
     statusBar()->addPermanentWidget(buildLabel_);
     statusBar()->addPermanentWidget(caretLabel_);
@@ -1804,6 +1830,27 @@ void MainWindow::closeEvent(QCloseEvent* e) {
     if (!closeProject()) { e->ignore(); return; }
     saveWindowState();
     e->accept();
+}
+
+void MainWindow::refreshAdaptersChip() {
+    if (!adaptersChip_ || !ctx_.adapters) return;
+    const adapters::AdapterWatch& w = *ctx_.adapters;
+    int plugged = 0, lost = 0;
+    QStringList lines;
+    for (const adapters::AdapterStatus& s : w.adapters()) {
+        if (s.state == adapters::AdapterState::Unplugged) lost++;
+        else plugged++;
+        lines << adapterName(s.info) + ": " + adapterStateText(s);
+    }
+    adaptersChip_->setText(lost ? tr("USB-I2C: %1, %2 pulled out").arg(plugged).arg(lost) : tr("USB-I2C: %1").arg(plugged));
+    QString tip = lines.isEmpty() ? tr("No USB-I2C adapter is plugged in.") : lines.join("\n");
+    if (!w.watching()) {
+        const std::string why = w.hotplugUnavailable();
+        tip += "\n\n" + (why.empty() ? tr("Not watching for adapters being plugged in (setting \"Watch for USB-I2C adapters being plugged in\" is off).")
+                                       : tr("Not watching for adapters being plugged in: %1").arg(QString::fromStdString(why)));
+    }
+    tip += "\n" + tr("Click to look for adapters again.");
+    adaptersChip_->setToolTip(tip);
 }
 
 }  // namespace acide

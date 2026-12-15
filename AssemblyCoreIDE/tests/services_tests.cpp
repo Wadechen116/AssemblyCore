@@ -36,6 +36,7 @@
 #include "live_relay.h"
 #include "adapters/hotplug_port.h"
 #include "adapters/link_registry.h"
+#include "adapters/adapter_watch.h"
 #include "adapters/ch341_sdk_provider.h"
 #include "adapters/xfer_plan.h"
 #ifdef ACIDE_HAVE_ADM_HEADERS
@@ -2044,6 +2045,205 @@ static void t_adm_layer() {
     }
 }
 
+// P3 of the Edge auto-detection plan: which adapters are plugged in, who uses them, and what a debug session does when one is pulled out
+// (docs/EDGE_SENSORS.md 10.18). No hardware: a listing provider stands in for a vendor family, ManualHotplug for the operating system.
+namespace {
+class ListingProvider : public adapters::IAdapterProvider {
+public:
+    explicit ListingProvider(std::string t) : t_(std::move(t)) {}
+    std::string type() const override { return t_; }
+    std::string unavailable() const override { return std::string(); }
+    bool list(std::vector<adapters::AdapterInfo>& out, std::string& why) override {
+        lists++;
+        out = plugged;
+        if (!refuse.empty()) { why = refuse; out.clear(); return false; }
+        return true;
+    }
+    std::unique_ptr<I2cLink> makeLink(const adapters::AdapterId&, int) override { return nullptr; }
+    void plug(int index, const std::string& serial) {
+        adapters::AdapterInfo a;
+        a.id.type = t_;
+        a.id.index = index;
+        a.id.serial = serial;
+        a.label = t_ + " #" + std::to_string(index);
+        plugged.push_back(a);
+    }
+    void pull(const std::string& serial) {
+        plugged.erase(std::remove_if(plugged.begin(), plugged.end(), [&](const adapters::AdapterInfo& a) { return a.id.serial == serial; }), plugged.end());
+    }
+    std::vector<adapters::AdapterInfo> plugged;
+    std::string refuse;
+    int lists = 0;
+private:
+    std::string t_;
+};
+}  // namespace
+
+static void t_adapter_watch() {
+    using namespace adapters;
+    using namespace asmcore;
+    // ids and picks
+    AdapterId a{"ch347", "SN1", 0}, b{"ch347", "SN1", 3}, c{"ch347", "", 0}, d{"ch347", "SN2", 0}, e{"ft260", "SN1", 0};
+    check(sameAdapter(a, b) && sameAdapter(a, c) && !sameAdapter(a, d) && !sameAdapter(a, e), "same adapter: by serial when both have one, else by index; never across types");
+    AdapterPick pk = 3;
+    check(pk.index == 3 && pk.serial.empty() && AdapterPick(1, "X").idOf("cp2112").key() == "cp2112:X", "a pick: an index alone, or a serial number");
+
+    // the lease book
+    {
+        LeaseBook book;
+        int fired = 0;
+        const int h = book.onChange([&] { fired++; });
+        LeaseBook::LeasePtr l1 = book.take(a, "debug", "CH347 SN1");
+        LeaseBook::LeasePtr l2 = book.take(c, "test");
+        LeaseBook::LeasePtr l3 = book.take(c, "test");
+        check(fired == 3 && book.held().size() == 1 && book.held()[0].id.serial == "SN1" && book.holdersOf(c) == "debug, test",
+              "leases of one adapter are merged: the more exact id, each holder once");
+        l2.reset();
+        check(book.holdersOf(a) == "debug, test", "a holder with two leases still holds it after giving one back");
+        l3.reset();
+        l1.reset();
+        check(book.held().empty() && fired == 6 && book.holdersOf(a).empty(), "given back when the last copy goes; every change is told");
+        book.removeOnChange(h);
+        LeaseBook::LeasePtr l4 = book.take(d, "scan");
+        check(fired == 6, "a removed hook is not called");
+    }
+
+    // the adapter list
+    LinkRegistry reg;
+    auto p347 = std::make_shared<ListingProvider>("ch347");
+    auto p260 = std::make_shared<ListingProvider>("ft260");
+    reg.add(p347);
+    reg.add(p260);
+    p347->plug(0, "SN1");
+    auto disp = std::make_shared<QueueDispatcher>();
+    auto hp = std::make_shared<ManualHotplug>();
+    LeaseBook book;
+    {
+        AdapterWatch w(reg, disp, hp, book);
+        std::vector<std::string> ev;
+        int changed = 0;
+        w.arrived.connect([&](const AdapterInfo& x) { ev.push_back("+" + x.id.key()); });
+        w.removed.connect([&](const AdapterInfo& x) { ev.push_back("-" + x.id.key()); });
+        w.changed.connect([&] { changed++; });
+        std::string why;
+        check(w.start(why) && why.empty() && w.watching() && hp->running() && w.scanned(), "it starts: the first list is made and plug-ins are followed");
+        check(w.adapters().size() == 1 && w.adapters()[0].state == AdapterState::Free && ev.empty() && changed == 1,
+              "the first list: what is plugged in, free; no 'arrived' for what was already there");
+        p347->plug(1, "SN9");
+        p260->plug(0, "F1");
+        hp->fire();
+        check(w.adapters().size() == 1, "a report is listed on the source's thread and applied on the owner's (nothing yet)");
+        disp->runPending();
+        check(w.adapters().size() == 3 && ev == std::vector<std::string>({"+ch347:SN9", "+ft260:F1"}) && changed == 2,
+              "after the owner's turn: two adapters arrived, in the core table's order", std::to_string(ev.size()));
+        check(w.adapters()[0].info.id.key() == "ch347:SN1" && w.adapters()[1].info.id.key() == "ch347:SN9" && w.adapters()[2].info.id.type == "ft260",
+              "listed by type (the core table's order), then index");
+        check(w.adaptersOf("ch347").size() == 2 && w.find(AdapterId{"ft260", "F1", 7}) != nullptr, "per type; found by serial whatever the index");
+        // a debug session takes one
+        LeaseBook::LeasePtr dbg = book.take(AdapterId{"ch347", "SN1", 0}, "debug", "CH347 SN1");
+        disp->runPending();
+        const AdapterStatus* st = w.find(AdapterId{"ch347", "SN1", 0});
+        check(st && st->state == AdapterState::InUse && st->holders == "debug" && changed == 3, "in use: the lease book says who holds it");
+        // pulled out while in use, then plugged back in
+        ev.clear();
+        p347->pull("SN1");
+        hp->fire();
+        disp->runPending();
+        st = w.find(AdapterId{"ch347", "SN1", 0});
+        check(ev == std::vector<std::string>({"-ch347:SN1"}) && st && st->state == AdapterState::Unplugged && st->info.label == "CH347 SN1" && st->holders == "debug",
+              "pulled out while in use: removed, and kept in the list as unplugged with the holder's label");
+        p347->plug(2, "SN1");
+        hp->fire();
+        disp->runPending();
+        st = w.find(AdapterId{"ch347", "SN1", 0});
+        check(ev.back() == "+ch347:SN1" && st && st->state == AdapterState::InUse && st->info.id.index == 2, "plugged back in (another index): the same adapter, in use again");
+        dbg.reset();
+        disp->runPending();
+        st = w.find(AdapterId{"ch347", "SN1", 0});
+        check(st && st->state == AdapterState::Free, "given back: free");
+        // pulled out while nobody uses it: gone from the list
+        p260->pull("F1");
+        hp->fire();
+        disp->runPending();
+        check(!w.find(AdapterId{"ft260", "F1", 0}) && w.adapters().size() == 2, "pulled out while free: gone");
+        // a type that cannot list: a problem, and an adapter of it held is not called unplugged (its presence is unknown)
+        p260->refuse = "FT260: the vendor's library (LibFT260.dll) was not found next to the IDE";
+        LeaseBook::LeasePtr t = book.take(AdapterId{"ft260", "", 0}, "test");
+        w.rescan();
+        disp->runPending();
+        check(w.problems().count("ft260") && w.problems().at("ft260").find("LibFT260.dll") != std::string::npos && !w.find(AdapterId{"ft260", "", 0}),
+              "a type that cannot be listed is a problem; its held adapter is not shown as pulled out");
+        t.reset();
+        p260->refuse.clear();
+        // stopped: reports are no longer followed
+        w.stop();
+        check(!w.watching() && !hp->running(), "stopped: the source is stopped");
+        const int lists = p347->lists;
+        hp->fire();
+        disp->runPending();
+        check(p347->lists == lists, "a report after stop() lists nothing");
+        w.rescan();
+        check(p347->lists == lists + 1, "the list is still made by hand");
+        // a report already on its way when the list goes away: nothing runs on a destroyed list
+        std::string w2;
+        w.start(w2);
+        hp->fire();
+    }
+    disp->runPending();
+    check(true, "a report applied after the list was destroyed does nothing");
+    {
+        auto none = std::make_shared<NullHotplug>("no hot-plug here");
+        AdapterWatch w(reg, disp, none, book);
+        std::string why;
+        check(!w.start(why) && why == "no hot-plug here" && !w.watching() && w.scanned() && w.adapters().size() == 2,
+              "without hot-plug: start says why, the list is made anyway");
+    }
+    const std::string hw = makeBuiltInHotplug()->unavailable();
+    check(builtWithAdapterLibrary() ? hw.empty() : hw.find("needs the Windows build of the IDE with the AutoDetectDevice library") != std::string::npos,
+          "the IDE's hot-plug source: the library's watcher, or one that says what it needs");
+
+    // the links the IDE hands out carry leases
+    {
+        Hardware h;
+        std::vector<std::string> errs;
+        parseHardware("[hardware]\nname = t\n[device imu]\naddr = 0x68\nindex = 0\nkind = virtual\nfield gx = 0x43 s16be\ngen gx = fixed value=7\n"
+                      "[connection bench]\ntype = ch347\nspeed = 400\n[datasource]\nimu = live bench\n", h, errs);
+        std::shared_ptr<FakeLink> fake = std::make_shared<FakeLink>("CH347 SN1", true);
+        fake->regs[0x68][0x75] = 0x68;
+        setLinkMakerForTests([&](const HwConnection&, int) { return fake; });
+        LeaseBook& ide = LeaseBook::instance();
+        const AdapterId id{"ch347", "SN1", 0};
+        std::shared_ptr<LiveRelay> relay = LiveRelay::fromHardware(h, [](const std::string&) { return AdapterPick(0, "SN1"); });
+        check(relay && relay->connections()[0]->serial == "SN1" && relay->connections()[0]->adapter().key() == "ch347:SN1" && ide.holdersOf(id) == "debug",
+              "a debug session's relay binds the connection to the serial number and holds the adapter");
+        std::vector<uint8_t> out;
+        check(relay && relay->connections()[0]->link.get() == fake.get(), "the relay's link is the shared link itself");
+        check(testLinkRead(h.connections[0], AdapterPick(0, "SN1"), 0x68, 0x75, 1, out).empty() && out.size() == 1 && out[0] == 0x68 && ide.holdersOf(id) == "debug",
+              "a test read holds it only while it reads");
+        check(relay && relay->adapterRemoved(AdapterId{"ch347", "SN2", 0}).empty() && !relay->connections()[0]->unplugged, "another adapter pulled out: nothing changes");
+        check(relay && relay->adapterRemoved(AdapterId{"ch347", "SN1", 5}) == std::vector<std::string>({"bench"}) && relay->connections()[0]->unplugged &&
+                  relay->adapterRemoved(id).empty(), "its adapter pulled out: the connection is marked once");
+        relay.reset();
+        check(ide.holdersOf(id).empty(), "the relay gone: the adapter is given back");
+        setLinkMakerForTests(nullptr);
+    }
+
+    // the local settings: serial number and index
+    {
+        DebugRig r(kFinite);
+        r.dbg.setLivePick("bench", AdapterPick(2, "SN7"));
+        check(r.dbg.livePick("bench").serial == "SN7" && r.dbg.livePick("bench").index == 2 && r.settings.get(liveSerialKey("/p/p.acproj", "bench")) == "SN7",
+              "a connection bound to a serial number (and the index it had)");
+        r.dbg.setLiveIndex("bench", 1);
+        check(r.dbg.livePick("bench").serial.empty() && r.dbg.liveIndex("bench") == 1 && !r.settings.has(liveSerialKey("/p/p.acproj", "bench")),
+              "set by index alone: the serial number is forgotten");
+        AdapterWatch w(reg, r.disp, hp, book);
+        r.dbg.setAdapterWatch(&w);
+        check(r.dbg.adapterWatch() == &w, "the debugger follows the adapter list");
+        r.dbg.setAdapterWatch(nullptr);
+    }
+}
+
 static void t_session() {
     std::printf("\nSimulator session\n");
     using namespace asmcore;
@@ -3194,6 +3394,7 @@ int main() {
     t_live_relay();
     t_adapter_layer();
     t_adm_layer();
+    t_adapter_watch();
     t_live_run();
     t_auto_debug();
     t_auto_fix();

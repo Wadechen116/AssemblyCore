@@ -12,6 +12,9 @@
 #include <functional>
 #include <set>
 
+#include <memory>
+
+#include "adapters/adapter_watch.h"
 #include "live_relay.h"
 #include "settings.h"
 #include "signal.h"
@@ -171,9 +174,17 @@ public:
     void setRecordLive(bool on);
     std::string recordingPath() const { return recordPath_; }       // this session's file ("" = nothing is recorded)
     bool saveRecording(std::string& why);                            // now (nothing to do: true)
-    // Which adapter a connection uses on this PC (a local setting; 0 when never set).
+    // Which adapter a connection uses on this PC (local settings live.serial.* / live.index.*; index 0 and no serial when never set). A
+    // connection bound to a serial number finds its adapter by it wherever it is plugged in (docs/EDGE_SENSORS.md 10.18).
     int liveIndex(const std::string& connection) const;
-    void setLiveIndex(const std::string& connection, int index);
+    void setLiveIndex(const std::string& connection, int index);      // by index alone (forgets a serial number)
+    adapters::AdapterPick livePick(const std::string& connection) const;
+    void setLivePick(const std::string& connection, const adapters::AdapterPick& pick);
+    // The IDE's adapter list (adapters/adapter_watch.h; null = none). When an adapter a debug session relays over is pulled out, the relay's
+    // connections on it are marked (LiveRelay::adapterRemoved) and liveUnplugged fires for each: the connection and the adapter's label.
+    void setAdapterWatch(adapters::AdapterWatch* w);
+    adapters::AdapterWatch* adapterWatch() const { return watch_; }
+    Signal<const std::string&, const std::string&> liveUnplugged;
 
 private:
     SnapshotPtr programForMapping() const;
@@ -206,6 +217,8 @@ private:
     // The [datasource] replays of the project's description: device -> recording (read from the files). false + why: a file is missing or wrong.
     bool replaysOf(const asmcore::Hardware& hw, const std::string& achwPath, std::map<std::string, asmcore::sim::ReplaySource>& out, std::string& why) const;
     ConnectionBag conns_;
+    adapters::AdapterWatch* watch_ = nullptr;
+    std::unique_ptr<ConnectionBag> watchConns_;
 };
 
 }  // namespace acide

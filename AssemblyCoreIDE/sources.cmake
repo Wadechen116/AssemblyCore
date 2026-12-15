@@ -29,6 +29,8 @@ set(ACIDE_SERVICE_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/services/adapters/link_registry.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/adapters/ch341_sdk_provider.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/adapters/xfer_plan.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/services/adapters/lease_book.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/services/adapters/adapter_watch.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/blocks/block_theme.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/blocks/block_shapes.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/blocks/block_layout.cpp

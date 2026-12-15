@@ -2,6 +2,33 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="zh_TW" sourcelanguage="en_US">
 <context>
+    <name>AdapterTexts</name>
+    <message>
+        <source>debugging</source>
+        <translation>除錯</translation>
+    </message>
+    <message>
+        <source>test read</source>
+        <translation>測試連線</translation>
+    </message>
+    <message>
+        <source>bus scan</source>
+        <translation>掃描匯流排</translation>
+    </message>
+    <message>
+        <source>plugged in</source>
+        <translation>已插上</translation>
+    </message>
+    <message>
+        <source>in use (%1)</source>
+        <translation>使用中（%1）</translation>
+    </message>
+    <message>
+        <source>pulled out while in use (%1)</source>
+        <translation>使用中被拔除（%1）</translation>
+    </message>
+</context>
+<context>
     <name>AllParamsDialog</name>
     <message>
         <source>Simulator parameters</source>
@@ -2422,6 +2449,10 @@ Double click on the time line: wind the simulator back to that cycle (what is la
         <source>virtual (left the recording)</source>
         <translation>虛擬（已離開錄製）</translation>
     </message>
+    <message>
+        <source>%1 (pulled out)</source>
+        <translation>%1（已拔除）</translation>
+    </message>
 </context>
 <context>
     <name>ListingPanel</name>
@@ -3675,6 +3706,14 @@ The decoder made of the bytes: %4</source>
     <message>
         <source>Which code talks to a CH341 for the real I2C devices: the AutoDetectDevice library (like the other USB-I2C adapters) or WCH&apos;s own SDK directly (the driver of earlier versions). Connections opened after the change use it. Only the Windows build has the library; elsewhere the SDK is used.</source>
         <translation>真實 I2C 裝置經 CH341 時用哪一套程式：AutoDetectDevice 函式庫（和其他 USB-I2C 轉接器相同），或直接用 WCH 自己的 SDK（舊版用的驅動）。變更後新開啟的連線才使用。只有 Windows 版有函式庫，其他情況一律用 SDK。</translation>
+    </message>
+    <message>
+        <source>Watch for USB-I2C adapters being plugged in</source>
+        <translation>監看 USB-I2C 轉接器插拔</translation>
+    </message>
+    <message>
+        <source>Keeps the list of USB-I2C adapters (status bar, Hardware Designer) up to date as they are plugged in and pulled out. Off: the list is refreshed only when you click the adapter count in the status bar. Needs the Windows build with the AutoDetectDevice library.</source>
+        <translation>轉接器清單（狀態列、硬體設計器）隨 USB-I2C 轉接器插拔更新。關掉時，只在按狀態列的轉接器數量時重新尋找。需要有 AutoDetectDevice 函式庫的 Windows 版。</translation>
     </message>
 </context>
 <context>
@@ -6005,10 +6044,6 @@ fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</trans
         <translation>連線（轉接器）</translation>
     </message>
     <message>
-        <source>Adapter index (this PC)</source>
-        <translation>轉接器 index（本機）</translation>
-    </message>
-    <message>
         <source>I2C kHz</source>
         <translation>I2C kHz</translation>
     </message>
@@ -6075,14 +6110,6 @@ fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</trans
     <message>
         <source>No device uses connection %1 yet: set a device&apos;s source to live first.</source>
         <translation>還沒有裝置使用連線 %1：請先把某個裝置的來源設成 live。</translation>
-    </message>
-    <message>
-        <source>Connection %1 (%2 #%3): %4</source>
-        <translation>連線 %1（%2 #%3）：%4</translation>
-    </message>
-    <message>
-        <source>Connection %1 (%2 #%3): %4 at %5, register %6 reads %7</source>
-        <translation>連線 %1（%2 #%3）：%4 位址 %5，暫存器 %6 讀到 %7</translation>
     </message>
     <message>
         <source> (the expected identity: OK)</source>
@@ -6185,10 +6212,6 @@ fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</trans
         <translation>讀到的值</translation>
     </message>
     <message>
-        <source>Scan of connection %1 (%2 #%3) failed: %4</source>
-        <translation>掃描連線 %1（%2 #%3）失敗：%4</translation>
-    </message>
-    <message>
         <source>Scan the bus</source>
         <translation>掃描匯流排</translation>
     </message>
@@ -6208,15 +6231,51 @@ fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</trans
         <source>unknown</source>
         <translation>不明</translation>
     </message>
-    <message numerus="yes">
-        <source>Connection %1 (%2 #%3): %n address(es) answered</source>
-        <translation>
-            <numerusform>連線 %1（%2 #%3）：%n 個位址有回應</numerusform>
-        </translation>
+    <message>
+        <source>Adapter (this PC)</source>
+        <translation>轉接器（本機）</translation>
     </message>
     <message>
-        <source>Which adapter of this type on this PC (0 = the first one plugged in). Kept in the IDE settings, not in the project.</source>
-        <translation>這台電腦上的第幾個此類轉接器（0 = 第一個插上的）。記在 IDE 設定，不寫進專案。</translation>
+        <source>State</source>
+        <translation>狀態</translation>
+    </message>
+    <message>
+        <source>Which adapter of this type on this PC. One with a serial number is found by it wherever it is plugged in; otherwise by its index (0 = the first one plugged in). Kept in the IDE settings, not in the project.</source>
+        <translation>這台電腦上用哪一個此類轉接器。有序號的依序號尋找，插在哪個插孔都可以；沒有序號的依 index（0 = 第一個插上的）。記在 IDE 設定，不寫進專案。</translation>
+    </message>
+    <message>
+        <source>%1 (not plugged in)</source>
+        <translation>%1（未插上）</translation>
+    </message>
+    <message>
+        <source>#%1 (by index)</source>
+        <translation>#%1（依 index）</translation>
+    </message>
+    <message>
+        <source>cannot be listed: %1</source>
+        <translation>無法列出：%1</translation>
+    </message>
+    <message>
+        <source>not plugged in</source>
+        <translation>未插上</translation>
+    </message>
+    <message>
+        <source>Connection %1 (%2): %3</source>
+        <translation>連線 %1（%2）：%3</translation>
+    </message>
+    <message>
+        <source>Connection %1 (%2): %3 at %4, register %5 reads %6</source>
+        <translation>連線 %1（%2）：%3 位於 %4，暫存器 %5 讀到 %6</translation>
+    </message>
+    <message>
+        <source>Scan of connection %1 (%2) failed: %3</source>
+        <translation>掃描連線 %1（%2）失敗：%3</translation>
+    </message>
+    <message numerus="yes">
+        <source>Connection %1 (%2): %n address(es) answered</source>
+        <translation>
+            <numerusform>連線 %1（%2）：%n 個位址有回應</numerusform>
+        </translation>
     </message>
 </context>
 <context>
@@ -7382,6 +7441,46 @@ AUTO %2 處（看一眼即可）、CHECK %3 處（請確認）、TODO %4 處（�
     <message>
         <source>Every setting of the IDE and the options of the open project, each with what it does</source>
         <translation>IDE 的所有設定與目前專案的選項，每一項都附說明</translation>
+    </message>
+    <message>
+        <source>[adapters] %1 plugged in</source>
+        <translation>[adapters] %1 已插上</translation>
+    </message>
+    <message>
+        <source> -- connection %1 uses it again from the next debug session</source>
+        <translation> -- 連線 %1 下次除錯才用</translation>
+    </message>
+    <message>
+        <source>[adapters] %1 pulled out</source>
+        <translation>[adapters] %1 已拔除</translation>
+    </message>
+    <message>
+        <source>[live] connection %1: %2 was pulled out while the simulation uses it. Its devices&apos; cards say so and its next transaction fails (docs/EDGE_SENSORS.md 10.6.1); plugging it back in does not take it back before the next debug session.</source>
+        <translation>[live] 連線 %1：%2 在模擬使用中被拔除。它的裝置卡片會標示，下一筆交易會失敗（docs/EDGE_SENSORS.md 10.6.1）；這次除錯中插回去不會接回，下次除錯才用。</translation>
+    </message>
+    <message>
+        <source>USB-I2C: %1, %2 pulled out</source>
+        <translation>USB-I2C：%1，%2 已拔除</translation>
+    </message>
+    <message>
+        <source>USB-I2C: %1</source>
+        <translation>USB-I2C：%1</translation>
+    </message>
+    <message>
+        <source>No USB-I2C adapter is plugged in.</source>
+        <translation>沒有插上 USB-I2C 轉接器。</translation>
+    </message>
+    <message>
+        <source>Not watching for adapters being plugged in (setting &quot;Watch for USB-I2C adapters being plugged in&quot; is off).</source>
+        <translation>沒有監看轉接器插拔（設定「監看 USB-I2C 轉接器插拔」已關閉）。</translation>
+    </message>
+    <message>
+        <source>Not watching for adapters being plugged in: %1</source>
+        <translation>沒有監看轉接器插拔：%1</translation>
+    </message>
+    <message>
+        <source>Click to look for adapters again.</source>
+        <translation>按一下重新尋找轉接器。</translation>
     </message>
 </context>
 <context>

@@ -4,6 +4,7 @@
 #include "adapters/ch341_sdk_provider.h"
 #include "asmcore/hardware.h"
 #ifdef ACIDE_WITH_ADM
+#include "adapters/adm/adm_hotplug.h"
 #include "adapters/adm/adm_provider.h"
 #endif
 
@@ -56,14 +57,18 @@ std::vector<std::string> LinkRegistry::types() const {
 }
 
 std::unique_ptr<I2cLink> LinkRegistry::makeLink(const std::string& type, int index, int khz, std::string* why) const {
-    std::shared_ptr<IAdapterProvider> p = provider(type);
     AdapterId id;
     id.type = type;
     id.index = index;
+    return makeLink(id, khz, why);
+}
+
+std::unique_ptr<I2cLink> LinkRegistry::makeLink(const AdapterId& id, int khz, std::string* why) const {
+    std::shared_ptr<IAdapterProvider> p = provider(id.type);
     std::unique_ptr<I2cLink> l = p->makeLink(id, khz);
     if (!l && why) {
         const std::string u = p->unavailable();
-        *why = !u.empty() ? u : has(type) ? p->type() + ": no link for adapter " + id.key() : notSupported(type);
+        *why = !u.empty() ? u : has(id.type) ? p->type() + ": no link for adapter " + id.key() : notSupported(id.type);
     }
     return l;
 }
@@ -82,6 +87,14 @@ void registerBuiltInProviders(LinkRegistry& r) {
                                                                    " (it is not supported on this platform)"
 #endif
                                                          ));
+#endif
+}
+
+std::shared_ptr<IHotplugSource> makeBuiltInHotplug() {
+#ifdef ACIDE_WITH_ADM
+    return makeAdmHotplug();
+#else
+    return std::make_shared<NullHotplug>("watching for adapters being plugged in needs the Windows build of the IDE with the AutoDetectDevice library");
 #endif
 }
 

@@ -3263,6 +3263,118 @@ private slots:
         r.f.dbg.stop();
     }
 
+    // Edge auto-detection P3 (docs/EDGE_SENSORS.md 10.18): the adapters plugged in, in the status bar and the Hardware Designer. A listing
+    // provider stands in for each vendor family and ManualHotplug for the operating system.
+    void theAdapterListFollowsPlugIns() {
+        class Listing : public adapters::IAdapterProvider {
+        public:
+            explicit Listing(std::string t) : t_(std::move(t)) {}
+            std::string type() const override { return t_; }
+            std::string unavailable() const override { return std::string(); }
+            bool list(std::vector<adapters::AdapterInfo>& out, std::string&) override { out = plugged; return true; }
+            std::unique_ptr<I2cLink> makeLink(const adapters::AdapterId&, int) override { return nullptr; }
+            std::vector<adapters::AdapterInfo> plugged;
+        private:
+            std::string t_;
+        };
+        auto info = [](const std::string& type, const std::string& label, int index, const std::string& serial) {
+            adapters::AdapterInfo a;
+            a.id.type = type;
+            a.id.index = index;
+            a.id.serial = serial;
+            a.label = label;
+            return a;
+        };
+        Fixture f;
+        auto slurp = [](const QString& path) { QFile fl(path); fl.open(QIODevice::ReadOnly); return fl.readAll().toStdString(); };
+        const QString dir = QString::fromUtf8(ACIDE_SAMPLE_DIR) + "/22_ch341_mpu6050/";
+        if (!QFileInfo::exists(dir + "board.achw")) QSKIP("the example is not next to the tests");
+        for (const char* n : {"22_ch341_mpu6050.acproj", "board.achw", "board.gen.inc", "board.gen.env.cfg", "ch341_mpu6050.asm", "ch341_mpu6050.scn", "ch341_mpu6050.simparams"})
+            f.fs->write(std::string("/w/s22/") + n, slurp(dir + n));
+        adapters::LinkRegistry reg;
+        auto ch341 = std::make_shared<Listing>("ch341");
+        auto ch347 = std::make_shared<Listing>("ch347");
+        reg.add(ch341);
+        reg.add(ch347);
+        ch341->plugged.push_back(info("ch341", "CH341 #0", 0, ""));
+        auto hp = std::make_shared<adapters::ManualHotplug>();
+        adapters::LeaseBook book;
+        adapters::AdapterWatch watch(reg, f.disp, hp, book);
+        std::string why;
+        QVERIFY(watch.start(why));
+        f.ctx.adapters = &watch;
+        f.dbg.setAdapterWatch(&watch);
+        PanelRegistry panels;
+        registerBuiltinPanels(panels);
+        QStringList log;
+        ConnectionBag bag;
+        bag.add(f.ctx.log, [&](const QString& m) { log << m; });
+        {
+            MainWindow w(f.ctx, panels);
+            w.setQuiet(true);
+            w.show();
+            auto* chip = w.findChild<QPushButton*>("adaptersChip");
+            QVERIFY(chip);
+            QCOMPARE(chip->text(), QString("USB-I2C: 1"));
+            QVERIFY2(chip->toolTip().contains("CH341 #0: plugged in"), qPrintable(chip->toolTip()));
+            // plugged in: the report is applied on the UI thread
+            ch347->plugged.push_back(info("ch347", "CH347 #0", 0, "SNX"));
+            hp->fire();
+            QTRY_COMPARE(chip->text(), QString("USB-I2C: 2"));
+            QVERIFY2(log.join("\n").contains("[adapters] CH347 #0 (SNX) plugged in"), qPrintable(log.join("\n")));
+            // the designer: the adapters of the connection's type, its state, the speeds of the type
+            QVERIFY(w.openProject("/w/s22/22_ch341_mpu6050.acproj"));
+            HardwareDesigner* d = w.openHardware("/w/s22/board.achw");
+            QVERIFY(d && d->loaded() && d->select("sources", ""));
+            auto* conns = d->findChild<QTableWidget*>("hwConnections");
+            QVERIFY(conns && conns->rowCount() == 1 && conns->columnCount() == 6);
+            auto* box = qobject_cast<QComboBox*>(conns->cellWidget(0, 2));
+            QVERIFY(box);
+            QVERIFY2(box->currentText().startsWith("CH341 #0") && box->currentText().contains("plugged in"), qPrintable(box->currentText()));
+            QCOMPARE(box->findText("#0 (by index)"), -1);                     // (the plugged-in #0 stands for it)
+            QVERIFY(box->findText("#3 (by index)") >= 0);
+            QCOMPARE(conns->item(0, 5)->text(), QString("plugged in"));
+            // the connection becomes a CH347: its adapter is the one with a serial number, bound to it
+            auto* type = qobject_cast<QComboBox*>(conns->cellWidget(0, 1));
+            type->setCurrentText("ch347");
+            QTRY_VERIFY(qobject_cast<QComboBox*>(conns->cellWidget(0, 2)) && qobject_cast<QComboBox*>(conns->cellWidget(0, 2))->itemText(0).startsWith("CH347 #0 (SNX)"));
+            auto* speed = qobject_cast<QComboBox*>(conns->cellWidget(0, 3));
+            QVERIFY(speed && speed->count() == 2 && speed->itemText(0) == "100" && speed->itemText(1) == "400");
+            box = qobject_cast<QComboBox*>(conns->cellWidget(0, 2));
+            box->setCurrentIndex(0);
+            QTRY_COMPARE(f.dbg.livePick("bench").serial, std::string("SNX"));
+            QTRY_COMPARE(conns->item(0, 5)->text(), QString("plugged in"));
+            // pulled out: the designer says so and keeps the serial number it is bound to
+            ch347->plugged.clear();
+            hp->fire();
+            QTRY_COMPARE(conns->item(0, 5)->text(), QString("not plugged in"));
+            box = qobject_cast<QComboBox*>(conns->cellWidget(0, 2));
+            QVERIFY2(box && box->currentText() == "SNX (not plugged in)", box ? qPrintable(box->currentText()) : "no box");
+            QTRY_COMPARE(chip->text(), QString("USB-I2C: 1"));
+            QVERIFY(log.join("\n").contains("[adapters] CH347 #0 (SNX) pulled out"));
+            // in use and pulled out: the status bar counts it
+            ch347->plugged.push_back(info("ch347", "CH347 #0", 0, "SNX"));
+            hp->fire();
+            QTRY_COMPARE(chip->text(), QString("USB-I2C: 2"));
+            adapters::LeaseBook::LeasePtr lease = book.take(adapters::AdapterId{"ch347", "SNX", 0}, "debug", "CH347 SNX");
+            QTRY_COMPARE(conns->item(0, 5)->text(), QString("in use (debugging)"));
+            ch347->plugged.clear();
+            hp->fire();
+            QTRY_COMPARE(chip->text(), QString("USB-I2C: 1, 1 pulled out"));
+            QVERIFY2(conns->item(0, 5)->text() == "pulled out while in use (debugging)", qPrintable(conns->item(0, 5)->text()));
+            lease.reset();
+            QTRY_COMPARE(chip->text(), QString("USB-I2C: 1"));
+            // a click lists them again
+            ch341->plugged.push_back(info("ch341", "CH341 #1", 1, ""));
+            QTest::mouseClick(chip, Qt::LeftButton);
+            QCOMPARE(chip->text(), QString("USB-I2C: 2"));
+            d->flush();
+            w.closeProject();
+        }
+        f.dbg.setAdapterWatch(nullptr);
+        f.ctx.adapters = nullptr;
+    }
+
     // Live relay (docs/EDGE_SENSORS.md W-9g): sample 22 relays mpu6050 to a CH341. A FakeLink stands in for the adapter.
     void theLiveRelayTalksToARealSensor() {
         Rig r(".main\nh: JMP h\n");

@@ -31,6 +31,7 @@
 
 #include "asmcore/profile_info.h"
 #include "asmcore/sim.h"
+#include "adapter_texts.h"
 #include "hardware_link.h"
 #include "live_relay.h"
 #include "resource_dirs.h"
@@ -834,9 +835,13 @@ QWidget* HardwareDesigner::buildSources() {
     help->setWordWrap(true);
     v->addWidget(help);
     v->addWidget(new QLabel("<b>" + tr("Connections (adapters)") + "</b>"));
-    srcConns_ = new QTableWidget(0, 5);
+    srcConns_ = new QTableWidget(0, 6);
     srcConns_->setObjectName("hwConnections");
-    srcConns_->setHorizontalHeaderLabels({tr("Name"), tr("Type"), tr("Adapter index (this PC)"), tr("I2C kHz"), tr("Description")});
+    srcConns_->setHorizontalHeaderLabels({tr("Name"), tr("Type"), tr("Adapter (this PC)"), tr("I2C kHz"), tr("Description"), tr("State")});
+    if (ctx_.adapters) {                                                  // the adapter list changes as adapters are plugged in and pulled out
+        watchConns_.reset(new ConnectionBag());
+        watchConns_->add(ctx_.adapters->changed, [this] { refreshAdapterCells(); });
+    }
     srcConns_->horizontalHeader()->setStretchLastSection(true);
     srcConns_->verticalHeader()->setVisible(false);
     srcConns_->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -913,7 +918,8 @@ QWidget* HardwareDesigner::buildSources() {
             const std::string old = c.name;
             c.name = s(it->text().trimmed());
             for (asmcore::HwDataSource& d : hw_.dataSources) if (d.connection == old) d.connection = c.name;
-            if (ctx_.debugger.liveIndex(old) != 0) ctx_.debugger.setLiveIndex(c.name, ctx_.debugger.liveIndex(old));
+            const adapters::AdapterPick was = ctx_.debugger.livePick(old);
+            if (was.index != 0 || !was.serial.empty()) ctx_.debugger.setLivePick(c.name, was);
             edited();
             QTimer::singleShot(0, this, [this] { loadSourceDevices(); });
         } else if (it->column() == 4) {
@@ -953,19 +959,11 @@ void HardwareDesigner::loadSources() {
             if (loading_ || row >= (int)hw_.connections.size()) return;
             hw_.connections[row].type = s(t);
             edited();
-        });
-        auto* idx = new QSpinBox;
-        const asmcore::HwConnectionType* ct = asmcore::findHwConnectionType(c.type);
-        idx->setRange(0, ct ? ct->maxIndex : 3);
-        idx->setValue(ctx_.debugger.liveIndex(c.name));
-        idx->setToolTip(tr("Which adapter of this type on this PC (0 = the first one plugged in). Kept in the IDE settings, not in the project."));
-        srcConns_->setCellWidget(row, 2, idx);
-        connect(idx, QOverload<int>::of(&QSpinBox::valueChanged), this, [this, row](int x) {
-            if (loading_ || row >= (int)hw_.connections.size()) return;
-            ctx_.debugger.setLiveIndex(hw_.connections[row].name, x);
+            QTimer::singleShot(0, this, [this] { loadSources(); });       // its adapters and speeds are the new type's
         });
         auto* speed = new QComboBox;
-        for (int k : {20, 100, 400, 750}) speed->addItem(QString::number(k), k);
+        const asmcore::HwConnectionType* ct = asmcore::findHwConnectionType(c.type);
+        for (int k : ct ? ct->speeds : std::vector<int>{20, 100, 400, 750}) speed->addItem(QString::number(k), k);
         if (speed->findData(c.speed) < 0) speed->addItem(QString::number(c.speed), c.speed);
         speed->setCurrentIndex(speed->findData(c.speed));
         srcConns_->setCellWidget(row, 3, speed);
@@ -976,9 +974,78 @@ void HardwareDesigner::loadSources() {
         });
         srcConns_->setItem(row, 4, new QTableWidgetItem(q(c.description)));
     }
+    refreshAdapterCells();
     srcConns_->resizeColumnsToContents();
     loading_ = was;
     loadSourceDevices();
+}
+
+// Column 2: the adapters of the connection's type plugged into this PC (by serial number when they have one: the connection then finds that
+// adapter wherever it is plugged in), the serial number it is bound to when that adapter is not plugged in, and the indexes. Column 5: the
+// state of the adapter it uses. Both are local (IDE settings live.serial.* / live.index.*), not in the project.
+void HardwareDesigner::refreshAdapterCells() {
+    if (!srcConns_) return;
+    const bool was = loading_;
+    loading_ = true;
+    for (int row = 0; row < (int)hw_.connections.size() && row < srcConns_->rowCount(); row++) {
+        const asmcore::HwConnection& c = hw_.connections[(size_t)row];
+        const adapters::AdapterPick pick = ctx_.debugger.livePick(c.name);
+        const asmcore::HwConnectionType* ct = asmcore::findHwConnectionType(c.type);
+        auto* box = new QComboBox;
+        box->setObjectName("hwAdapterChoice");
+        box->setToolTip(tr("Which adapter of this type on this PC. One with a serial number is found by it wherever it is plugged in; otherwise by "
+                           "its index (0 = the first one plugged in). Kept in the IDE settings, not in the project."));
+        std::vector<bool> indexListed((size_t)(ct ? ct->maxIndex : 3) + 1, false);
+        bool serialListed = false;
+        if (ctx_.adapters) {
+            for (const adapters::AdapterStatus& st : ctx_.adapters->adaptersOf(c.type)) {
+                const adapters::AdapterInfo& a = st.info;
+                box->addItem(adapterName(a) + "  -  " + adapterStateText(st), QStringList{QString::number(a.id.index), q(a.id.serial)});
+                if (a.id.serial.empty() && a.id.index >= 0 && a.id.index < (int)indexListed.size()) indexListed[(size_t)a.id.index] = true;
+                if (!pick.serial.empty() && a.id.serial == pick.serial) serialListed = true;
+            }
+        }
+        if (!pick.serial.empty() && !serialListed)
+            box->addItem(tr("%1 (not plugged in)").arg(q(pick.serial)), QStringList{QString::number(pick.index), q(pick.serial)});
+        for (int i = 0; i < (int)indexListed.size(); i++)
+            if (!indexListed[(size_t)i]) box->addItem(tr("#%1 (by index)").arg(i), QStringList{QString::number(i), QString()});
+        int cur = -1;
+        for (int k = 0; k < box->count(); k++) {
+            const QStringList d = box->itemData(k).toStringList();
+            if (d.size() == 2 && d[1] == q(pick.serial) && (!pick.serial.empty() || d[0].toInt() == pick.index)) { cur = k; break; }
+        }
+        if (cur < 0) {                                                    // an index beyond the type's range (another type before)
+            box->addItem(tr("#%1 (by index)").arg(pick.index), QStringList{QString::number(pick.index), QString()});
+            cur = box->count() - 1;
+        }
+        box->setCurrentIndex(cur);
+        srcConns_->setCellWidget(row, 2, box);
+        connect(box, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, row, box](int) {
+            if (loading_ || row >= (int)hw_.connections.size()) return;
+            const QStringList d = box->currentData().toStringList();
+            if (d.size() != 2) return;
+            ctx_.debugger.setLivePick(hw_.connections[(size_t)row].name, adapters::AdapterPick(d[0].toInt(), s(d[1])));
+            QTimer::singleShot(0, this, [this] { refreshAdapterCells(); });
+        });
+        QString state = "-";
+        if (ctx_.adapters && ctx_.adapters->scanned()) {
+            const auto pr = ctx_.adapters->problems().find(c.type);
+            if (const adapters::AdapterStatus* st = ctx_.adapters->find(pick.idOf(c.type))) state = adapterStateText(*st);
+            else if (pr != ctx_.adapters->problems().end()) state = tr("cannot be listed: %1").arg(q(pr->second));
+            else state = tr("not plugged in");
+        }
+        auto* it = new QTableWidgetItem(state);
+        it->setFlags(it->flags() & ~Qt::ItemIsEditable);
+        srcConns_->setItem(row, 5, it);
+    }
+    loading_ = was;
+}
+
+QString HardwareDesigner::adapterRef(const asmcore::HwConnection& c) const {
+    const adapters::AdapterPick p = ctx_.debugger.livePick(c.name);
+    const asmcore::HwConnectionType* ct = asmcore::findHwConnectionType(c.type);
+    const QString title = ct ? q(ct->title) : q(c.type).toUpper();
+    return p.serial.empty() ? title + " #" + QString::number(p.index) : title + " " + q(p.serial);
 }
 
 void HardwareDesigner::loadSourceDevices() {
@@ -1120,14 +1187,13 @@ QString HardwareDesigner::testConnection(int row) {
         break;
     }
     if (addr < 0) { srcTest_->setText(tr("No device uses connection %1 yet: set a device's source to live first.").arg(q(c.name))); return srcTest_->text(); }
-    const int index = ctx_.debugger.liveIndex(c.name);
     std::vector<uint8_t> out;
-    const std::string err = testLinkRead(c, index, addr, reg, 1, out);
+    const std::string err = testLinkRead(c, ctx_.debugger.livePick(c.name), addr, reg, 1, out);
     QString t;
-    if (!err.empty()) t = tr("Connection %1 (%2 #%3): %4").arg(q(c.name)).arg(q(c.type).toUpper()).arg(index).arg(q(err));
+    if (!err.empty()) t = tr("Connection %1 (%2): %3").arg(q(c.name), adapterRef(c), q(err));
     else {
         const int got = out.empty() ? -1 : out[0];
-        t = tr("Connection %1 (%2 #%3): %4 at %5, register %6 reads %7").arg(q(c.name)).arg(q(c.type).toUpper()).arg(index).arg(what).arg(hex(addr, 2)).arg(hex(reg, 2)).arg(hex(got, 2));
+        t = tr("Connection %1 (%2): %3 at %4, register %5 reads %6").arg(q(c.name), adapterRef(c), what, hex(addr, 2), hex(reg, 2), hex(got, 2));
         if (expect >= 0) t += got == expect ? tr(" (the expected identity: OK)") : tr(" (expected %1)").arg(hex(expect, 2));
         if (got == 0xFF) t += tr(" -- 0xFF: probably nothing answers at that address (a CH341 cannot see a NACK)");
     }
@@ -1141,15 +1207,14 @@ QString HardwareDesigner::lastTestResult() const { return srcTest_ ? srcTest_->t
 QString HardwareDesigner::scanConnection(int row) {
     if (row < 0 || row >= (int)hw_.connections.size()) { srcTest_->setText(tr("Add a connection first.")); return srcTest_->text(); }
     const asmcore::HwConnection c = hw_.connections[row];
-    const int index = ctx_.debugger.liveIndex(c.name);
     std::vector<ScanHit> hits;
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    const std::string err = acide::scanConnection(c, index, scanProbesOf(hw_), hits, [](int) { QCoreApplication::processEvents(); return true; });
+    const std::string err = acide::scanConnection(c, ctx_.debugger.livePick(c.name), scanProbesOf(hw_), hits, [](int) { QCoreApplication::processEvents(); return true; });
     QApplication::restoreOverrideCursor();
     QString t;
-    if (!err.empty()) t = tr("Scan of connection %1 (%2 #%3) failed: %4").arg(q(c.name)).arg(q(c.type).toUpper()).arg(index).arg(q(err));
+    if (!err.empty()) t = tr("Scan of connection %1 (%2) failed: %3").arg(q(c.name), adapterRef(c), q(err));
     else {
-        t = tr("Connection %1 (%2 #%3): %n address(es) answered", "", (int)hits.size()).arg(q(c.name)).arg(q(c.type).toUpper()).arg(index);
+        t = tr("Connection %1 (%2): %n address(es) answered", "", (int)hits.size()).arg(q(c.name), adapterRef(c));
         const asmcore::HwConnectionType* ct = asmcore::findHwConnectionType(c.type);
         if (ct && !ct->reportsNack)
             t += tr(" -- a CH341 cannot see a NACK: an address counts when registers 0x00/0x01 do not both read 0xFF, or when a sensor's identity "

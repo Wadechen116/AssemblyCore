@@ -494,9 +494,9 @@ MISMATCH: 139 byte(s) compared, 1 differ, 1 instruction(s) differ
 <!-- check: run repo excerpt rc=0 -->
 ```
 $ python3 tools/check_dist.py
-/mnt/d/swork/AssemblyCore/dist/msvc2026: 35 program(s) and DLL(s) read, 60 DLL name(s) imported
+/mnt/d/swork/AssemblyCore/dist/msvc2026: 35 program(s) and DLL(s) read, 61 DLL name(s) imported
   in the folder: 11
-  Windows:       49
+  Windows:       50
 OK       every DLL is in the folder or part of Windows
 ```
 

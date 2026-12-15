@@ -156,6 +156,8 @@ private:
     QPushButton* readinessChip_ = nullptr;                   // "L0" in the status bar: a click explains the level (showReadiness)
     QWidget* readinessWindow_ = nullptr;
     void refreshReadiness(const SnapshotPtr& s);
+    QPushButton* adaptersChip_ = nullptr;                    // "USB-I2C: 2" in the status bar: the adapters plugged in; a click lists them again
+    void refreshAdaptersChip();
     QPushButton* paramsChip_ = nullptr;                      // "Parameters: 3 changed" in the status bar: a click opens the simulator page
     QAction* quickParamsAct_ = nullptr;
     bool pendingStart_ = false;                            // a build is awaited before the debug session starts
