@@ -1222,6 +1222,22 @@ QString HardwareDesigner::scanConnection(int row) {
     }
     srcTest_->setText(t);
     ctx_.log.fire(t);
+    {                                                                    // for Help > Adapter Diagnostics
+        HwReport::Scan rec;
+        const adapters::AdapterPick pk = ctx_.debugger.livePick(c.name);
+        rec.adapter.id = pk.idOf(c.type);
+        rec.adapter.label = adapterRef(c).toStdString();
+        const asmcore::HwConnectionType* ct = asmcore::findHwConnectionType(c.type);
+        rec.adapter.reportsNack = !ct || ct->reportsNack;
+        if (ctx_.adapters)
+            for (const adapters::AdapterStatus& a : ctx_.adapters->adapters())
+                if (a.state != adapters::AdapterState::Unplugged && adapters::sameAdapter(rec.adapter.id, a.info.id)) rec.adapter = a.info;
+        rec.khz = c.speed;
+        rec.error = err;
+        rec.hits = hits;
+        rec.when = hwReportNow();
+        ctx_.busScanned.fire(rec);
+    }
     scanHits_ = hits;
     scanConn_ = err.empty() ? c.name : std::string();
     showScan();

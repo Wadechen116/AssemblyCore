@@ -68,6 +68,14 @@ std::shared_ptr<I2cLink> acquireLink(const asmcore::HwConnection& c, const adapt
     return withLease(l, id, holder);                          // outside the pool lock: the book's hooks may post to the UI
 }
 
+// The adapter of `l` was pulled out: its USB handle is dead, also once the adapter is plugged in again. The pool forgets it, so the next
+// session (or test read, or scan) makes a link of its own -- even while an old simulator still holds this one (stop + start at once).
+void forgetPooled(const adapters::AdapterId& id, const I2cLink* l) {
+    std::lock_guard<std::mutex> g(g_poolMutex);
+    auto it = g_pool.find(id.key());
+    if (it != g_pool.end() && it->second.lock().get() == l) g_pool.erase(it);
+}
+
 std::vector<uint8_t> regBytes(uint32_t reg, int addrLen) {        // the register address as sent on the wire, high byte first
     std::vector<uint8_t> b;
     for (int i = addrLen - 1; i >= 0; i--) b.push_back((uint8_t)((reg >> (8 * i)) & 0xFF));
@@ -343,6 +351,7 @@ std::vector<std::string> LiveRelay::adapterRemoved(const adapters::AdapterId& id
     for (auto& c : conns_) {
         if (c->unplugged || !adapters::sameAdapter(c->adapter(), id)) continue;
         c->unplugged = true;
+        if (c->link) forgetPooled(c->adapter(), c->link.get());
         v.push_back(c->name);
     }
     return v;

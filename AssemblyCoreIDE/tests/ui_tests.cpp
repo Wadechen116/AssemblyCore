@@ -1,4 +1,7 @@
 // UI tests (Qt Test, run with QT_QPA_PLATFORM=offscreen).
+#include <chrono>
+#include <thread>
+#include <atomic>
 #include <QTreeWidgetItemIterator>
 #include <QDropEvent>
 #include <QTextBrowser>
@@ -25,6 +28,8 @@
 #include <QRadioButton>
 #include <QMenu>
 #include <QClipboard>
+#include "hw_diagnostics.h"
+#include <QTemporaryDir>
 #include <QMimeData>
 #include <QTimer>
 #include <QScrollBar>
@@ -508,7 +513,7 @@ private slots:
         registerBuiltinPanels(panels);
         MainWindow w(f.ctx, panels);
         w.setQuiet(true);
-        for (const char* n : {"welcomeAction", "instructionReferenceAction", "shortcutTableAction", "specDiffAction", "upgradeDocAction", "docsFolderAction"})
+        for (const char* n : {"welcomeAction", "instructionReferenceAction", "shortcutTableAction", "quickStartAction", "commonErrorsAction", "specDiffAction", "upgradeDocAction", "upgradeRulesAction", "docsFolderAction"})
             QVERIFY2(w.findChild<QAction*>(n), n);
         w.showWelcomePage();
         QVERIFY(w.welcomePage() && w.currentEditor() == nullptr);
@@ -3761,6 +3766,213 @@ private slots:
         const std::string achw = r.text("/w/board.achw");
         QVERIFY2(achw.find("[connection ch341_3]") != std::string::npos && achw.find("mpu6050 = live ch341_3") != std::string::npos, achw.c_str());
         QCOMPARE(r.f.dbg.livePick("ch341_3").index, 3);
+        r.w->closeProject();
+    }
+
+    // Edge auto-detection P5 (docs/EDGE_HW_VERIFICATION.md): Help > Adapter Diagnostics shows the adapter report -- the adapters listed now
+    // (serial, state), the settings, the project's connections (plugged in or not) and the last bus scans -- to copy or save.
+    void theAdapterDiagnosticsReportWhatThePcSees() {
+        EdgeRig r(true);
+        if (!r.libOk) QSKIP("the sensor library is not next to the tests");
+        r.f.settings.set("live.autodetect", "off");
+        r.f.fs->write("/w/board.achw", "[hardware]\nname = board\n\n[connection bench]\ntype = ch341\nspeed = 400\n\n[connection spare]\ntype = ch341\n");
+        QVERIFY(r.w->openProject("/w/p.acproj"));
+        r.f.dbg.setLivePick("bench", adapters::AdapterPick(1, "SN42"));
+        r.f.dbg.setLivePick("spare", adapters::AdapterPick(7));
+        adapters::AdapterInfo a = EdgeRig::info(1);
+        a.id.serial = "SN42";
+        a.description = "USB-I2C bridge";
+        r.ch341->plugged.push_back(a);
+        r.hp->fire();
+        QTRY_VERIFY(r.watch->adapters().size() == 1);
+        // the menu item opens the window
+        QAction* act = r.w->findChild<QAction*>("adapterDiagnosticsAction");
+        QVERIFY(act);
+        QCOMPARE(act->text(), QString("A&dapter Diagnostics..."));
+        act->trigger();
+        auto* dlg = r.w->findChild<QDialog*>("hwDiagnostics");
+        QVERIFY(dlg && dlg->isVisible());
+        auto* text = dlg->findChild<QPlainTextEdit*>("hwDiagnosticsText");
+        QVERIFY(text && text->isReadOnly());
+        QString t = text->toPlainText();
+        QVERIFY2(t.startsWith("USB-I2C adapter report\nprogram: AssemblyCoreIDE "), qPrintable(t));
+        QVERIFY2(t.contains("[adapters] 1\n  CH341 #1  type=ch341 index=1 serial=SN42 state=free  \"USB-I2C bridge\""), qPrintable(t));
+        QVERIFY2(t.contains("  live.autodetect = off\n"), qPrintable(t));
+        QVERIFY2(t.contains("[project] /w/p.acproj\n"), qPrintable(t));
+        QVERIFY2(t.contains("  connection bench  type=ch341 adapter=serial SN42  plugged in\n"), qPrintable(t));
+        QVERIFY2(t.contains("  connection spare  type=ch341 adapter=index 7  not plugged in\n"), qPrintable(t));
+        QVERIFY2(!t.contains("[scans]"), qPrintable(t));
+        // a second adapter, listed by [Refresh] (no plug-in report)
+        r.ch341->plugged.push_back(EdgeRig::info(7));
+        QTest::mouseClick(dlg->findChild<QPushButton*>("hwDiagRefresh"), Qt::LeftButton);
+        t = text->toPlainText();
+        QVERIFY2(t.contains("[adapters] 2\n") && t.contains("  connection spare  type=ch341 adapter=index 7  plugged in\n"), qPrintable(t));
+        // a scan (the Edge offer's): its hits are in [scans]
+        r.w->startEdgeScan(EdgeRig::info(2));
+        QTRY_VERIFY_WITH_TIMEOUT(r.w->edgeDialog() != nullptr, 15000);
+        r.w->edgeDialog()->reject();
+        QCOMPARE(r.w->busScans().size(), (size_t)1);
+        QTest::mouseClick(dlg->findChild<QPushButton*>("hwDiagRefresh"), Qt::LeftButton);
+        t = text->toPlainText();
+        QVERIFY2(t.contains("\n[scans] 1\n  scan of CH341 #2 at "), qPrintable(t));
+        QVERIFY2(t.contains("\n    0x68  ack ") && t.contains("MPU6050") && t.contains("\n    0x69  ack ") && t.contains("\n    0x50  ack ") &&
+                 t.contains("(identity not known)"), qPrintable(t));
+        // [Copy]
+        QApplication::clipboard()->clear();
+        QTest::mouseClick(dlg->findChild<QPushButton*>("hwDiagCopy"), Qt::LeftButton);
+        if (QApplication::clipboard()->text().isEmpty()) QSKIP("the system clipboard is busy (another program holds it)");
+        QCOMPARE(QApplication::clipboard()->text(), t);
+        // [Save...]
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString file = tmp.filePath("adapter_report.txt");
+        setHwDiagnosticsSaveChooserForTests([file] { return file; });
+        QTest::mouseClick(dlg->findChild<QPushButton*>("hwDiagSave"), Qt::LeftButton);
+        setHwDiagnosticsSaveChooserForTests(nullptr);
+        QFile saved(file);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(saved.readAll()), t);
+        // the menu item again: the same window
+        act->trigger();
+        QCOMPARE(r.w->findChildren<QDialog*>("hwDiagnostics").size(), 1);
+        dlg->close();
+        r.w->closeProject();
+    }
+
+    // The Hardware Designer's [Scan the bus] is in the report too; only the last 5 scans are kept.
+    void theAdapterReportKeepsTheLastFiveScans() {
+        EdgeRig r(true);
+        if (!r.libOk) QSKIP("the sensor library is not next to the tests");
+        r.f.settings.set("live.autodetect", "off");
+        r.f.fs->write("/w/board.achw", "[hardware]\nname = board\n\n[connection bench]\ntype = ch341\nspeed = 400\n");
+        QVERIFY(r.w->openProject("/w/p.acproj"));
+        HardwareDesigner* d = r.w->openHardware("/w/board.achw");
+        QVERIFY(d);
+        for (int i = 0; i < 6; i++) d->scanConnection(0);
+        QCOMPARE(r.w->busScans().size(), (size_t)5);
+        const QString t = r.w->adapterReportText();
+        QVERIFY2(t.contains("\n[scans] 5\n  scan of CH341 #0 at 400 kHz, "), qPrintable(t));
+        QVERIFY2(t.contains("\n    0x68  ack "), qPrintable(t));
+        r.w->closeProject();
+    }
+
+    // P5 (docs/IDE_PLAN.md, real-hardware checklist) V-4: [Stop] on the bar while its bus is scanned. The link holds the scan at address 0x30
+    // until the test lets it go, so [Stop] is pressed while it runs.
+    void theEdgeScanStopsFromTheBar() {
+        EdgeRig r(true);
+        if (!r.libOk) QSKIP("the sensor library is not next to the tests");
+        class HeldLink : public FakeLink {
+        public:
+            HeldLink() : FakeLink("CH341 fake", true) {}
+            std::atomic<bool> hold{true};
+            bool xfer(int addr7, const std::vector<uint8_t>& wr, int rdLen, std::vector<uint8_t>& rd, bool& ack, std::string& error) override {
+                for (int i = 0; addr7 >= 0x30 && hold.load() && i < 10000; i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                return FakeLink::xfer(addr7, wr, rdLen, rd, ack, error);
+            }
+        };
+        auto held = std::make_shared<HeldLink>();
+        held->regs = r.fake->regs;                                          // MPU6050s at 0x68 and 0x69, something at 0x50
+        setLinkMakerForTests([held](const asmcore::HwConnection&, int) { return std::shared_ptr<I2cLink>(held); });
+        QVERIFY(r.w->openProject("/w/p.acproj"));
+        r.plug(1);
+        QTRY_VERIFY(r.barShown());
+        QTest::mouseClick(r.button("edgeGo"), Qt::LeftButton);
+        QTRY_VERIFY2_WITH_TIMEOUT(r.barText().contains("address 0x30"), qPrintable(r.barText()), 10000);
+        QVERIFY(r.barShown() && !r.button("edgeGo")->isVisible() && r.button("edgeNo")->isVisible());
+        QCOMPARE(r.button("edgeNo")->text(), QString("Stop"));
+        QTest::mouseClick(r.button("edgeNo"), Qt::LeftButton);
+        held->hold = false;
+        QTRY_VERIFY_WITH_TIMEOUT(r.w->edgeDialog() != nullptr, 15000);
+        // the address loop stopped at 0x31: 0x50 and 0x69 were never tried; the MPU6050's identity is still read at its own address 0x68
+        bool tried50 = false, tried69 = false;
+        for (const std::string& l : held->log) { tried50 |= l == "R 50 00 /1"; tried69 |= l.compare(0, 4, "R 69") == 0; }
+        QVERIFY(!tried50 && !tried69);
+        const EdgePlan* plan = r.w->edgePlan();
+        QVERIFY(plan && plan->devices.size() == 1 && plan->devices[0].realAddr == 0x68 && plan->unknown.empty());
+        QVERIFY2(r.log.join("\n").contains("1 known sensor(s), 0 other address(es) answered"), qPrintable(r.log.join("\n")));
+        r.w->edgeDialog()->reject();
+        QTRY_VERIFY(r.w->edgeDialog() == nullptr);
+        QVERIFY(r.text("/w/board.achw").find("[connection") == std::string::npos);     // cancelled: nothing added
+        r.w->closeProject();
+    }
+
+    // V-10: live.autodetect = auto: no bar to answer; the scan starts at once and the dialog opens ("off" is in theEdgeBarOffersToScanAPluggedInAdapter)
+    void theEdgeScanStartsAtOnceWhenAutodetectIsAuto() {
+        EdgeRig r(true);
+        if (!r.libOk) QSKIP("the sensor library is not next to the tests");
+        QVERIFY(r.w->openProject("/w/p.acproj"));
+        r.f.settings.set("live.autodetect", "auto");
+        r.plug(1);
+        bool offered = false;
+        for (int i = 0; i < 1500 && !r.w->edgeDialog(); i++) {
+            if (r.barShown() && (r.barText().contains("look for sensors on its bus") || r.button("edgeGo")->isVisible())) offered = true;
+            QTest::qWait(10);
+        }
+        QVERIFY(r.w->edgeDialog() != nullptr);
+        QVERIFY2(!offered, "auto: the bar never asks");
+        QVERIFY(r.w->edgePlan() && r.w->edgePlan()->devices.size() == 2 && r.w->edgePlan()->connection.name == "ch341_1");
+        r.w->edgeDialog()->reject();
+        QTRY_VERIFY(r.w->edgeDialog() == nullptr);
+        r.w->closeProject();
+    }
+
+    // V-7 / V-3: a device P4 added: debugging with its live link its card is a real device's (source 1); its adapter pulled out: red (4), and
+    // plugged back in it stays so until the next debug session.
+    void theCardOfAnAddedDeviceFollowsItsAdapter() {
+        EdgeRig r(true);
+        if (!r.libOk) QSKIP("the sensor library is not next to the tests");
+        r.f.fs->write("/w/main.asm", ".main\nh: JMP h\n");
+        // a project as the IDE attaches a description to it (attachHardware): its generated environment file is the project's, so the
+        // devices added to the description are simulated and get cards
+        r.f.fs->write("/w/p.acproj", "name = p\nsource = board.gen.inc\nsource = main.asm\nhardware = board.achw\nenvironment = board.gen.env.cfg\n");
+        r.f.fs->write("/w/board.gen.inc", "");
+        r.f.fs->write("/w/board.gen.env.cfg", "");
+        QVERIFY(r.w->openProject("/w/p.acproj"));
+        r.plug(1);
+        QTRY_VERIFY(r.barShown());
+        QTest::mouseClick(r.button("edgeGo"), Qt::LeftButton);
+        QTRY_VERIFY_WITH_TIMEOUT(r.w->edgeDialog() != nullptr, 15000);
+        QTest::mouseClick(r.w->edgeDialog()->findChild<QPushButton*>("edgeApply"), Qt::LeftButton);
+        QTRY_VERIFY(r.w->edgeDialog() == nullptr);
+        QVERIFY(r.text("/w/board.achw").find("mpu6050 = live ch341_1") != std::string::npos);
+        QVERIFY(r.waitBuild());
+        QVERIFY(r.f.ctx.snapshot && r.f.ctx.snapshot->result.ok);
+        QWidget* page = r.w->openSimulator();
+        auto* view = static_cast<IsaTopView*>(page->findChild<QWidget*>("isaTopView"));
+        QVERIFY(view);
+        QVERIFY2(r.until([&] { return view->cardSource("mpu6050") == 1; }), view->cardText("mpu6050").c_str());   // not debugging: the description relays it
+        r.w->debugAction("start")->trigger();
+        QVERIFY(r.until([&] { return r.f.dbg.active() && r.f.dbg.liveRelay() != nullptr; }, 10000));
+        QVERIFY(r.until([&] { return r.f.dbg.session().view() != nullptr; }, 10000));
+        QVERIFY(r.until([&] { return view->cardSource("mpu6050") == 1; }));
+        QVERIFY2(QString::fromStdString(view->cardText("mpu6050")).contains("[CH341 fake]"), view->cardText("mpu6050").c_str());
+        // pulled out while debugging (paused): the card turns red at once, the log says what happens next
+        r.f.dbg.pause();
+        QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+        r.unplugAll();
+        QTRY_VERIFY(r.log.join("\n").contains("[live] connection ch341_1: CH341 #1 was pulled out while the simulation uses it"));
+        QVERIFY2(r.until([&] { return view->cardSource("mpu6050") == 4; }), qPrintable(QString::number(view->cardSource("mpu6050"))));
+        QVERIFY2(QString::fromStdString(view->cardText("mpu6050")).contains("(pulled out)"), view->cardText("mpu6050").c_str());
+        // plugged back in: not taken back in this session; offered nothing (it is the project's adapter)
+        r.log.clear();
+        r.plug(1);
+        QTRY_VERIFY(r.log.join("\n").contains("connection ch341_1 uses it again from the next debug session"));
+        r.w->debugAction("start")->trigger();                               // (continue)
+        QVERIFY(r.until([&] { return r.f.dbg.running(); }));
+        QTest::qWait(100);
+        QCOMPARE(view->cardSource("mpu6050"), 4);
+        r.f.dbg.pause();
+        QVERIFY(r.until([&] { return !r.f.dbg.running(); }));
+        r.f.dbg.stop();
+        QVERIFY(r.until([&] { return !r.f.dbg.active(); }));
+        QTest::qWait(50);
+        QVERIFY(!r.barShown());
+        // the next session: green again
+        r.w->debugAction("start")->trigger();
+        QVERIFY(r.until([&] { return r.f.dbg.active() && r.f.dbg.liveRelay() != nullptr && r.f.dbg.session().view() != nullptr; }, 10000));
+        QVERIFY(r.until([&] { return view->cardSource("mpu6050") == 1; }));
+        r.f.dbg.stop();
+        QVERIFY(r.until([&] { return !r.f.dbg.active(); }));
         r.w->closeProject();
     }
 

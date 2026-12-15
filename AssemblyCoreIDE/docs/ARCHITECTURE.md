@@ -68,6 +68,7 @@
 | `live_relay.*` | 即時轉送（`docs/EDGE_SENSORS.md` 10.15，W-9g）：測試用連線 `FakeLink`、`LiveRelay`（由 `.achw` 的 `[connection]`／`[datasource]` 建立，開啟連線、註冊裝置種類 `live`、連線失敗時改用虛擬模組）。`Debugger::start` 建立它，經 `SimSession::load` 的 `DeviceHooks` 交給模擬器；連線失敗時問 `Debugger::onLiveFailed`（UI 彈出視窗） |
 | `adapters/*` | 轉接器層（Ports and Adapters，Edge 自動偵測計畫 P1，見 `IDE_PLAN.md`）：`i2c_link.h` 連線介面 `I2cLink`；`adapter_types.h` 值物件 `AdapterId`（`key()` = 類型 + 序號或 index）、`AdapterInfo`；`adapter_port.h` 一種轉接器的埠 `IAdapterProvider`（`unavailable`／`list`／`makeLink`）與 `NullProvider`；`hotplug_port.h` 插拔偵測的埠 `IHotplugSource`（與 provider 分開，只說「USB 有變化」，是哪一台由重新列出比對得知）、`NullHotplug`、測試用 `ManualHotplug`；`link_registry.*` 連線類型 → provider 的登錄表（`LiveRelay`、掃描、測試讀取都經由它取得連線，未知類型得到說明原因的 `NullProvider`）；`ch341_sdk_provider.*` 以沁恆 SDK（`CH341DLLA64.DLL`）實作 `ch341`；`xfer_plan.*`（純 C++）把交易對應到只有暫存器讀寫的 API；`lease_book.*`（誰在用哪台轉接器）、`adapter_watch.*`（插拔後重新列出、比較、每台的狀態；P3，10.18）與 `adm/adm_hotplug.*`（函式庫的插拔監看）；`adm/adm_link.*`、`adm/adm_provider.*` 經 AutoDetectDevice 函式庫實作 7 種類型（P2，`docs/EDGE_SENSORS.md` 10.17；函式庫不在本 repo，由 `cmake/AutoDetectDevice.cmake` 以 `ACIDE_ADM_ROOT` 找本機的發佈包，`third_party/README.md`）。**依賴規則**：只有 provider 的實作檔可以 include 廠商 SDK 或偵測函式庫的標頭；`services` 其他部分與 `ui/` 只認得這些介面與值物件 |
 | `edge_plan.*`、`edge_scan.*` | 插上轉接器時加入 Edge 裝置（Edge 自動偵測 P4，`docs/EDGE_SENSORS.md` 10.19）。`edge_plan`（純 C++17）：`edgeAdapterUsed`（專案是否已有連線用這台轉接器）、`edgeProbes`（要比對的識別碼：專案的 sensor 定義＋函式庫裡專案沒有的）、`planEdge`（掃描結果 → `EdgePlan`：新連線、裝置與資料來源、只列出的不明位址、略過的與原因）、`applyEdgePlan`（加進 `Hardware`，先過 `validateHardware`，失敗時不改）、`edgePick`（新連線綁序號或 index）。`edge_scan`：`EdgeScan` 在自己的執行緒上跑 `scanConnection`，進度與結果經 `IDispatcher` 回到擁有者的執行緒，可取消、解構時等它結束。提示列、確認視窗、存檔與綁定在 `ui/main_window.cpp`（`offerEdge`／`startEdgeScan`／`edgeScanned`／`showEdgePlan`／`applyEdgePlanNow`） |
+| `hw_report.*`、`tools/hwcheck/` | 轉接器診斷報告與命令列驗證工具（Edge 自動偵測 P5，`docs/EDGE_HW_VERIFICATION.md`）。`hw_report`（純 C++17）：`HwReport` 由呼叫者收集、`formatHwReport`／`formatScanLines` 只負責排版（英文、固定用語），IDE 與工具共用。`tools/hwcheck/`：`acide_hwcheck`（只連結 `acide_services`，不用 Qt）的 `list`／`watch`／`scan`／`report`；邏輯在 `hwcheck.cpp` 的 `hwcheckRun(args, out, err, Env&)`（`Env` 可注入 `LinkRegistry`、插拔來源、檔案系統），`scan` 只顯示 P4 的計畫（dry run，不寫任何專案檔）；結束碼 0／2 用法錯誤／3 找不到轉接器／4 掃描失敗；測試 `tests/hwcheck_tests.cpp` |
 | `isa_layout.*` | 架構圖（ISA Top）的**資料**：方塊、方塊內的列、連線、每種指令點亮哪些線與方塊（`touch`）、裝置卡片區（`devslot`）；預設內建，可由設定 `isatop.layout` 換成檔案 |
 
 積木（`services/blocks/`，不含 Qt、不繪圖）：
@@ -93,7 +94,7 @@
 | 除錯面板（`debug_panels.cpp`） | `state`、`memory`、`signals`、`csrs`、`watch`、`callstack`、`breakpoints`、`events`、`decoder`、`sram`、`autodebug` |
 | 分頁（`DocumentTab`） | 硬體設計器（`hardware_designer.*`）、積木編輯器（`block_editor.*`）、模擬器頁面（`sim_panels.*` 的 `SimulatorTab`：架構圖 `isa_top_view.*`＋執行時間軸） |
 | 積木畫布 | `block_scene`（畫布與拖放）、`block_view`（縮放、平移）、`block_painter`（繪圖）、`block_toolbox`、`typeblock_box`、`field_editor`、`comment_edit`、`generated_code_pane`、`custom_block_dialog` |
-| 其他 | 狀態列的就緒等級標示與說明視窗（`MainWindow::showReadiness`，資料來自 `BuildSnapshot::readiness`，各缺口的文字在 `readiness_texts.*`）、`cursor_bar`（Main／Peri 雙游標工具列）、`eeprom_tool`（EEPROM 視窗）、`find_bar`、`theme`、`templates`、`i18n` |
+| 其他 | 狀態列的就緒等級標示與說明視窗（`MainWindow::showReadiness`，資料來自 `BuildSnapshot::readiness`，各缺口的文字在 `readiness_texts.*`）、`cursor_bar`（Main／Peri 雙游標工具列）、`eeprom_tool`（EEPROM 視窗）、`hw_diagnostics`（說明 > 轉接器診斷：`MainWindow::adapterReport` 收集轉接器、設定、專案連線與最近 5 次掃描，`services/hw_report.*` 排成英文報告，可複製或存成 .txt）、`find_bar`、`theme`、`templates`、`i18n` |
 
 主題用 token 名稱（`lang::tokName`）對應顏色，可由設定檔覆寫，不寫死在程式裡。
 
@@ -122,5 +123,5 @@
 - CMake：頂層 `ASMCORE_BUILD_IDE`（預設 ON）；找不到 Qt6 時只建服務層與其測試。
 - QMake：`AssemblyCoreIDE.pro` 與 `sources.pri`（檔案清單）；`tests/check_build_files.py` 檢查兩邊的清單一致。
 - 平台差異：唯一的平台程式是 `services/adapters/ch341_sdk_provider.cpp` 的 CH341 驅動（`#ifdef _WIN32`：`LoadLibraryW` 載入廠商 DLL；其他平台回報「只支援 Windows」）；`ui/` 沒有 `Q_OS_*`；唯一的編譯器條件是 `ui/msvc_stdext_compat.h`（VS 2026 的 STL 配 Qt 6.5 所需）。原先規劃的 `ui/platform/` 目錄並不存在，目前也不需要。
-- 工具：`tools/md2pdf.cpp`（Markdown 轉 PDF，只用 Qt；支援圖片與圖說、頁首頁碼、書籤與可點的目錄頁碼（寫完後增量更新 PDF）、程式碼框與自動折行、表格標題列跨頁重複、`--font-size`、`--chapter-pages`、`--no-header`、`--no-outline`）。
-- 測試：`tests/services_tests.cpp`、`tests/blocks_tests.cpp`（無 Qt）、`tests/ui_tests.cpp`（Qt Test，offscreen）。
+- 工具：`tools/md2pdf.cpp`（Markdown 轉 PDF，只用 Qt；支援圖片與圖說、頁首頁碼、書籤與可點的目錄頁碼（寫完後增量更新 PDF）、程式碼框與自動折行、表格標題列跨頁重複、`--font-size`、`--chapter-pages`、`--no-header`、`--no-outline`）。`tools/hwcheck/`（`acide_hwcheck`：轉接器的列出、插拔監看、掃描與報告，只用服務層，見上表）。
+- 測試：`tests/services_tests.cpp`、`tests/blocks_tests.cpp`、`tests/hwcheck_tests.cpp`（無 Qt）、`tests/ui_tests.cpp`（Qt Test，offscreen）。

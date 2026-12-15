@@ -2,7 +2,7 @@
 
 第 5 章的虛擬裝置是模擬器自己編出來的數值。本章讓**真實的 sensor** 回答：IDE 除錯時，Peri 對某個裝置的每一筆 `EXEC_XFER` 經由一塊 USB 轉 I2C 轉接器送到真正的 bus 上（**即時轉送，live**），回來的 byte 交給程式；同時可以把 sensor 的回答**錄製**成檔案，之後沒有硬體也能**重播**。
 
-> **重要：本章所有和 CH341 實機有關的步驟（接線、測試連線、掃描、插上時自動加入裝置、即時轉送、實機錄製、拔線後的行為）都「未在實機上驗證」。** 這些功能只用模擬出來的連線測試過，還沒有實際接上 CH341 與 sensor 跑過。這些段落都標示 **【未實機驗證】**，描述的是程式設計上的行為，不是實測結果。**錄製與重播**（6.7）則已用 `asmsim` 實際執行，輸出都是真的。
+> **重要：本章所有和 CH341 實機有關的步驟（接線、測試連線、掃描、插上時自動加入裝置、即時轉送、實機錄製、拔線後的行為）都「未在實機上驗證」。** 這些功能只用模擬出來的連線測試過，還沒有實際接上 CH341 與 sensor 跑過。這些段落都標示 **【未實機驗證】**，描述的是程式設計上的行為，不是實測結果。**錄製與重播**（6.8）則已用 `asmsim` 實際執行，輸出都是真的。
 
 ---
 
@@ -16,6 +16,7 @@
 | 即時轉送 | 只在 **IDE** 除錯時。`asmsim` 與 `sample/check_samples.py` 沒有即時連線，該裝置由它原本的模型（虛擬 I2C 模組或 scripted）回答 |
 | 重播錄製檔 | IDE、`asmsim --replay`、`check_samples.py` 都可以 |
 | 插上轉接器時自動加入裝置 | 已實作（6.5），**未實機驗證** |
+| 實機驗證工具（診斷報告、`acide_hwcheck`） | 已實作（6.6）；實機驗證 V-1～V-11 **暫緩（硬體不足）** |
 | COM port／serial 轉送板、SC18IM70x、讀 CSV 數值 | **尚未實作** |
 | SPI | **尚未實作** |
 
@@ -204,7 +205,54 @@ CH341 不回報 NACK（6.1），掃描靠讀到的內容判斷：0x00／0x01 剛
 
 ---
 
-## 6.6 即時轉送的流程 【未實機驗證】
+## 6.6 實機驗證與診斷 【未實機驗證】
+
+6.4～6.5 的轉接器功能都還沒有接硬體實測（**軟體部分完成，實機測試暫緩（硬體不足），2026-12-15**）。硬體到了以後，照 `docs/EDGE_HW_VERIFICATION.md` 逐項做 V-1～V-11（每項的步驟、應有的畫面、先跑哪個指令、要記錄什麼），結果填 `docs/EDGE_HW_RECORD.md`（每項一張表：日期、測試者、轉接器型號／序號、IDE 版本、結果 通過／失敗／未測、備註）。兩份文件在原始碼的 `docs/` 與發佈資料夾的 `docs/`。
+
+幫忙確認的工具有兩個，產生**同一份**英文報告（要附在紀錄或問題回報裡，所以不翻譯）：
+
+| 工具 | 用途 |
+|---|---|
+| IDE：**說明 > 轉接器診斷...** | 視窗「轉接器診斷」顯示報告；[重新整理] 重新尋找轉接器並重做報告，[複製] 複製到剪貼簿，[儲存...] 存成文字檔（預設 `adapter_report.txt`）。包含 IDE 的實際狀態：每台轉接器的狀態、`live.*` 設定、開啟中專案的連線綁哪一台、最近 5 次掃描（插上時的掃描與設計器的 [掃描匯流排]） |
+| 命令列：`acide_hwcheck`（發佈資料夾裡，IDE 執行檔旁邊） | 不開 IDE 就能確認硬體與驅動：`list` 列出轉接器、`watch` 印出插拔事件、`scan` 掃描一台轉接器的 bus 並印出 IDE 會加入什麼（**不寫任何檔案**）、`report` 印出報告。用法見第 10 章 10.6 |
+
+建議的順序：**先**用 `acide_hwcheck` 確認這台電腦看得到轉接器、bus 上讀得到 sensor；**再**開 IDE 照 6.5 操作。`acide_hwcheck` 正常而 IDE 不對，是 IDE 的問題；`acide_hwcheck` 也不對，先查接線、驅動與 DLL（6.2）。
+
+報告的樣子（格式固定，`<…>` 是各台電腦不同的部分；掃描的段落只有掃描過才有）：
+```
+USB-I2C adapter report
+program: <程式與版本>
+platform: <平台>
+time: <日期 時間>
+AutoDetectDevice library: linked
+CH341 driver: library
+plug-in watching: on
+connection types: ch341 ch347 ftdi ft4222 cp2112 mcp2221 ft260
+
+[adapters] 1
+  <標籤>  type=ch347 index=0 serial=<序號> state=free
+
+[settings]
+  live.autodetect = ask
+  ...
+
+[project] <專案檔>
+  connection ch347_sn01  type=ch347 adapter=serial <序號>  plugged in
+
+[scans] 1
+  scan of <轉接器> (serial <序號>) at 100 kHz, <日期 時間>
+    0x68  ack   00=<值> 01=<值>  MPU6050
+    0x50  ack   00=<值> 01=<值>  (identity not known)
+```
+- `state`：`free`（插著、沒人用）、`in use (debug)`（除錯、測試連線或掃描正在用）、`unplugged (debug)`（使用中被拔除）。CH341 那一行多一個 `no-nack`（收不到 NACK，6.1）。
+- 掃描每列：位址、`ack`（有 ACK 才找到）或 `read`（CH341：暫存器 0x00／0x01 不是兩個都讀到 0xFF 才找到）、這兩個暫存器讀到的值、認得的 sensor 或 `(identity not known)`。
+- 列不出某種轉接器時，報告多一段 `[types that cannot be listed]`，寫出原因（沒有廠商 DLL、平台不支援等）。
+
+**做完一項**：在 IDE 按 [儲存...]（或 `acide_hwcheck report --out V-1.txt`），把報告貼到紀錄表的第 2 節或附檔，在「備註」寫檔名。失敗的項目一定要附。
+
+---
+
+## 6.7 即時轉送的流程 【未實機驗證】
 
 以 `sample/22_ch341_mpu6050`（MPU6050 / GY-521 模組）為例：
 
@@ -243,11 +291,11 @@ ISA Top 上用這台轉接器的卡片立刻變**紅色**，標籤「CH341 #0（
 
 ---
 
-## 6.7 錄製與重播（已用 asmsim 實際驗證）
+## 6.8 錄製與重播（已用 asmsim 實際驗證）
 
 錄製檔讓「接過一次硬體」的結果可以一再重跑：同一份程式、同一批 sensor 數值，在沒有硬體的電腦、或自動測試裡都能跑。
 
-### 6.7.1 錄製檔格式
+### 6.8.1 錄製檔格式
 
 ```
 # AssemblyCore recording (docs/SIM.md 4e): the transactions the I2C devices answered, in order.
@@ -265,7 +313,7 @@ ISA Top 上用這台轉接器的卡片立刻變**紅色**，標籤「CH341 #0（
 - 只錄**裝置回答過**的交易：注入的 NACK、EEPROM 取指令、沒有裝置的位址都不錄。
 - 重播時，裝置用錄製檔裡**下一筆**交易回答，週期數只供參考。
 
-### 6.7.2 自己錄一份、再重播（沒有硬體也能做）
+### 6.8.2 自己錄一份、再重播（沒有硬體也能做）
 
 在複製出來的範例 22 資料夾（`ac_work/22_ch341_mpu6050`，6.3 已經在這裡）執行。先用範例 22 的程式從**虛擬** MPU6050 錄：
 
@@ -275,7 +323,7 @@ $ asmsim board.gen.inc ch341_mpu6050.asm --env board.gen.env.cfg --scenario ch34
 ...
 ok   line 19: the ready bit came before the timeout
 scenario: PASS (9 checks, 0 failures)
-$ cat my_bench.rec        （標頭見 6.7.1）
+$ cat my_bench.rec        （標頭見 6.8.1）
 39514 mpu6050 W 0x6B/1 1 ack 00 src=sim
 65047 mpu6050 W 0x38/1 1 ack 01 src=sim
 91187 mpu6050 R 0x75/1 1 ack 68 src=sim
@@ -293,9 +341,9 @@ $ asmsim board.gen.inc ch341_mpu6050.asm --env board.gen.env.cfg --scenario ch34
 ...
 scenario: PASS (9 checks, 0 failures)
 ```
-在 IDE 裡實機錄的檔案（6.6 第 4 步）用法完全相同。
+在 IDE 裡實機錄的檔案（6.7 第 4 步）用法完全相同。
 
-### 6.7.3 範例 25：重播一份固定數值的錄製
+### 6.8.3 範例 25：重播一份固定數值的錄製
 
 範例 25 的 `board.achw` 寫了 `mpu6050 = replay mpu6050_bench.rec`。**注意：`mpu6050_bench.rec` 不是實機資料**，是用 `asmsim --record` 從虛擬模組錄的，兩次陀螺儀讀值再手動改成固定值（檔頭 `#! note` 有寫明），好讓情境腳本能確認數值真的來自錄製。它的完整內容（15 行）：
 
@@ -342,9 +390,9 @@ scenario: FAIL (12 checks, 5 failures)
 ```
 （`asmsim` 不讀 `.achw` 的 `[datasource]`，所以命令列要自己加 `--replay`；`check_samples.py` 與 IDE 會讀那一行。）
 
-### 6.7.4 對不上時（mismatch）
+### 6.8.4 對不上時（mismatch）
 
-下面兩個實驗都在 `ac_work/25_replay_mpu6050` 裡做，各要先準備一個檔案。做好的檔案也放在手冊的 `guide/example_ch6/`（`short.rec`、`replay_len4.asm`，另有 6.7.2 的 `my_bench.rec`），可以拿來對照。
+下面兩個實驗都在 `ac_work/25_replay_mpu6050` 裡做，各要先準備一個檔案。做好的檔案也放在手冊的 `guide/example_ch6/`（`short.rec`、`replay_len4.asm`，另有 6.8.2 的 `my_bench.rec`），可以拿來對照。
 
 **錄製不夠長**：做一份少了最後一筆（第二次讀陀螺儀）的錄製 `short.rec`：
 
@@ -397,7 +445,7 @@ replay mismatch: mpu6050: transaction 5 of the recording is R 0x43/1 len 6 (cycl
 
 ---
 
-## 6.8 疑難排解
+## 6.9 疑難排解
 
 | 症狀 | 可能原因 |
 |---|---|

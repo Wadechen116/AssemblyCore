@@ -75,9 +75,10 @@
     - [6.3 設定：`[connection]` 與 `[datasource]`](#63-設定connection-與-datasource)
     - [6.4 在硬體設計器裡設定 【未實機驗證】](#64-在硬體設計器裡設定-未實機驗證)
     - [6.5 插上轉接器時自動加入裝置 【未實機驗證】](#65-插上轉接器時自動加入裝置-未實機驗證)
-    - [6.6 即時轉送的流程 【未實機驗證】](#66-即時轉送的流程-未實機驗證)
-    - [6.7 錄製與重播（已用 asmsim 實際驗證）](#67-錄製與重播已用-asmsim-實際驗證)
-    - [6.8 疑難排解](#68-疑難排解)
+    - [6.6 實機驗證與診斷 【未實機驗證】](#66-實機驗證與診斷-未實機驗證)
+    - [6.7 即時轉送的流程 【未實機驗證】](#67-即時轉送的流程-未實機驗證)
+    - [6.8 錄製與重播（已用 asmsim 實際驗證）](#68-錄製與重播已用-asmsim-實際驗證)
+    - [6.9 疑難排解](#69-疑難排解)
 - [第 7 章 模擬器分頁與 ISA Top](#第-7-章-模擬器分頁與-isa-top)
     - [7.1 先弄懂三件事](#71-先弄懂三件事)
     - [7.2 打開模擬器分頁](#72-打開模擬器分頁)
@@ -115,8 +116,9 @@
     - [10.3 asmdis（反組譯器）](#103-asmdis反組譯器)
     - [10.4 asmhw（硬體描述）](#104-asmhw硬體描述)
     - [10.5 asmblk（積木檔）](#105-asmblk積木檔)
-    - [10.6 本章指令的實測環境](#106-本章指令的實測環境)
-    - [10.7 本章重點](#107-本章重點)
+    - [10.6 acide_hwcheck（USB-I2C 轉接器驗證工具）](#106-acide_hwcheckusb-i2c-轉接器驗證工具)
+    - [10.7 本章指令的實測環境](#107-本章指令的實測環境)
+    - [10.8 本章重點](#108-本章重點)
 - [第 11 章 常見錯誤與疑難排解](#第-11-章-常見錯誤與疑難排解)
     - [11.1 怎麼查一個診斷碼](#111-怎麼查一個診斷碼)
     - [11.2 全部 51 個診斷碼](#112-全部-51-個診斷碼)
@@ -148,6 +150,7 @@ Windows 版**沒有安裝程式**，整個發佈資料夾（名稱是 `msvc2026`
 | `asmsim.exe` | 模擬器 | 命令列執行、追蹤、驗證燒錄檔 |
 | `asmdis.exe` | 反組譯器 | 由邏輯映像檔（`.main.bin`、`.peri.bin`）或 EEPROM 燒錄檔還原組合語言 |
 | `asmhw.exe`、`asmblk.exe` | 硬體描述工具、積木檔工具 | 命令列 |
+| `acide_hwcheck.exe` | USB-I2C 轉接器檢查工具 | 命令列：列出轉接器、監看插拔、掃描匯流排、輸出診斷報告（第 10 章 10.6） |
 | `Qt6Core.dll`、`Qt6Gui.dll`、`Qt6Widgets.dll`、`Qt6Network.dll` | Qt 6 執行環境 | 不可刪 |
 | `platforms\`、`styles\`、`imageformats\`、`tls\`、`networkinformation\`、`generic\` | Qt 外掛 | 不可刪；少了 `platforms\qwindows.dll`，IDE 完全打不開 |
 | `msvcp140.dll`、`msvcp140_1.dll`、`msvcp140_2.dll`、`vcruntime140.dll`、`vcruntime140_1.dll` | VC++ 執行階段 | 見 0.1.3 |
@@ -248,7 +251,7 @@ sudo dnf remove assemblycore-ide
    - **開始**（Start）：兩個按鈕 **新增專案...**（New Project...）、**開啟專案...**（Open Project...）。
    - **最近的專案**（Recent projects）：第一次啟動時顯示灰字「還沒有最近的專案」。
    - **範例專案**（Sample projects）：列出 `sample` 資料夾中的範例（`01 hello csr`、`02 imu gyro` …），下方灰字「按兩下範例，會複製一份成為新專案（範例本身不會被修改）。」
-   - **文件**（Documents）：連結 **組合語言語法**、**從規格 v24 升級**、**規格 v24 與 v31 的差異**（點了會用系統預設的程式開啟 `.md` 檔）。
+   - **文件**（Documents）：連結 **快速上手**、**組合語言語法**、**從規格 v24 升級**、**常見錯誤與修法**、**規格 v24 與 v31 的差異**（點了會用系統預設的程式開啟 `.md` 檔）。
    - 最下方是勾選框 **啟動時顯示這一頁**（Show this page at startup），預設已勾選。
 3. 看主視窗下方的狀態列（右側由左到右）：
    - **就緒等級：L0**（橘色粗體）——建置結果可以信任到什麼程度，見第 8 章。
@@ -440,9 +443,13 @@ IDE 的設定是一個純文字檔 `settings.ini`，每行一個 `key = value`�
 | 歡迎頁(W)（Welcome Page） | — | 在分頁區最前面開啟歡迎頁（已開著就切過去） |
 | 指令速查(I)（Instruction Quick Reference） | F1 | 開一個獨立視窗，列出所有指令、指示字、區域、條件，可用名稱或說明中的字篩選 |
 | 快捷鍵(K)（Keyboard Shortcuts） | — | 開一個獨立視窗，三欄「選單／命令／快捷鍵」，列出所有有快捷鍵的命令 |
+| 快速上手(Q)（Quick Start） | — | 開 `docs/QUICK_START.md`：從安裝到除錯的最短路徑 |
+| 常見錯誤與修法（Common Errors and Fixes） | — | 開 `docs/COMMON_ERRORS.md`：「看到什麼 → 原因 → 怎麼修」 |
 | 規格 v24 與 v31 的差異 | — | 用系統預設程式開 `docs/SPEC_V24_VS_V31.md` |
-| 從規格 v24 升級 | — | 開 `docs/V24_UPGRADE.md` |
+| 從規格 v24 升級 | — | 開 `docs/UPGRADE_FROM_V24.md`：給有 v24 程式的使用者的升級步驟 |
+| v24 升級規則（U01～U06） | — | 開 `docs/V24_UPGRADE.md`：升級工具的完整規則 |
 | 文件資料夾 | — | 用檔案總管開 `docs` 資料夾 |
+| 轉接器診斷(D)...（Adapter Diagnostics...） | — | 這台電腦看到的 USB-I2C 轉接器報告，可複製或存檔（第 6 章 6.6） |
 | 關於(A)（About） | — | 顯示「AssemblyCoreIDE」與一句說明 |
 
 ## 1.3 工具列
@@ -4204,7 +4211,7 @@ main.scratch:  01 90 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 
 第 5 章的虛擬裝置是模擬器自己編出來的數值。本章讓**真實的 sensor** 回答：IDE 除錯時，Peri 對某個裝置的每一筆 `EXEC_XFER` 經由一塊 USB 轉 I2C 轉接器送到真正的 bus 上（**即時轉送，live**），回來的 byte 交給程式；同時可以把 sensor 的回答**錄製**成檔案，之後沒有硬體也能**重播**。
 
-> **重要：本章所有和 CH341 實機有關的步驟（接線、測試連線、掃描、插上時自動加入裝置、即時轉送、實機錄製、拔線後的行為）都「未在實機上驗證」。** 這些功能只用模擬出來的連線測試過，還沒有實際接上 CH341 與 sensor 跑過。這些段落都標示 **【未實機驗證】**，描述的是程式設計上的行為，不是實測結果。**錄製與重播**（6.7）則已用 `asmsim` 實際執行，輸出都是真的。
+> **重要：本章所有和 CH341 實機有關的步驟（接線、測試連線、掃描、插上時自動加入裝置、即時轉送、實機錄製、拔線後的行為）都「未在實機上驗證」。** 這些功能只用模擬出來的連線測試過，還沒有實際接上 CH341 與 sensor 跑過。這些段落都標示 **【未實機驗證】**，描述的是程式設計上的行為，不是實測結果。**錄製與重播**（6.8）則已用 `asmsim` 實際執行，輸出都是真的。
 
 ---
 
@@ -4218,6 +4225,7 @@ main.scratch:  01 90 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 | 即時轉送 | 只在 **IDE** 除錯時。`asmsim` 與 `sample/check_samples.py` 沒有即時連線，該裝置由它原本的模型（虛擬 I2C 模組或 scripted）回答 |
 | 重播錄製檔 | IDE、`asmsim --replay`、`check_samples.py` 都可以 |
 | 插上轉接器時自動加入裝置 | 已實作（6.5），**未實機驗證** |
+| 實機驗證工具（診斷報告、`acide_hwcheck`） | 已實作（6.6）；實機驗證 V-1～V-11 **暫緩（硬體不足）** |
 | COM port／serial 轉送板、SC18IM70x、讀 CSV 數值 | **尚未實作** |
 | SPI | **尚未實作** |
 
@@ -4406,7 +4414,54 @@ CH341 不回報 NACK（6.1），掃描靠讀到的內容判斷：0x00／0x01 剛
 
 ---
 
-## 6.6 即時轉送的流程 【未實機驗證】
+## 6.6 實機驗證與診斷 【未實機驗證】
+
+6.4～6.5 的轉接器功能都還沒有接硬體實測（**軟體部分完成，實機測試暫緩（硬體不足），2026-12-15**）。硬體到了以後，照 `docs/EDGE_HW_VERIFICATION.md` 逐項做 V-1～V-11（每項的步驟、應有的畫面、先跑哪個指令、要記錄什麼），結果填 `docs/EDGE_HW_RECORD.md`（每項一張表：日期、測試者、轉接器型號／序號、IDE 版本、結果 通過／失敗／未測、備註）。兩份文件在原始碼的 `docs/` 與發佈資料夾的 `docs/`。
+
+幫忙確認的工具有兩個，產生**同一份**英文報告（要附在紀錄或問題回報裡，所以不翻譯）：
+
+| 工具 | 用途 |
+|---|---|
+| IDE：**說明 > 轉接器診斷...** | 視窗「轉接器診斷」顯示報告；[重新整理] 重新尋找轉接器並重做報告，[複製] 複製到剪貼簿，[儲存...] 存成文字檔（預設 `adapter_report.txt`）。包含 IDE 的實際狀態：每台轉接器的狀態、`live.*` 設定、開啟中專案的連線綁哪一台、最近 5 次掃描（插上時的掃描與設計器的 [掃描匯流排]） |
+| 命令列：`acide_hwcheck`（發佈資料夾裡，IDE 執行檔旁邊） | 不開 IDE 就能確認硬體與驅動：`list` 列出轉接器、`watch` 印出插拔事件、`scan` 掃描一台轉接器的 bus 並印出 IDE 會加入什麼（**不寫任何檔案**）、`report` 印出報告。用法見第 10 章 10.6 |
+
+建議的順序：**先**用 `acide_hwcheck` 確認這台電腦看得到轉接器、bus 上讀得到 sensor；**再**開 IDE 照 6.5 操作。`acide_hwcheck` 正常而 IDE 不對，是 IDE 的問題；`acide_hwcheck` 也不對，先查接線、驅動與 DLL（6.2）。
+
+報告的樣子（格式固定，`<…>` 是各台電腦不同的部分；掃描的段落只有掃描過才有）：
+```
+USB-I2C adapter report
+program: <程式與版本>
+platform: <平台>
+time: <日期 時間>
+AutoDetectDevice library: linked
+CH341 driver: library
+plug-in watching: on
+connection types: ch341 ch347 ftdi ft4222 cp2112 mcp2221 ft260
+
+[adapters] 1
+  <標籤>  type=ch347 index=0 serial=<序號> state=free
+
+[settings]
+  live.autodetect = ask
+  ...
+
+[project] <專案檔>
+  connection ch347_sn01  type=ch347 adapter=serial <序號>  plugged in
+
+[scans] 1
+  scan of <轉接器> (serial <序號>) at 100 kHz, <日期 時間>
+    0x68  ack   00=<值> 01=<值>  MPU6050
+    0x50  ack   00=<值> 01=<值>  (identity not known)
+```
+- `state`：`free`（插著、沒人用）、`in use (debug)`（除錯、測試連線或掃描正在用）、`unplugged (debug)`（使用中被拔除）。CH341 那一行多一個 `no-nack`（收不到 NACK，6.1）。
+- 掃描每列：位址、`ack`（有 ACK 才找到）或 `read`（CH341：暫存器 0x00／0x01 不是兩個都讀到 0xFF 才找到）、這兩個暫存器讀到的值、認得的 sensor 或 `(identity not known)`。
+- 列不出某種轉接器時，報告多一段 `[types that cannot be listed]`，寫出原因（沒有廠商 DLL、平台不支援等）。
+
+**做完一項**：在 IDE 按 [儲存...]（或 `acide_hwcheck report --out V-1.txt`），把報告貼到紀錄表的第 2 節或附檔，在「備註」寫檔名。失敗的項目一定要附。
+
+---
+
+## 6.7 即時轉送的流程 【未實機驗證】
 
 以 `sample/22_ch341_mpu6050`（MPU6050 / GY-521 模組）為例：
 
@@ -4445,11 +4500,11 @@ ISA Top 上用這台轉接器的卡片立刻變**紅色**，標籤「CH341 #0（
 
 ---
 
-## 6.7 錄製與重播（已用 asmsim 實際驗證）
+## 6.8 錄製與重播（已用 asmsim 實際驗證）
 
 錄製檔讓「接過一次硬體」的結果可以一再重跑：同一份程式、同一批 sensor 數值，在沒有硬體的電腦、或自動測試裡都能跑。
 
-### 6.7.1 錄製檔格式
+### 6.8.1 錄製檔格式
 
 ```
 # AssemblyCore recording (docs/SIM.md 4e): the transactions the I2C devices answered, in order.
@@ -4467,7 +4522,7 @@ ISA Top 上用這台轉接器的卡片立刻變**紅色**，標籤「CH341 #0（
 - 只錄**裝置回答過**的交易：注入的 NACK、EEPROM 取指令、沒有裝置的位址都不錄。
 - 重播時，裝置用錄製檔裡**下一筆**交易回答，週期數只供參考。
 
-### 6.7.2 自己錄一份、再重播（沒有硬體也能做）
+### 6.8.2 自己錄一份、再重播（沒有硬體也能做）
 
 在複製出來的範例 22 資料夾（`ac_work/22_ch341_mpu6050`，6.3 已經在這裡）執行。先用範例 22 的程式從**虛擬** MPU6050 錄：
 
@@ -4477,7 +4532,7 @@ $ asmsim board.gen.inc ch341_mpu6050.asm --env board.gen.env.cfg --scenario ch34
 ...
 ok   line 19: the ready bit came before the timeout
 scenario: PASS (9 checks, 0 failures)
-$ cat my_bench.rec        （標頭見 6.7.1）
+$ cat my_bench.rec        （標頭見 6.8.1）
 39514 mpu6050 W 0x6B/1 1 ack 00 src=sim
 65047 mpu6050 W 0x38/1 1 ack 01 src=sim
 91187 mpu6050 R 0x75/1 1 ack 68 src=sim
@@ -4495,9 +4550,9 @@ $ asmsim board.gen.inc ch341_mpu6050.asm --env board.gen.env.cfg --scenario ch34
 ...
 scenario: PASS (9 checks, 0 failures)
 ```
-在 IDE 裡實機錄的檔案（6.6 第 4 步）用法完全相同。
+在 IDE 裡實機錄的檔案（6.7 第 4 步）用法完全相同。
 
-### 6.7.3 範例 25：重播一份固定數值的錄製
+### 6.8.3 範例 25：重播一份固定數值的錄製
 
 範例 25 的 `board.achw` 寫了 `mpu6050 = replay mpu6050_bench.rec`。**注意：`mpu6050_bench.rec` 不是實機資料**，是用 `asmsim --record` 從虛擬模組錄的，兩次陀螺儀讀值再手動改成固定值（檔頭 `#! note` 有寫明），好讓情境腳本能確認數值真的來自錄製。它的完整內容（15 行）：
 
@@ -4544,9 +4599,9 @@ scenario: FAIL (12 checks, 5 failures)
 ```
 （`asmsim` 不讀 `.achw` 的 `[datasource]`，所以命令列要自己加 `--replay`；`check_samples.py` 與 IDE 會讀那一行。）
 
-### 6.7.4 對不上時（mismatch）
+### 6.8.4 對不上時（mismatch）
 
-下面兩個實驗都在 `ac_work/25_replay_mpu6050` 裡做，各要先準備一個檔案。做好的檔案也放在手冊的 `guide/example_ch6/`（`short.rec`、`replay_len4.asm`，另有 6.7.2 的 `my_bench.rec`），可以拿來對照。
+下面兩個實驗都在 `ac_work/25_replay_mpu6050` 裡做，各要先準備一個檔案。做好的檔案也放在手冊的 `guide/example_ch6/`（`short.rec`、`replay_len4.asm`，另有 6.8.2 的 `my_bench.rec`），可以拿來對照。
 
 **錄製不夠長**：做一份少了最後一筆（第二次讀陀螺儀）的錄製 `short.rec`：
 
@@ -4599,7 +4654,7 @@ replay mismatch: mpu6050: transaction 5 of the recording is R 0x43/1 len 6 (cycl
 
 ---
 
-## 6.8 疑難排解
+## 6.9 疑難排解
 
 | 症狀 | 可能原因 |
 |---|---|
@@ -5766,7 +5821,7 @@ v31 改了三條舊程式會用到的規則：`MOV` 不能再寫 `MAIN_CSR_DATA_
 | `[V31-CHECK]` | 已轉換，但工具做了選擇（挑了位置、加了指令） | 照標註的 CONFIRM 確認，再刪除標註 |
 | `[V31-TODO]` | 沒有轉換 | 手動修改；改好前檔案無法組譯 |
 
-規則 U01～U06 的完整說明見 `docs/V24_UPGRADE.md`（說明 > 從規格 v24 升級）。
+升級的步驟與注意事項整理在 `docs/UPGRADE_FROM_V24.md`（說明 > 從規格 v24 升級）；規則 U01～U06 的完整說明見 `docs/V24_UPGRADE.md`（說明 > v24 升級規則（U01～U06））。
 
 ### 8.5.2 命令列與實例
 
@@ -6157,8 +6212,9 @@ IDE 做的事情（建置、模擬、反組譯、硬體描述、積木）都有�
 | `asmdis` | 反組譯器：邏輯映像或燒錄檔 → `.asm`，並可檢查能不能組回同一份 |
 | `asmhw` | 硬體描述 `.achw` → 定義檔與模擬器環境檔 |
 | `asmblk` | 積木檔 `.acblk` ↔ `.asm` |
+| `acide_hwcheck` | USB-I2C 轉接器的驗證工具：列出轉接器、監看插拔、掃描 bus、診斷報告（10.6；只有 Windows 版列得出轉接器） |
 
-所有工具的結束碼：**0 成功、1 內容有問題（組譯錯誤、情境腳本失敗、fault、檢查不符）、2 用法或檔案讀寫錯誤**（`asmsim` 另有 3，見 10.2）。工具的訊息都是英文（翻譯只涵蓋 IDE 介面）。
+所有工具的結束碼：**0 成功、1 內容有問題（組譯錯誤、情境腳本失敗、fault、檢查不符）、2 用法或檔案讀寫錯誤**（`asmsim` 另有 3，見 10.2；`acide_hwcheck` 的 3、4 見 10.6）。工具的訊息都是英文（翻譯只涵蓋 IDE 介面）。
 
 ## 10.0 本手冊的指令慣例（所有章節通用）
 
@@ -7073,11 +7129,60 @@ $ asmblk check ../02_imu_gyro/imu_gyro.asm
 
 ---
 
-## 10.6 本章指令的實測環境
+## 10.6 acide_hwcheck（USB-I2C 轉接器驗證工具）
+
+`acide_hwcheck` 不開 IDE 就能確認這台電腦看得到哪些 USB-I2C 轉接器、bus 上讀得到什麼，給第 6 章 6.6 的實機驗證用（步驟在 `docs/EDGE_HW_VERIFICATION.md`）。它在 Windows 發佈資料夾裡、IDE 執行檔旁邊（`acide_hwcheck.exe`，和廠商 DLL 放在一起）。**只有 Windows 版列得出轉接器**；Linux 版每種類型都列不出來（說明原因），可以用來確認指令本身。它只讀、不寫入任何專案檔案；輸出是英文。
+
+### 10.6.1 全部用法（`acide_hwcheck --help`）
+
+<!-- check: skip reason="acide_hwcheck is built next to the IDE, not with the five tools this checker runs; its listings depend on the adapters plugged in" -->
+```
+$ acide_hwcheck --help
+usage: acide_hwcheck COMMAND [options]
+  list                                   the USB-I2C adapters plugged in now, per connection type, and the types that
+                                         cannot be listed (and why)
+  watch [--seconds N]                    print each adapter plugged in or pulled out, with the time, for N seconds
+                                         (default 30; Ctrl+C stops)
+  scan --type T [--serial S | --index N] [--khz K] [--project X.acproj] [--sensors DIR]
+                                         scan addresses 0x08..0x77 of one adapter, then show the plan the IDE would make
+                                         from it (dry run: no file is written)
+  report [--project X.acproj]            the adapter report (as Help > Adapter Diagnostics in the IDE)
+common options:
+  --out FILE                             also write the output to FILE
+  --ch341-driver library|sdk             which code reaches a CH341 (default: library when this build has it)
+  --help                                 this text
+exit codes: 0 ok, 2 usage error, 3 no adapter of that type / serial / index, 4 scan failed or adapter could not be opened
+```
+
+| 指令 | 說明 | 驗證項目 |
+|---|---|---|
+| `list` | 每種連線類型一行：幾台（每台一行 `<標籤>  type=… index=… serial=…`，CH341 多 `no-nack`）、`none plugged in`，或 `cannot be listed -- <原因>`；最後一行 `total: …` | V-1 |
+| `watch [--seconds N]` | 先列出目前的轉接器，之後每次插上或拔除印一行 `<時間>  plugged in   …`／`<時間>  pulled out   …`，N 秒後（預設 30）或按 Ctrl+C 結束 | V-2 |
+| `scan --type T` | 掃描一台轉接器的位址 0x08～0x77：每個有回應的位址讀到的值、認得的 sensor，接著 `plan (dry run: nothing is written)` 列出 IDE 插上時會加入的連線與裝置（6.5）。`--serial`／`--index` 選哪一台（都不給：第一台），`--khz` 改速度（要是該類型的速度之一），`--project` 讓規劃考慮專案已有的裝置，`--sensors` 指定 sensor 定義資料夾（預設發佈資料夾的 `lib/sensors/`） | V-5、V-6、V-11 |
+| `report` | 第 6 章 6.6 的報告。它不讀 IDE 的設定與綁定，也沒有掃描紀錄；要看那些，用 IDE 的 說明 > Adapter Diagnostics... | 附在紀錄表 |
+
+共同選項：`--out FILE` 把輸出也寫到檔案；`--ch341-driver library|sdk` 選 CH341 走哪一套程式（同 IDE 設定 `live.ch341_driver`）。結束碼：**0 成功、2 用法錯誤、3 找不到指定的轉接器、4 掃描失敗或轉接器開不起來**（例如 IDE 正在除錯中使用它）。
+
+### 10.6.2 常用的指令
+
+在 Windows 的命令視窗（發佈資料夾已加進 PATH，10.0.1）；`<序號>` 換成 `list` 印出的序號：
+<!-- check: skip reason="needs USB-I2C adapters (Windows build); not verified on hardware yet" -->
+```
+$ acide_hwcheck list
+$ acide_hwcheck watch --seconds 60
+$ acide_hwcheck scan --type ch347 --serial <序號> --project D:\ac_work\22_ch341_mpu6050\22_ch341_mpu6050.acproj
+$ acide_hwcheck scan --type ch341 --index 0 --khz 100
+$ acide_hwcheck report --out adapter_report.txt
+```
+（**未實機驗證**：本手冊撰寫時沒有接轉接器執行過，所以不附輸出；輸出的格式見 `docs/EDGE_HW_VERIFICATION.md` 第 2、3 節。）
+
+---
+
+## 10.7 本章指令的實測環境
 
 2026-12-14，WSL（Linux）上自己建置的工具（10.0.1 的第三種方式）。所有指令都在 `sample` 的複製資料夾執行；範例本身沒有被修改。Windows 發佈資料夾裡的 `.exe` 是同一份原始碼建置的，輸出相同。
 
-## 10.7 本章重點
+## 10.8 本章重點
 
 - 先把工具放上 PATH（10.0.1），把 `sample` 複製一份再操作（10.0.2）；輸出資料夾不用先建（10.0.3）。Windows 上用 10.0.4 的對照表換掉 `cat`、`head` 這類 shell 指令。
 - 結束碼：0 成功、1 內容有問題、2 用法或檔案讀寫錯誤；`asmsim` 的 3 是重播對不上。
@@ -7086,6 +7191,7 @@ $ asmblk check ../02_imu_gyro/imu_gyro.asm
 - `asmdis --check`：反組譯並確認能組回同一份；燒錄檔語法沒錯但內容錯時，只有 `asmsim --verify-eeprom` 抓得到。
 - `asmhw check／gen／import`：檢查硬體描述、產生定義檔與環境檔、從現有檔案建立描述。
 - `asmblk check／gen`：檢查積木檔、產生 `.asm`。
+- `acide_hwcheck list／watch／scan／report`：實機驗證前先確認轉接器與 bus（只讀，不寫專案檔案）；結果與報告附在 `docs/EDGE_HW_RECORD.md`。
 - 出錯時看第 11 章：診斷碼（11.1～11.3）、fault 與燒錄檔（11.4）、命令列常見錯誤（11.5）。
 
 # 第 11 章 常見錯誤與疑難排解
@@ -7494,7 +7600,7 @@ MISMATCH: 139 byte(s) compared, 1 differ, 1 instruction(s) differ
 
 ### 重播的裝置收到錄製裡沒有的交易
 
-- **症狀**：`asmsim --replay …` 停下，最後一行 `replay mismatch: 裝置: …`，結束碼 3。例如錄製用完了：`the recording has no more transactions (6 used); the program sent R 0x43/1 len 6`；或程式送的交易不同：`transaction 5 of the recording is R 0x43/1 len 6 (cycle 469291); the program sent R 0x43/1 len 4`（第 6 章 6.6.4 的兩個實例）。
+- **症狀**：`asmsim --replay …` 停下，最後一行 `replay mismatch: 裝置: …`，結束碼 3。例如錄製用完了：`the recording has no more transactions (6 used); the program sent R 0x43/1 len 6`；或程式送的交易不同：`transaction 5 of the recording is R 0x43/1 len 6 (cycle 469291); the program sent R 0x43/1 len 4`（第 6 章 6.8.4 的兩個實例）。
 - **原因**：程式送出的交易（暫存器、長度、讀寫、寫入值）和錄製檔的下一筆不同，或錄製已用完。
 - **解法**：程式改過就重新錄製（`--record`）；或加 `--replay-mismatch virtual`（IDE／硬體描述：`on_mismatch=virtual`），讓裝置從那裡起改用自己的模型回答。
 
@@ -7584,7 +7690,7 @@ MISMATCH: 139 byte(s) compared, 1 differ, 1 instruction(s) differ
 <!-- check: run repo excerpt rc=0 -->
 ```
 $ python3 tools/check_dist.py
-/mnt/d/swork/AssemblyCore/dist/msvc2026: 35 program(s) and DLL(s) read, 61 DLL name(s) imported
+/mnt/d/swork/AssemblyCore/dist/msvc2026: 36 program(s) and DLL(s) read, 61 DLL name(s) imported
   in the folder: 11
   Windows:       50
 OK       every DLL is in the folder or part of Windows

@@ -1167,7 +1167,21 @@ PC 本身沒有 I2C bus，所以 PC 和 sensor 之間一定要有一個 **I2C ma
 | ISA Top | 真實 Edge 裝置的卡片有自己的粗外框（2.5，虛擬的 1），連到它的分支線也用同一個顏色：live（來源 1）綠、轉接器被拔除（來源 4）紅；虛擬（藍）、失敗後改用虛擬（琥珀）、重播（紫）的卡片仍是細外框、灰色分支線（與 bus 同色）。顏色在 `IsaTopView::cardColour(source, part, dark)`（`fill`／`tag`／`outline`／`wire`）。 |
 | 設定 | `live.autodetect`（`ask`／`auto`／`off`，預設 `ask`）；設定視窗「模擬與除錯」頁的「Add sensors when an adapter is plugged in」（繁中「插入轉接器時加入 sensor」）。提示來自清單的 `arrived`，所以插拔監看關掉（`live.hotplug`）時要按狀態列重新列出，清單看到新的轉接器才會提示。 |
 | 測試 | services：`t_edge_plan`（識別碼來源、連線命名與速度、DeviceMap 與位址分配、名稱衝突、不明／略過、套用與 `validateHardware`、取消勾選、存檔往返）、`t_edge_scan`（背景掃描、進度、停止、開不起來、掃描中銷毀）；UI：提示列（ask／off、略過）、掃描→確認視窗→加入後的 `.achw` 與產生檔、同一台不再提示、沒有 `.achw` 時建立、除錯中延後、真實與虛擬卡片顏色不同（`cardColour`、`cardSource`）。 |
-| 未做 | 沒有接硬體實測（插上、掃描、套用後即時轉送）；實機驗證清單是 P5（`AssemblyCoreIDE/docs/IDE_PLAN.md`）。CH341 收不到 NACK，掃描靠讀到的內容判斷（10.4.1），識別碼剛好讀 0xFF 的 sensor 會漏掉。 |
+| 未做 | 沒有接硬體實測（插上、掃描、套用後即時轉送）；實機驗證清單是 P5（`AssemblyCoreIDE/docs/IDE_PLAN.md`，驗證工具見 10.20）。CH341 收不到 NACK，掃描靠讀到的內容判斷（10.4.1），識別碼剛好讀 0xFF 的 sensor 會漏掉。 |
+
+### 10.20 驗證工具：實機驗證 V-1～V-11 的準備（Edge 自動偵測 P5，2026-12-15）
+
+狀態：**軟體部分完成（驗證工具、診斷報告、自動測試），實機測試暫緩（硬體不足）**。使用者決定（2026-12-15）硬體不足、實機測試延後；P5 先交付硬體到了就能照做的工具與文件。
+
+| 項目 | 內容 |
+|---|---|
+| 步驟 | `docs/EDGE_HW_VERIFICATION.md`：要準備的轉接器、sensor（MPU6050 0x68＋一顆不認識的元件）與範例專案；V-1～V-11 每項的步驟、應有的畫面與輸出面板文字（繁中介面，附英文原文）、先跑哪個 `acide_hwcheck` 指令、要記錄什麼；失敗時怎麼分辨是硬體還是 IDE |
+| 紀錄表 | `docs/EDGE_HW_RECORD.md`：每項一張表（日期、測試者、轉接器型號／序號、IDE 版本、結果 通過／失敗／未測、備註），目前全部「未測」；第 2 節貼診斷報告 |
+| 命令列工具 | `acide_hwcheck`（`AssemblyCoreIDE/tools/hwcheck/`，只用服務層、不用 Qt，隨發佈資料夾）：`list`（V-1）、`watch [--seconds N]`（V-2）、`scan --type T [--serial S\|--index N] [--khz K] [--project X.acproj] [--sensors DIR]`（每個位址讀到的 byte、對上的 sensor、P4 會做的規劃，不寫任何檔案；V-5、V-6、V-11）、`report [--project X.acproj]`；共同選項 `--out FILE`、`--ch341-driver library\|sdk`；結束碼 0／2 用法／3 找不到轉接器／4 掃描失敗或開不起來。不讀 IDE 的設定與綁定 |
+| 診斷報告 | `services/hw_report.*`（`formatHwReport`、`formatScanLines`，英文、格式固定）；IDE 的 說明 > 轉接器診斷...（`ui/hw_diagnostics.*`，[重新整理]／[複製]／[儲存...]）含 IDE 的轉接器狀態、`live.*` 設定、專案連線的綁定、最近 5 次掃描（P4 與設計器的 [掃描匯流排]） |
+| 自動測試 | V-1～V-11 各自對應的模擬測試列在 `AssemblyCoreIDE/docs/IDE_PLAN.md` 的 P5 清單「自動測試」欄；新增 services `t_edge_p5`（V-2 綁序號換插孔與 CH341 依 index、V-3 除錯中拔除、V-11 沒有 NACK 的掃描與規劃）與 `acide_hwcheck_tests`（`t_usage`、`t_list`、`t_watch`、`t_scan`、`t_report`） |
+| 手冊 | 第 6 章 6.6「實機驗證與診斷」、第 10 章 10.6 `acide_hwcheck` |
+| 未做 | 實機測試本身（V-1～V-11 全部）；硬體到了照 `docs/EDGE_HW_VERIFICATION.md` 做，結果填紀錄表，再更新本節與 10.17～10.19 的「未做」 |
 
 ## 11. 參考
 
@@ -1186,3 +1200,5 @@ PC 本身沒有 I2C bus，所以 PC 和 sensor 之間一定要有一個 **I2C ma
 | `sample/02_imu_gyro` | 現有的 sensor 讀取範例 |
 | `D:\swork\AutoDetectDevice\AutoDetectDevice\src\adapters\CH341\`、`CH347\` | CH341／CH347 的列舉、adapter、DLL 載入；`CH341Adapter.cpp:83-95` 記錄 CH341 不回報 NACK 的實測 |
 | `D:\swork\E2pRom_Generator\E2pRom_Compiler\Core\Hardware\CH341Adapter.*`、`CH347Adapter.*` | 同一套 adapter 的移植版（另有 FTDI、FT4222、MCP2221、CP2112，均未上實機） |
+
+**補測試時發現並修正的錯誤**：(1) 除錯中拔掉轉接器再插回，下一個除錯工作階段（或測試讀取、掃描）會從連線池拿到已失效的連線 → `LiveRelay::adapterRemoved` 把它從連線池移除，下次重新建立、依序號找轉接器；(2) 除錯暫停中拔掉轉接器，卡片要等下一個畫面才變紅 → `Debugger` 收到拔除時立即重送畫面（V-3「立即」）。

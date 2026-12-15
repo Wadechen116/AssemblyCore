@@ -33,6 +33,7 @@ set(ACIDE_SERVICE_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/services/adapters/adapter_watch.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/edge_plan.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/edge_scan.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/services/hw_report.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/blocks/block_theme.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/blocks/block_shapes.cpp
   ${CMAKE_CURRENT_LIST_DIR}/services/blocks/block_layout.cpp
@@ -56,6 +57,7 @@ set(ACIDE_UI_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/ui/settings_dialog.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/welcome_page.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/help_windows.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/ui/hw_diagnostics.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/templates.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/find_bar.cpp
   ${CMAKE_CURRENT_LIST_DIR}/ui/main_window.cpp

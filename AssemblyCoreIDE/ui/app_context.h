@@ -12,6 +12,7 @@
 #include "auto_fix.h"
 #include "build.h"
 #include "debugger.h"
+#include "hw_report.h"
 #include "settings.h"
 #include "workspace.h"
 
@@ -45,6 +46,7 @@ struct AppContext {
     Signal<const QString&> status;                     // a message for the status bar
     Signal<const QString&> log;                        // a line for the output panel
     Signal<> requestBuild;                             // someone wants a build now
+    Signal<const HwReport::Scan&> busScanned;          // an I2C bus was scanned (Edge offer, Hardware Designer [Scan the bus]): kept for Help > Adapter Diagnostics
     // One problem: the diagnostics on `line` of `file` (with `code`: only that one). What the editor's "Fix" menu entries call.
     std::function<AutoFixOutcome(bool apply, const std::string& file, int line, const std::string& code)> autoFixAt;
     std::function<AutoFixOutcome(bool apply)> autoFix; // the main window repairs the program (apply) or only looks at what it would repair; empty without a window

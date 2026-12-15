@@ -138,6 +138,7 @@ if(Python3_FOUND AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/sample/check_samples.py)
   add_test(NAME manual_sync COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/guide/build_manual.py --check)
   add_test(NAME manual_example COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/guide/check_example.py --bin-dir $<TARGET_FILE_DIR:asmc>)
   add_test(NAME manual_commands COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/guide/check_guide.py --bin-dir $<TARGET_FILE_DIR:asmc>)
+  add_test(NAME doc_ui_strings COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_doc_ui_strings.py)     # docs/QUICK_START, UPGRADE_FROM_V24, COMMON_ERRORS quote the IDE's zh_TW text exactly
 endif()
 
 # The IDE (services + Qt application). Off in a pure core build: cmake -DASMCORE_BUILD_IDE=OFF

@@ -52,6 +52,9 @@
 #include "block_link.h"
 #include "v24_upgrade.h"
 #include "help_windows.h"
+#include "hw_diagnostics.h"
+#include "adapters/link_registry.h"
+#include <QSysInfo>
 #include "new_project_wizard.h"
 #include "resource_dirs.h"
 #include "settings_catalog.h"
@@ -143,6 +146,10 @@ MainWindow::MainWindow(AppContext& ctx, PanelRegistry& panels, QWidget* parent) 
     statusBar()->addPermanentWidget(paramsChip_);
     conns_.add(ctx.debugger.simParams().changed, [this] { paramsChip_->setText(simParamsSummary(ctx_)); });
     paramsChip_->setText(simParamsSummary(ctx_));
+    conns_.add(ctx.busScanned, [this](const HwReport::Scan& s) {         // for Help > Adapter Diagnostics
+        busScans_.push_back(s);
+        if (busScans_.size() > 5) busScans_.erase(busScans_.begin());
+    });
     if (ctx.adapters) {                                                  // the USB-I2C adapters (docs/EDGE_SENSORS.md 10.18)
         adaptersChip_ = new QPushButton;
         adaptersChip_->setObjectName("adaptersChip");
@@ -517,9 +524,17 @@ void MainWindow::createActions() {
         makeShortcutTable(this, this)->show();
     })->setObjectName("shortcutTableAction");
     help->addSeparator();
+    // the user-oriented documents (U11 / A15): short, task-oriented, linking to the manual
+    act(help, tr("&Quick Start"), QKeySequence(), [this] { openHelpDocument("QUICK_START.md"); })->setObjectName("quickStartAction");
+    act(help, tr("Common Errors and Fixes"), QKeySequence(), [this] { openHelpDocument("COMMON_ERRORS.md"); })->setObjectName("commonErrorsAction");
     act(help, tr("Spec v24 and v31: the Differences"), QKeySequence(), [this] { openHelpDocument("SPEC_V24_VS_V31.md"); })->setObjectName("specDiffAction");
-    act(help, tr("Upgrading from Spec v24"), QKeySequence(), [this] { openHelpDocument("V24_UPGRADE.md"); })->setObjectName("upgradeDocAction");
+    act(help, tr("Upgrading from Spec v24"), QKeySequence(), [this] { openHelpDocument("UPGRADE_FROM_V24.md"); })->setObjectName("upgradeDocAction");
+    act(help, tr("v24 Upgrade Rules (U01..U06)"), QKeySequence(), [this] { openHelpDocument("V24_UPGRADE.md"); })->setObjectName("upgradeRulesAction");
     act(help, tr("Documents Folder"), QKeySequence(), [this] { openHelpDocument(QString()); })->setObjectName("docsFolderAction");
+    help->addSeparator();
+    QAction* diag = act(help, tr("A&dapter Diagnostics..."), QKeySequence(), [this] { showAdapterDiagnostics(); });
+    diag->setObjectName("adapterDiagnosticsAction");
+    diag->setToolTip(tr("What this PC sees of its USB-I2C adapters, as a report to copy or save"));
     help->addSeparator();
     act(help, tr("&About"), QKeySequence(), [this] {
         QMessageBox::about(this, tr("About AssemblyCoreIDE"), tr("AssemblyCoreIDE\nAn IDE for the Sensor Micro-Sequencer ISA, built on the AssemblyCore assembler."));
@@ -1991,12 +2006,20 @@ void MainWindow::startEdgeScan(const adapters::AdapterInfo& a) {
     const EdgePlan shape = planEdge(hw, a, {}, lib);                     // the connection the plan would add: its type and speed
     showEdgeBar(tr("Looking for sensors on %1 ...").arg(adapterName(a)), QString(), tr("Stop"));
     const QString name = adapterName(a);
+    edgeKhz_ = shape.connection.speed;
     edgeScan_->start(shape.connection, edgePick(a), edgeProbes(hw, lib),
                      [this, name](int addr) { edgeText_->setText(tr("Looking for sensors on %1: address %2").arg(name, edgeHex(addr, 2))); },
                      [this, a](const std::string& err, const std::vector<ScanHit>& hits) { edgeScanned(a, err, hits); });
 }
 
 void MainWindow::edgeScanned(const adapters::AdapterInfo& a, const std::string& error, const std::vector<ScanHit>& hits) {
+    HwReport::Scan rec;                                                  // for Help > Adapter Diagnostics
+    rec.adapter = a;
+    rec.khz = edgeKhz_;
+    rec.error = error;
+    rec.hits = hits;
+    rec.when = hwReportNow();
+    ctx_.busScanned.fire(rec);
     if (!error.empty()) {
         showEdgeBar(tr("Looking for sensors on %1 failed: %2").arg(adapterName(a), fromStd(error)), QString(), tr("Close"));
         ctx_.log.fire(edgeText_->text());
@@ -2115,6 +2138,91 @@ bool MainWindow::applyEdgePlanNow(const EdgePlan& plan, QString* error) {
     statusBar()->showMessage(tr("Added the sensors found on %1 to the hardware description").arg(adapterName(plan.adapter)), 5000);
     ctx_.requestBuild.fire();
     return true;
+}
+
+// ---- Edge auto-detection P5 (docs/EDGE_HW_VERIFICATION.md): Help > Adapter Diagnostics ---------------------------------------------------
+namespace {
+std::string reportPlatform() {
+#if defined(Q_OS_WIN)
+    std::string os = "Windows";
+#elif defined(Q_OS_MACOS)
+    std::string os = "macOS";
+#elif defined(Q_OS_LINUX)
+    std::string os = "Linux";
+#else
+    std::string os = "unknown OS";
+#endif
+#if defined(_MSC_VER)
+    const std::string compiler = "MSVC " + std::to_string(_MSC_VER);
+#elif defined(__clang__)
+    const std::string compiler = std::string("Clang ") + __clang_version__;
+#elif defined(__GNUC__)
+    const std::string compiler = std::string("GCC ") + __VERSION__;
+#else
+    const std::string compiler = "unknown compiler";
+#endif
+    return os + " " + toStd(QSysInfo::buildCpuArchitecture()) + " (" + compiler + "), Qt " + qVersion() + ", running on " +
+           toStd(QSysInfo::prettyProductName());
+}
+}  // namespace
+
+HwReport MainWindow::adapterReport() const {
+    HwReport r;
+    // The IDE has no version number of its own: the application's version when one is set, otherwise the date of the program file.
+    const QString ver = QCoreApplication::applicationVersion();
+    if (!ver.isEmpty()) r.program = "AssemblyCoreIDE " + toStd(ver);
+    else {
+        const QFileInfo exe(QCoreApplication::applicationFilePath());
+        r.program = "AssemblyCoreIDE (build of " + toStd(exe.lastModified().toString("yyyy-MM-dd")) + ")";
+    }
+    r.platform = reportPlatform();
+    r.libraryLinked = adapters::builtWithAdapterLibrary();
+    r.ch341Driver = r.libraryLinked && settingValue(ctx_.settings, "live.ch341_driver") != "sdk" ? "library" : "sdk";
+    r.types = adapters::LinkRegistry::instance().types();
+    if (ctx_.adapters) {
+        const adapters::AdapterWatch& w = *ctx_.adapters;
+        if (!w.watching()) {
+            r.hotplug = w.hotplugUnavailable();
+            if (r.hotplug.empty()) r.hotplug = "the setting live.hotplug is off (the list is made when asked)";
+        }
+        r.adapters = w.adapters();
+        for (const auto& p : w.problems()) r.problems.push_back(p);
+    } else
+        r.hotplug = "this window has no adapter list";
+    for (const SettingInfo& s : settingCatalog())
+        if (s.key.compare(0, 5, "live.") == 0) r.settings.emplace_back(s.key, settingValue(ctx_.settings, s.key));
+    r.settings.emplace_back("live.record", ctx_.debugger.recordLive() ? "1" : "0");
+    if (ctx_.workspace.hasProject()) {
+        const Project& p = ctx_.workspace.project();
+        r.project = p.file.empty() ? p.name : p.file;
+        asmcore::Hardware hw;
+        std::vector<std::string> errs;
+        if (!p.hardware.empty() && loadHardware(ctx_.workspace, p.absolute(p.hardware), hw, errs))
+            for (const asmcore::HwConnection& c : hw.connections) {
+                HwReport::Connection rc;
+                rc.name = c.name;
+                rc.type = c.type;
+                rc.pick = ctx_.debugger.livePick(c.name);
+                for (const adapters::AdapterStatus& a : r.adapters)
+                    if (a.state != adapters::AdapterState::Unplugged && adapters::sameAdapter(rc.pick.idOf(c.type), a.info.id)) rc.found = true;
+                r.connections.push_back(rc);
+            }
+    }
+    r.scans = busScans_;
+    return r;
+}
+
+QString MainWindow::adapterReportText() const { return fromStd(formatHwReport(adapterReport())); }
+
+QDialog* MainWindow::showAdapterDiagnostics() {
+    if (auto* d = findChild<QDialog*>("hwDiagnostics")) {
+        d->raise();
+        d->activateWindow();
+        return d;
+    }
+    QDialog* d = makeHwDiagnostics([this] { return adapterReportText(); }, [this] { if (ctx_.adapters) ctx_.adapters->rescan(); }, this);
+    d->show();
+    return d;
 }
 
 }  // namespace acide

@@ -126,9 +126,13 @@
 | 歡迎頁(W)（Welcome Page） | — | 在分頁區最前面開啟歡迎頁（已開著就切過去） |
 | 指令速查(I)（Instruction Quick Reference） | F1 | 開一個獨立視窗，列出所有指令、指示字、區域、條件，可用名稱或說明中的字篩選 |
 | 快捷鍵(K)（Keyboard Shortcuts） | — | 開一個獨立視窗，三欄「選單／命令／快捷鍵」，列出所有有快捷鍵的命令 |
+| 快速上手(Q)（Quick Start） | — | 開 `docs/QUICK_START.md`：從安裝到除錯的最短路徑 |
+| 常見錯誤與修法（Common Errors and Fixes） | — | 開 `docs/COMMON_ERRORS.md`：「看到什麼 → 原因 → 怎麼修」 |
 | 規格 v24 與 v31 的差異 | — | 用系統預設程式開 `docs/SPEC_V24_VS_V31.md` |
-| 從規格 v24 升級 | — | 開 `docs/V24_UPGRADE.md` |
+| 從規格 v24 升級 | — | 開 `docs/UPGRADE_FROM_V24.md`：給有 v24 程式的使用者的升級步驟 |
+| v24 升級規則（U01～U06） | — | 開 `docs/V24_UPGRADE.md`：升級工具的完整規則 |
 | 文件資料夾 | — | 用檔案總管開 `docs` 資料夾 |
+| 轉接器診斷(D)...（Adapter Diagnostics...） | — | 這台電腦看到的 USB-I2C 轉接器報告，可複製或存檔（第 6 章 6.6） |
 | 關於(A)（About） | — | 顯示「AssemblyCoreIDE」與一句說明 |
 
 ## 1.3 工具列

@@ -38,6 +38,7 @@ SERVICE_SOURCES = \
     $$IDE_DIR/services/adapters/adapter_watch.cpp \
     $$IDE_DIR/services/edge_plan.cpp \
     $$IDE_DIR/services/edge_scan.cpp \
+    $$IDE_DIR/services/hw_report.cpp \
     $$IDE_DIR/services/blocks/block_theme.cpp \
     $$IDE_DIR/services/blocks/block_shapes.cpp \
     $$IDE_DIR/services/blocks/block_layout.cpp \
@@ -60,6 +61,7 @@ UI_SOURCES = \
     $$IDE_DIR/ui/settings_dialog.cpp \
     $$IDE_DIR/ui/welcome_page.cpp \
     $$IDE_DIR/ui/help_windows.cpp \
+    $$IDE_DIR/ui/hw_diagnostics.cpp \
     $$IDE_DIR/ui/templates.cpp \
     $$IDE_DIR/ui/find_bar.cpp \
     $$IDE_DIR/ui/main_window.cpp \
