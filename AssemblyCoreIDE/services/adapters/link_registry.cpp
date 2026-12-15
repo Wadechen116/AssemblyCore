@@ -2,6 +2,10 @@
 #include "adapters/link_registry.h"
 
 #include "adapters/ch341_sdk_provider.h"
+#include "asmcore/hardware.h"
+#ifdef ACIDE_WITH_ADM
+#include "adapters/adm/adm_provider.h"
+#endif
 
 namespace acide {
 namespace adapters {
@@ -57,14 +61,49 @@ std::unique_ptr<I2cLink> LinkRegistry::makeLink(const std::string& type, int ind
     id.type = type;
     id.index = index;
     std::unique_ptr<I2cLink> l = p->makeLink(id, khz);
-    if (!l && why) *why = has(type) ? p->type() + ": no link for adapter " + id.key() : notSupported(type);
+    if (!l && why) {
+        const std::string u = p->unavailable();
+        *why = !u.empty() ? u : has(type) ? p->type() + ": no link for adapter " + id.key() : notSupported(type);
+    }
     return l;
 }
 
 std::string LinkRegistry::notSupported(const std::string& type) { return "connection type '" + type + "' is not supported"; }
 
 void registerBuiltInProviders(LinkRegistry& r) {
+#ifdef ACIDE_WITH_ADM
+    registerAdmProviders(r);
+#else
     r.add(std::make_shared<Ch341SdkProvider>());
+    for (const asmcore::HwConnectionType& t : asmcore::hwConnectionTypes())
+        if (!r.has(t.name))
+            r.add(std::make_shared<NullProvider>(t.name, t.title + " needs the Windows build of the IDE with the AutoDetectDevice library"
+#ifndef _WIN32
+                                                                   " (it is not supported on this platform)"
+#endif
+                                                         ));
+#endif
+}
+
+bool builtWithAdapterLibrary() {
+#ifdef ACIDE_WITH_ADM
+    return true;
+#else
+    return false;
+#endif
+}
+
+std::string selectCh341Driver(LinkRegistry& r, const std::string& driver) {
+#ifdef ACIDE_WITH_ADM
+    if (driver != "sdk") {
+        r.add(admCh341Provider());
+        return "library";
+    }
+#else
+    (void)driver;
+#endif
+    r.add(std::make_shared<Ch341SdkProvider>());
+    return "sdk";
 }
 
 }  // namespace adapters

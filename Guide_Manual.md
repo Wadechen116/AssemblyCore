@@ -176,7 +176,7 @@ IDE 與命令列工具是用 Visual Studio 2026（MSVC）編譯的，執行時�
 注意事項：
 
 - 這 5 個檔案必須和 exe 放在同一個資料夾，不可刪除或搬走。
-- 只有在使用 CH341 USB 轉接器接真實感測器時，才需要 `CH341DLLA64.DLL`；它隨沁恆（WCH）的驅動程式安裝，發佈資料夾**不附**。沒有接 CH341 的使用者不必理會。
+- 發佈資料夾另外附上 10 個 USB 轉 I2C 轉接器的廠商 DLL（`CH341DLLA64.DLL`、`CH347DLLA64.DLL`、`ftd2xx.dll`、`FTD2XX64.dll`、`libmpsse.dll`、`LibFT4222-64.dll`、`LibFT260.dll`、`SLABHIDtoSMBus.dll`、`SLABHIDDevice.dll`、`mcp2221_dll_um_x64.dll`），只有接真實感測器（第 6 章）時才會用到；同樣要和 exe 放在同一個資料夾。轉接器本身的 USB 驅動仍要另外安裝（第 6 章 C-3）。
 - （未確認）在完全沒有安裝過 Visual Studio 或 VC++ 可轉散發套件的電腦上實際開啟，開發團隊尚未測試過。如果雙擊後跳出「找不到 MSVCP140.dll」之類的訊息，請確認上面 5 個檔案確實在 exe 旁邊。
 
 ### 0.1.4 確認命令列工具可用（可選）
@@ -4211,12 +4211,12 @@ main.scratch:  01 90 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 
 | 項目 | 狀態 |
 |---|---|
-| 轉接器類型 | **只有 CH341**（`[connection]` 的 `type = ch341`，目前唯一的類型） |
-| 平台 | **只有 Windows**：執行時才載入 `CH341DLLA64.DLL`。Linux 版遇到 CH341 會回報「CH341 is supported on Windows only (docs/EDGE_SENSORS.md R-16)」 |
-| 速度 | 20／100／400／750 kHz |
+| 轉接器類型 | `ch341`（CH341）、`ch347`（CH347）、`ftdi`（FT2232H／FT4232H）、`ft4222`、`cp2112`、`mcp2221`、`ft260`（`[connection]` 的 `type`）。本章以 CH341 為例；**CH341 以外的類型都還沒有接硬體實測（未確認）** |
+| 平台 | **只有 Windows**：經 AutoDetectDevice 函式庫，執行時才載入廠商 DLL（發佈資料夾已附）。Linux 版遇到 CH341 會回報「CH341 is supported on Windows only (docs/EDGE_SENSORS.md R-16)」，其他類型回報需要 Windows 版 |
+| 速度 | CH341：20／100／400／750 kHz；CH347、CP2112、MCP2221：100／400；FTDI 系列與 FT260：100／400／1000 |
 | 即時轉送 | 只在 **IDE** 除錯時。`asmsim` 與 `sample/check_samples.py` 沒有即時連線，該裝置由它原本的模型（虛擬 I2C 模組或 scripted）回答 |
 | 重播錄製檔 | IDE、`asmsim --replay`、`check_samples.py` 都可以 |
-| CH347、COM port／serial 轉送板、SC18IM70x、讀 CSV 數值 | **尚未實作** |
+| COM port／serial 轉送板、SC18IM70x、讀 CSV 數值、插拔時自動產生裝置 | **尚未實作** |
 | SPI | **尚未實作** |
 
 **CH341 的天生限制（R-13）**：CH341 **不回報 NACK**。沒接上的 sensor 不會回錯誤，而是「成功」讀到 `0xFF`。所以：
@@ -4234,7 +4234,7 @@ main.scratch:  01 90 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 |---|---|---|
 | C-1 | 模組工作模式 | 模組跳線設在 I2C／SPI 模式：Windows 裝置管理員看到 **1A86:5512**，而不是 COM port |
 | C-2 | I/O 電壓 | 跳線切到 **3.3 V**（很多 CH341A 模組預設 5 V），或確認 sensor 模組能承受 5 V |
-| C-3 | 驅動與 DLL | 安裝沁恆（WCH）CH341PAR 驅動；`CH341DLLA64.DLL` 要在系統路徑或 IDE 執行檔旁邊。找不到時 IDE 照常啟動，開始模擬時才說明：「CH341DLLA64.DLL was not found: install the WCH CH341 driver (CH341PAR) or put the DLL next to the IDE」 |
+| C-3 | 驅動與 DLL | 安裝沁恆（WCH）CH341PAR 驅動；`CH341DLLA64.DLL` 已在發佈資料夾（IDE 執行檔旁邊），被刪掉時才會出現下面的訊息。找不到時 IDE 照常啟動，開始模擬時才說明：「CH341DLLA64.DLL was not found: install the WCH CH341 driver (CH341PAR) or put the DLL next to the IDE」 |
 | C-4 | 接線確認 | SDA、SCL、3.3 V、GND。先讀 sensor 的識別暫存器（例如 MPU6050 的 WHO_AM_I 0x75 應讀到 0x68）；讀到 0xFF 要當成「可能沒接上」 |
 | C-5 | 不能模擬的部分 | NACK 路徑與 ACK 掃描結果不可信；測 NACK 改用虛擬模組的錯誤注入或重播 |
 | C-6 | clock stretching | 選不需要 stretching 的 sensor（例如 MPU6050）；避開 BNO055、HTU21D hold 模式等（R-14） |
@@ -7471,7 +7471,7 @@ MISMATCH: 139 byte(s) compared, 1 differ, 1 instruction(s) differ
 ### CH341 連線失敗
 
 - **症狀**：F5 後跳出「連線失敗」對話框，列出「連線 名稱（類型）：原因」與「受影響的裝置：…」，問「要讓這些裝置改用虛擬 I2C 模組繼續模擬嗎？」，按鈕「改用虛擬 I2C 模組」／「停止模擬」。
-- **原因**：沒接 CH341、驅動沒裝，或 `CH341DLLA64.DLL` 不在（IDE **不附**這個 DLL，它隨沁恆 CH341 驅動安裝）。
+- **原因**：沒接 CH341、驅動沒裝，或發佈資料夾裡的 `CH341DLLA64.DLL` 被刪掉（第 0 章 0.1.3）。
 - **解法**：安裝驅動並接上轉接器；或選「改用虛擬 I2C 模組」繼續（卡片變琥珀色，標籤「虛擬（CH341 #0 失敗）」）。已經寫到真實 sensor 的設定不會帶過去。（本手冊撰寫時沒有接硬體實測（未確認）。）
 
 ### Windows：缺少 DLL、程式打不開
@@ -7485,14 +7485,13 @@ MISMATCH: 139 byte(s) compared, 1 differ, 1 instruction(s) differ
 <!-- check: run repo excerpt rc=0 -->
 ```
 $ python3 tools/check_dist.py
-/mnt/d/swork/AssemblyCore/dist/msvc2026: 25 program(s) and DLL(s) read, 55 DLL name(s) imported
-  in the folder: 9
-  Windows:       46
-...
+/mnt/d/swork/AssemblyCore/dist/msvc2026: 35 program(s) and DLL(s) read, 60 DLL name(s) imported
+  in the folder: 11
+  Windows:       49
 OK       every DLL is in the folder or part of Windows
 ```
 
-（省略的一行說 `CH341DLLA64.DLL` 不在資料夾裡：它隨沁恆 CH341 驅動安裝，只有接 CH341 時才需要，見第 6 章。）有缺的時候，`python3 tools/check_dist.py --fix` 會從本機 Visual Studio 的 redist 資料夾補上（本手冊撰寫時沒有缺，未實際執行 `--fix`）。
+它也檢查 10 個轉接器廠商 DLL（第 0 章 0.1.3）都在，少一個就列為 MISSING。有缺 VC++ 執行階段的時候，`python3 tools/check_dist.py --fix` 會從本機 Visual Studio 的 redist 資料夾補上（本手冊撰寫時沒有缺，未實際執行 `--fix`）。
 
 ### 開發用：Windows 上自動化測試（offscreen）的畫面文字都是方框
 

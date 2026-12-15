@@ -81,6 +81,10 @@ std::vector<SettingInfo> buildCatalog() {
                             QT_TRANSLATE_NOOP("SettingsCatalog", "Runs Auto debug (look only, nothing is changed) after every successful build. Turn it on to catch run-time mistakes early; it costs some time per build.")));
     v.push_back(intSetting("debug", "autodebug.cycles", 200000, 1000, 200000000, QT_TRANSLATE_NOOP("SettingsCatalog", "cycles"), QT_TRANSLATE_NOOP("SettingsCatalog", "Auto debug run length"),
                            QT_TRANSLATE_NOOP("SettingsCatalog", "How many cycles Auto debug runs the program for when it looks for mistakes. Raise it for programs that take long to reach the interesting part.")));
+    v.push_back(choiceSetting("debug", "live.ch341_driver", "library",
+                              {{"library", QT_TRANSLATE_NOOP("SettingsCatalog", "AutoDetectDevice library")}, {"sdk", QT_TRANSLATE_NOOP("SettingsCatalog", "WCH SDK (CH341DLLA64.DLL)")}},
+                              QT_TRANSLATE_NOOP("SettingsCatalog", "CH341 driver"),
+                              QT_TRANSLATE_NOOP("SettingsCatalog", "Which code talks to a CH341 for the real I2C devices: the AutoDetectDevice library (like the other USB-I2C adapters) or WCH's own SDK directly (the driver of earlier versions). Connections opened after the change use it. Only the Windows build has the library; elsewhere the SDK is used.")));
     return v;
 }
 

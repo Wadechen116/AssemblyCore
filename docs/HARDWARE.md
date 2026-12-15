@@ -157,8 +157,8 @@ line = .include "other.inc"
 
 ```ini
 [connection bench]          ; 一塊轉接器（PC 與真實 I2C bus 之間）
-type = ch341                ; 連線類型，可用的類型與速度見核心的 hwConnectionTypes()（目前只有 ch341，Windows）
-speed = 400                 ; I2C kHz：ch341 為 20 / 100 / 400 / 750
+type = ch341                ; 連線類型：ch341 ch347 ftdi ft4222 cp2112 mcp2221 ft260（Windows；見下方表格）
+speed = 400                 ; I2C kHz，須是該類型的速度之一
 description = CH341A 模組，I2C 模式，3.3 V
 
 [datasource]                ; 每行：裝置 = live 連線 [addr=實體位址] [on_mismatch=stop|virtual|live]
@@ -174,8 +174,21 @@ hdc1080 = replay rec/hdc_bench.rec on_mismatch=virtual   ; 裝置 = replay 檔�
   - `live`：只能用在即時轉送；丟掉錄製剩下的部分，改由真實 sensor 回答。
 - `asmhw check`：`replay` 要有檔案；`on_mismatch` 的值不對時報錯（重播不能用 `live`）。
 
+- 連線類型（核心的 `hwConnectionTypes()`；除了 `ch341` 都經 AutoDetectDevice 函式庫，`docs/EDGE_SENSORS.md` 10.17）：
+
+  | `type` | 轉接器 | `speed`（kHz） | 看得到 NACK | 本機 index |
+  |---|---|---|---|---|
+  | `ch341` | CH341 | 20、100、400、750 | 否（R-13） | 0～3 |
+  | `ch347` | CH347 | 100、400 | 是 | 0～7 |
+  | `ftdi` | FT2232H／FT4232H（MPSSE） | 100、400、1000 | 是 | 0～7 |
+  | `ft4222` | FT4222 | 100、400、1000 | 是 | 0～7 |
+  | `cp2112` | CP2112 | 100、400 | 是 | 0～7 |
+  | `mcp2221` | MCP2221 | 100、400 | 是 | 0～7 |
+  | `ft260` | FT260 | 100、400、1000 | 是 | 0～7 |
+
+  `asmhw check` 在任何平台都接受這些類型（檔案可攜）；實際連線只有 Windows 版 IDE 做得到，其他平台開啟時說明原因。
 - 沒有列在 `[datasource]` 的裝置照舊由模擬器的模型回答。
-- **用哪一顆 CH341**（index 0～3）是本機設定（IDE 設定 `live.index.<專案檔>.<連線>`），不寫進專案；換電腦只要在設計器重設 index。
+- **用哪一顆轉接器**（index）是本機設定（IDE 設定 `live.index.<專案檔>.<連線>`），不寫進專案；換電腦只要在設計器重設 index。
 - 設計器：元件樹的「**裝置資料來源**」頁有兩個表：連線（名稱、類型、本機 index、速度、說明；[新增連線]、[移除連線]、[測試連線]）與裝置（每個模擬中的裝置一列：選「模擬器」、「live」或「重播」；live 選連線、填實體位址；重播填錄製檔或按「...」選檔；「對不上時」選處理方式）。表下方的「錄製」勾選決定即時轉送時要不要把 sensor 的回答寫成 `.rec` 檔（本機設定 `live.record`，預設開；檔案在輸出資料夾，每次模擬停下時寫入）。[掃描匯流排] 逐一試選定連線上的位址 0x08～0x77，列出有回應的位址、讀到的值、識別碼相符的 sensor，每列可以「指定給」一個模擬中的裝置（來源改成 live、這條連線，位址不同時寫 `addr=`）；CH341 收不到 NACK，用讀到的內容判斷，結果不一定準（`docs/EDGE_SENSORS.md` 10.4.1）。[測試連線] 開啟轉接器，讀這條連線第一個裝置的識別暫存器（sensor 定義的 `id`，沒有時讀 0x00），顯示讀到的值與是否符合。
 - 刪除裝置時它的資料來源一起刪除；裝置改名時跟著改；刪除連線時用它的資料來源一起刪除（那些裝置回到模擬器）。
 

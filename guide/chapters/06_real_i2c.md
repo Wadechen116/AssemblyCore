@@ -10,12 +10,12 @@
 
 | 項目 | 狀態 |
 |---|---|
-| 轉接器類型 | **只有 CH341**（`[connection]` 的 `type = ch341`，目前唯一的類型） |
-| 平台 | **只有 Windows**：執行時才載入 `CH341DLLA64.DLL`。Linux 版遇到 CH341 會回報「CH341 is supported on Windows only (docs/EDGE_SENSORS.md R-16)」 |
-| 速度 | 20／100／400／750 kHz |
+| 轉接器類型 | `ch341`（CH341）、`ch347`（CH347）、`ftdi`（FT2232H／FT4232H）、`ft4222`、`cp2112`、`mcp2221`、`ft260`（`[connection]` 的 `type`）。本章以 CH341 為例；**CH341 以外的類型都還沒有接硬體實測（未確認）** |
+| 平台 | **只有 Windows**：經 AutoDetectDevice 函式庫，執行時才載入廠商 DLL（發佈資料夾已附）。Linux 版遇到 CH341 會回報「CH341 is supported on Windows only (docs/EDGE_SENSORS.md R-16)」，其他類型回報需要 Windows 版 |
+| 速度 | CH341：20／100／400／750 kHz；CH347、CP2112、MCP2221：100／400；FTDI 系列與 FT260：100／400／1000 |
 | 即時轉送 | 只在 **IDE** 除錯時。`asmsim` 與 `sample/check_samples.py` 沒有即時連線，該裝置由它原本的模型（虛擬 I2C 模組或 scripted）回答 |
 | 重播錄製檔 | IDE、`asmsim --replay`、`check_samples.py` 都可以 |
-| CH347、COM port／serial 轉送板、SC18IM70x、讀 CSV 數值 | **尚未實作** |
+| COM port／serial 轉送板、SC18IM70x、讀 CSV 數值、插拔時自動產生裝置 | **尚未實作** |
 | SPI | **尚未實作** |
 
 **CH341 的天生限制（R-13）**：CH341 **不回報 NACK**。沒接上的 sensor 不會回錯誤，而是「成功」讀到 `0xFF`。所以：
@@ -33,7 +33,7 @@
 |---|---|---|
 | C-1 | 模組工作模式 | 模組跳線設在 I2C／SPI 模式：Windows 裝置管理員看到 **1A86:5512**，而不是 COM port |
 | C-2 | I/O 電壓 | 跳線切到 **3.3 V**（很多 CH341A 模組預設 5 V），或確認 sensor 模組能承受 5 V |
-| C-3 | 驅動與 DLL | 安裝沁恆（WCH）CH341PAR 驅動；`CH341DLLA64.DLL` 要在系統路徑或 IDE 執行檔旁邊。找不到時 IDE 照常啟動，開始模擬時才說明：「CH341DLLA64.DLL was not found: install the WCH CH341 driver (CH341PAR) or put the DLL next to the IDE」 |
+| C-3 | 驅動與 DLL | 安裝沁恆（WCH）CH341PAR 驅動；`CH341DLLA64.DLL` 已在發佈資料夾（IDE 執行檔旁邊），被刪掉時才會出現下面的訊息。找不到時 IDE 照常啟動，開始模擬時才說明：「CH341DLLA64.DLL was not found: install the WCH CH341 driver (CH341PAR) or put the DLL next to the IDE」 |
 | C-4 | 接線確認 | SDA、SCL、3.3 V、GND。先讀 sensor 的識別暫存器（例如 MPU6050 的 WHO_AM_I 0x75 應讀到 0x68）；讀到 0xFF 要當成「可能沒接上」 |
 | C-5 | 不能模擬的部分 | NACK 路徑與 ACK 掃描結果不可信；測 NACK 改用虛擬模組的錯誤注入或重播 |
 | C-6 | clock stretching | 選不需要 stretching 的 sensor（例如 MPU6050）；避開 BNO055、HTU21D hold 模式等（R-14） |

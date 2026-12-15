@@ -958,7 +958,7 @@ void HardwareDesigner::loadSources() {
         const asmcore::HwConnectionType* ct = asmcore::findHwConnectionType(c.type);
         idx->setRange(0, ct ? ct->maxIndex : 3);
         idx->setValue(ctx_.debugger.liveIndex(c.name));
-        idx->setToolTip(tr("Which CH341 on this PC (0 = the first one plugged in). Kept in the IDE settings, not in the project."));
+        idx->setToolTip(tr("Which adapter of this type on this PC (0 = the first one plugged in). Kept in the IDE settings, not in the project."));
         srcConns_->setCellWidget(row, 2, idx);
         connect(idx, QOverload<int>::of(&QSpinBox::valueChanged), this, [this, row](int x) {
             if (loading_ || row >= (int)hw_.connections.size()) return;

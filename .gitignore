@@ -14,5 +14,8 @@ __pycache__/
 # images and tables of the conformance kit (make_conformance.py writes them)
 conformance/out/
 
+# the AutoDetectDevice release package (proprietary, private): a local copy only, never in this public repository (third_party/README.md)
+third_party/AutoDetectDevice-*/
+
 # IDE crash-recovery drafts (<project>/.acide/drafts)
 .acide/

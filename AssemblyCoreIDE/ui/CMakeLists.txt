@@ -27,6 +27,7 @@ else()
   add_executable(AssemblyCoreIDE main.cpp)
 endif()
 target_link_libraries(AssemblyCoreIDE PRIVATE acide_ui)
+acide_copy_adm_dlls(AssemblyCoreIDE)                  # the USB-I2C vendor DLLs next to the IDE (cmake/AutoDetectDevice.cmake)
 
 add_executable(acide_ui_tests ../tests/ui_tests.cpp)
 target_link_libraries(acide_ui_tests PRIVATE acide_ui Qt6::Test)

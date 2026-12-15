@@ -389,6 +389,14 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 測試：services 新增 16 項（加入、移除、排序、改名、找 `.include`、檔案系統改名）；UI 測試 `theProjectTreeEditsTheProject`。新增 50 段繁中翻譯。
 * 尚未確認：實際用滑鼠拖曳（測試直接呼叫拖放的處理函式，Qt 的拖放事件在 offscreen 測試送不到）。
 
+### 2.44 Edge 自動偵測 P2：經 AutoDetectDevice 的 7 種轉接器（2026-12-14）
+
+* 使用者決定：方法 1（AutoDetectDevice 0.3.1 發佈包原樣使用、不修改）；只設指標的寫入回報不支援；CH341 預設走函式庫、設定可切回 SDK；廠商 DLL 隨 dist 發佈。函式庫是私有、專有授權，本 repo 公開，所以**不放進 repo**（`.gitignore` 排除 `third_party/AutoDetectDevice-*/`），以 `ACIDE_ADM_ROOT` 指向本機發佈包（`third_party/README.md`）。
+* 新增連線類型 `ch347`、`ftdi`、`ft4222`、`cp2112`、`mcp2221`、`ft260`（核心 `hwConnectionTypes()`；未知類型的錯誤訊息改為列出全部類型）。硬體設計器的類型選單、[測試連線]、[掃描] 與除錯時的即時轉送都可用。
+* `AssemblyCoreIDE/cmake/AutoDetectDevice.cmake`：Windows／64-bit MSVC／非 Debug 且每個檔案與 `MANIFEST.txt` 的 SHA256 相符才連結；建置後複製 10 個廠商 DLL。`services/adapters/`：`xfer_plan`（交易對應）、`adm/adm_link`（防腐層：7→8 bit 位址、`AckError` 再問 `isConnected` 分 NACK／斷線、catch-all）、`adm/adm_provider`（7 種 provider，共用一個 `DeviceManager`）。
+* 設定 `live.ch341_driver`（`library`／`sdk`）；IDE 啟動時 `SetDllDirectoryW(L"")`；`tools/check_dist.py` 要求 9 個廠商 DLL 都在。
+* 細節與送不出去的交易：`docs/EDGE_SENSORS.md` 10.17。CH341 以外的轉接器沒有實機驗證。
+
 ### 2.43 Edge 自動偵測 P1：轉接器層（2026-12-14）
 
 * 目標（`AssemblyCoreIDE/docs/IDE_PLAN.md`「Edge 自動偵測」）：插上 USB-I2C 轉接器就自動產生真實 I2C Edge 裝置。P1 只做架構，行為不變。

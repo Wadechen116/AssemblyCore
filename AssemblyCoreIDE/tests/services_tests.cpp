@@ -1,5 +1,6 @@
 // Tests of the IDE service layer: no Qt, no window.
 #include <algorithm>
+#include <stdexcept>
 #include <cstdio>
 #include <filesystem>
 #include <chrono>
@@ -35,6 +36,11 @@
 #include "live_relay.h"
 #include "adapters/hotplug_port.h"
 #include "adapters/link_registry.h"
+#include "adapters/ch341_sdk_provider.h"
+#include "adapters/xfer_plan.h"
+#ifdef ACIDE_HAVE_ADM_HEADERS
+#include "adapters/adm/adm_link.h"
+#endif
 #include "asmcore/profile_info.h"
 #include "dispatcher.h"
 #include "editing.h"
@@ -1805,8 +1811,8 @@ static void t_adapter_layer() {
     check(!none->makeLink(sid, 100), "a NullProvider makes no link");
     why.clear();
     check(!reg.makeLink("serial", 0, 100, &why) && why == "connection type 'serial' is not supported", "makeLink of an unknown type: null and why");
-    // the CH341 provider: same link as before, behind the port
-    std::shared_ptr<IAdapterProvider> ch = reg.provider("ch341");
+    // the CH341 SDK provider: same link as before, behind the port (the registry's default for ch341 is the library where the build has it)
+    std::shared_ptr<IAdapterProvider> ch = std::make_shared<Ch341SdkProvider>();
     AdapterId cid;
     cid.type = "ch341";
     cid.index = 2;
@@ -1880,7 +1886,162 @@ static void t_adapter_layer() {
     v = problems((base + "type = ch341\nspeed = 300\n").c_str());
     check(v.size() == 2 && v[0] == "E a CH341 runs at 20, 100, 400 or 750 kHz", "a CH341 speed it cannot run: the same error as before");
     v = problems((base + "type = serial\n").c_str());
-    check(v == std::vector<std::string>({"E type 'serial' is not supported (ch341)"}), "an unknown type: the same error as before, nothing else");
+    check(v == std::vector<std::string>({"E type 'serial' is not supported (ch341, ch347, ftdi, ft4222, cp2112, mcp2221, ft260)"}),
+          "an unknown type: an error that lists the types, nothing else");
+}
+
+// P2 of the Edge auto-detection plan: the AutoDetectDevice library behind the adapter layer. The link is tested against a stand-in of the
+// library's adapter interface (adm::IUsbI2cAdapter, a public header of the release package), so no hardware and no vendor DLL is needed
+// and it runs on every platform; the providers themselves exist only in the Windows build with the library.
+#ifdef ACIDE_HAVE_ADM_HEADERS
+namespace {
+class StandInAdapter : public adm::IUsbI2cAdapter {
+public:
+    explicit StandInAdapter(adm::Family f) : f_(f) {}
+    adm::Family family() const override { return f_; }
+    std::string name() const override { return "stand-in"; }
+    bool open(uint8_t) override { open_ = true; return true; }
+    void close() override { open_ = false; closed++; }
+    bool isOpen() const override { return open_; }
+    bool setSpeed(uint32_t khz) override { speed = khz; return true; }
+    bool readByte(uint8_t, uint16_t, uint8_t&, bool) override { return false; }
+    bool writeByte(uint8_t, uint16_t, uint8_t, bool) override { return false; }
+    bool burstRead(uint8_t a, uint16_t reg, uint8_t* data, uint16_t count, bool wide) override {
+        if (throwNext) { throwNext = false; throw std::runtime_error("vendor"); }
+        log.push_back("R " + hexs(a) + " " + hexs(reg) + (wide ? "/16" : "/8") + " n" + std::to_string(count));
+        if (fail != adm::AdapterError::None) { err = fail; return false; }
+        for (uint16_t i = 0; i < count; i++) data[i] = (uint8_t)(0x10 + i);
+        return true;
+    }
+    bool burstWrite(uint8_t a, uint16_t reg, const uint8_t* data, uint16_t count, bool wide) override {
+        std::string t = "W " + hexs(a) + " " + hexs(reg) + (wide ? "/16" : "/8");
+        for (uint16_t i = 0; i < count; i++) t += " " + hexs(data[i]);
+        log.push_back(t);
+        if (fail != adm::AdapterError::None) { err = fail; return false; }
+        return true;
+    }
+    bool readByte(uint8_t, uint16_t, uint8_t&) override { return false; }
+    bool writeByte(uint8_t, uint16_t, uint8_t) override { return false; }
+    bool detectSlave(uint8_t) override { return false; }
+    bool readEEPROM(uint8_t, uint32_t, uint8_t*, uint32_t, bool, uint32_t) override { return false; }
+    bool writeEEPROM(uint8_t, uint32_t, const uint8_t*, uint32_t, bool, uint8_t, uint32_t) override { return false; }
+    bool verifyEEPROM(uint8_t, uint32_t, const uint8_t*, uint32_t, uint32_t&, bool, uint32_t) override { return false; }
+    bool eraseEEPROM(uint8_t, uint32_t, uint32_t, bool, uint32_t) override { return false; }
+    std::vector<uint8_t> scanBus() override { return {}; }
+    std::vector<adm::SlaveInfo> scanBusDetailed() override { return {}; }
+    adm::EepromProfile detectEeprom(uint8_t) override { return adm::EepromProfile(); }
+    bool isConnected() override { return connected; }
+    void setTimeout(uint32_t) override {}
+    uint32_t timeout() const override { return 0; }
+    adm::AdapterError lastError() const override { return err; }
+    std::string lastErrorString() const override { return err == adm::AdapterError::None ? std::string() : "vendor said no"; }
+    void clearError() override { err = adm::AdapterError::None; }
+    static std::string hexs(int v) { char b[8]; std::snprintf(b, sizeof b, "%02X", v & 0xFFFF); return b; }
+    adm::Family f_;
+    bool open_ = true, connected = true, throwNext = false;
+    uint32_t speed = 0;
+    int closed = 0;
+    adm::AdapterError fail = adm::AdapterError::None, err = adm::AdapterError::None;
+    std::vector<std::string> log;
+};
+}  // namespace
+#endif
+
+static void t_adm_layer() {
+    using namespace adapters;
+    using namespace asmcore;
+    // how a transaction maps onto a register API
+    XferPlan p = planRegisterXfer({0x43}, 2);
+    check(p.kind == XferPlan::Read8 && p.reg == 0x43 && p.readLen == 2, "write [reg] + read n: an 8-bit register read");
+    p = planRegisterXfer({0x01, 0x02}, 4);
+    check(p.kind == XferPlan::Read16 && p.reg == 0x0102 && p.readLen == 4, "write [hi lo] + read n: a 16-bit register read");
+    p = planRegisterXfer({0x6B, 0x00, 0x01}, 0);
+    check(p.kind == XferPlan::Write && p.reg == 0x6B && p.data == std::vector<uint8_t>({0x00, 0x01}), "a write: register = first byte, data = the rest");
+    p = planRegisterXfer({0x6B}, 0);
+    check(p.kind == XferPlan::Unsupported && p.why.find("register address alone") != std::string::npos, "a write of the register address alone is refused, with why");
+    p = planRegisterXfer({}, 1);
+    check(p.kind == XferPlan::Unsupported && p.why.find("current-address read") != std::string::npos, "a read without a register address is refused");
+    p = planRegisterXfer({1, 2, 3}, 1);
+    check(p.kind == XferPlan::Unsupported && p.why.find("3 address bytes") != std::string::npos, "3 address bytes before a read are refused");
+    check(planRegisterXfer({}, 0).kind == XferPlan::Unsupported && planRegisterXfer({1}, 70000).kind == XferPlan::Unsupported, "address-only and over-long reads are refused");
+
+#ifdef ACIDE_HAVE_ADM_HEADERS
+    // the link over a stand-in adapter (only where the library's headers are: they are not in this repository)
+    StandInAdapter* last = nullptr;
+    std::string openWhy;
+    auto opener = [&](adm::Family f) {
+        return [&, f](std::string& why) -> std::unique_ptr<adm::IUsbI2cAdapter> {
+            if (!openWhy.empty()) { why = openWhy; return nullptr; }
+            last = new StandInAdapter(f);
+            return std::unique_ptr<adm::IUsbI2cAdapter>(last);
+        };
+    };
+    AdmLink l("CH347 #0", adm::Family::CH347, 400, true, opener(adm::Family::CH347));
+    std::string e;
+    check(!l.isOpen() && l.open(e) && l.isOpen() && last && last->speed == 400, "it opens through its opener and sets the speed");
+    std::vector<uint8_t> rd;
+    bool ack = false;
+    check(l.xfer(0x48, {0x00}, 2, rd, ack, e) && ack && rd == std::vector<uint8_t>({0x10, 0x11}) && last->log.back() == "R 90 00/8 n2",
+          "a register read: 8-bit address 0x48 -> 0x90, register 0x00, 2 bytes");
+    check(l.xfer(0x50, {0x01, 0x02}, 1, rd, ack, e) && last->log.back() == "R A0 102/16 n1", "a 16-bit register read");
+    check(l.xfer(0x68, {0x6B, 0x00}, 0, rd, ack, e) && last->log.back() == "W D0 6B/8 00", "a write");
+    const size_t calls = last->log.size();
+    check(!l.xfer(0x68, {0x6B}, 0, rd, ack, e) && e.find("CH347 #0 cannot send a write of the register address alone") == 0 && last->log.size() == calls,
+          "a pointer-only write fails with why, nothing reaches the adapter");
+    last->fail = adm::AdapterError::AckError;
+    check(l.xfer(0x49, {0x00}, 2, rd, ack, e) && !ack && rd == std::vector<uint8_t>({0xFF, 0xFF}), "AckError while still connected: a NACK (the transfer itself worked)");
+    last->connected = false;
+    check(!l.xfer(0x49, {0x00}, 2, rd, ack, e) && e == "CH347 #0 is gone (unplugged?)", "AckError and no longer connected: the adapter is gone");
+    last->connected = true;
+    last->fail = adm::AdapterError::TransferFailed;
+    check(!l.xfer(0x48, {0x00}, 1, rd, ack, e) && e == "CH347 #0: the transfer failed (vendor said no)", "another error: a failed transfer, in the library's words");
+    last->fail = adm::AdapterError::None;
+    last->throwNext = true;
+    check(!l.xfer(0x48, {0x00}, 1, rd, ack, e) && e.find("the adapter library failed") != std::string::npos, "an exception from the library never leaves the link");
+    check(l.xfer(0x48, {0x00}, 1, rd, ack, e) && ack, "and the link still works after it");
+    StandInAdapter* was = last;
+    l.close();
+    check(!l.isOpen() && !l.xfer(0x48, {0x00}, 1, rd, ack, e) && e == "CH347 #0 is not open", "closed: no transfer");
+    (void)was;
+    // a CH341 cannot see a NACK: its AckError is a failed transfer, never a missing device
+    AdmLink c("CH341 #1", adm::Family::CH341, 100, false, opener(adm::Family::CH341));
+    check(c.open(e) && !c.reportsNack(), "a CH341 link reports no NACK");
+    last->fail = adm::AdapterError::AckError;
+    check(!c.xfer(0x48, {0x00}, 1, rd, ack, e) && ack && e.find("the transfer failed") != std::string::npos, "a CH341 AckError is a failed transfer");
+    openWhy = "no CH347 #3 is plugged in";
+    AdmLink m("CH347 #3", adm::Family::CH347, 100, true, opener(adm::Family::CH347));
+    check(!m.open(e) && e == "CH347 #3: no CH347 #3 is plugged in", "an adapter that cannot be opened: the opener's reason");
+#else
+    std::printf("  (AutoDetectDevice headers not found: the AdmLink contract tests are skipped)\n");
+#endif
+
+    // the registry: what this build serves
+    LinkRegistry& reg = LinkRegistry::instance();
+    std::vector<std::string> core;
+    for (const HwConnectionType& t : hwConnectionTypes()) core.push_back(t.name);
+    std::sort(core.begin(), core.end());
+    check(core.size() == 7 && reg.types() == core, "7 connection types, every one registered");
+    for (const HwConnectionType& t : hwConnectionTypes())
+        check(t.speeds.size() >= 2 && t.maxIndex >= 3 && t.reportsNack == (t.name != "ch341"), "type " + t.name + ": speeds, index range, NACK");
+    HwConnection c347;
+    c347.name = "bench";
+    c347.type = "ch347";
+    c347.speed = 400;
+    std::vector<uint8_t> out;
+    if (!builtWithAdapterLibrary()) {
+        const std::string u = reg.provider("ch347")->unavailable();
+        check(u.find("CH347 needs the Windows build of the IDE with the AutoDetectDevice library") == 0, "without the library: ch347 says what it needs");
+        check(testLinkRead(c347, 0, 0x48, 0, 1, out) == u, "... and the designer's test read shows that");
+        check(selectCh341Driver(reg, "library") == "sdk" && reg.provider("ch341")->makeLink(AdapterId{"ch341", "", 0}, 100) != nullptr,
+              "without the library a CH341 goes through the SDK");
+    } else {
+        check(reg.provider("ch347")->makeLink(AdapterId{"ch347", "", 0}, 400) != nullptr, "with the library: a ch347 link can be made");
+        check(selectCh341Driver(reg, "sdk") == "sdk", "the CH341 can be switched to WCH's SDK");
+        std::vector<AdapterInfo> found;
+        std::string why;
+        check(!reg.provider("ch341")->list(found, why) && why.find("not offered") != std::string::npos, "... (the SDK provider, which does not list)");
+        check(selectCh341Driver(reg, "library") == "library" && selectCh341Driver(reg, "nonsense") == "library", "and back to the library (the default)");
+    }
 }
 
 static void t_session() {
@@ -3032,6 +3193,7 @@ int main() {
     t_session_devices();
     t_live_relay();
     t_adapter_layer();
+    t_adm_layer();
     t_live_run();
     t_auto_debug();
     t_auto_fix();

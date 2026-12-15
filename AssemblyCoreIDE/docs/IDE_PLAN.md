@@ -120,7 +120,7 @@ CMake 與 QMake 都能建置、低耦合高彈性、**不做**寫入板子（F4�
 | 階段 | 內容 | 狀態 |
 |---|---|---|
 | P1 | 轉接器層重構：`services/adapters/`（`I2cLink`、`IAdapterProvider`、`IHotplugSource`、`LinkRegistry`、`NullProvider`／`NullHotplug`／`ManualHotplug`、CH341 移到 `Ch341SdkProvider`）；核心連線類型表 `hwConnectionTypes()`，檢查與設計器改查表。行為不變 | ✅（2026-12-14） |
-| P2 | 其他轉接器的 provider（方法 1：AutoDetectDevice 0.3.1 發佈包原樣使用、不修改；方法 2：沁恆官方 SDK），防腐層、交易對應、錯誤對應、契約測試、廠商 DLL 發佈 | 待定（方法未選） |
+| P2 | 方法 1：AutoDetectDevice 0.3.1（發佈包原樣使用、不修改、不放進本 repo）的 7 種轉接器 provider；防腐層 `adapters/adm/`、交易對應 `xfer_plan`、NACK／斷線判斷、契約測試、`live.ch341_driver`、廠商 DLL 隨 dist 發佈（`docs/EDGE_SENSORS.md` 10.17） | ✅（2026-12-14） |
 | P3 | 插拔監看 `AdapterWatch`（`IHotplugSource` 的實作可用函式庫的 `adm::HotplugWatcher`）、每台轉接器的狀態機、Lease、畫面上的連接狀態 | 待做 |
 | P4 | 自動產生 Edge 裝置：掃描 → 比對 WHO_AM_I → `EdgePlan` → 確認 → 套用（`[connection]`／`[device]`／`[datasource] live`），ISA Top 出現卡片 | 待做 |
 | P5 | 文件、手冊、翻譯 | 待做 |
