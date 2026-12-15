@@ -1,4 +1,5 @@
 // Tests of the IDE service layer: no Qt, no window.
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <chrono>
@@ -32,6 +33,8 @@
 #include "debugger.h"
 #include "hardware_link.h"
 #include "live_relay.h"
+#include "adapters/hotplug_port.h"
+#include "adapters/link_registry.h"
 #include "asmcore/profile_info.h"
 #include "dispatcher.h"
 #include "editing.h"
@@ -1751,6 +1754,135 @@ static void t_live_relay() {
 #endif
 }
 
+// The adapter layer (P1 of the Edge auto-detection plan, AssemblyCoreIDE/docs/IDE_PLAN.md): connection types reach a link only through the
+// registry; a type nobody serves gets a NullProvider; the core's type table and the registry agree; the checks say what they said before.
+namespace {
+class CountingProvider : public adapters::IAdapterProvider {
+public:
+    explicit CountingProvider(std::string t) : t_(std::move(t)) {}
+    std::string type() const override { return t_; }
+    std::string unavailable() const override { return std::string(); }
+    bool list(std::vector<adapters::AdapterInfo>& out, std::string&) override {
+        out.clear();
+        adapters::AdapterInfo a;
+        a.id.type = t_;
+        a.id.index = 1;
+        a.label = "fake #1";
+        out.push_back(a);
+        return true;
+    }
+    std::unique_ptr<I2cLink> makeLink(const adapters::AdapterId& id, int) override {
+        made++;
+        lastIndex = id.index;
+        auto* l = new FakeLink("fake #" + std::to_string(id.index), true);
+        l->regs[0x48][0x00] = 0x12;
+        return std::unique_ptr<I2cLink>(l);
+    }
+    int made = 0, lastIndex = -1;
+private:
+    std::string t_;
+};
+}  // namespace
+
+static void t_adapter_layer() {
+    using namespace adapters;
+    using namespace asmcore;
+    // the IDE's registry serves exactly the types the core knows
+    LinkRegistry& reg = LinkRegistry::instance();
+    std::vector<std::string> core;
+    for (const HwConnectionType& t : hwConnectionTypes()) core.push_back(t.name);
+    std::sort(core.begin(), core.end());
+    check(reg.types() == core, "the link registry serves exactly the connection types of the core's table");
+    check(reg.has("ch341") && reg.provider("ch341")->type() == "ch341", "ch341 is served by its provider");
+    // a type nobody serves: a NullProvider that says so, no null anywhere
+    std::shared_ptr<IAdapterProvider> none = reg.provider("serial");
+    std::vector<AdapterInfo> found;
+    std::string why;
+    check(none && none->unavailable() == "connection type 'serial' is not supported" && !none->list(found, why) && found.empty() &&
+              why == none->unavailable(), "an unknown type gets a NullProvider that says it is not supported");
+    AdapterId sid;
+    sid.type = "serial";
+    check(!none->makeLink(sid, 100), "a NullProvider makes no link");
+    why.clear();
+    check(!reg.makeLink("serial", 0, 100, &why) && why == "connection type 'serial' is not supported", "makeLink of an unknown type: null and why");
+    // the CH341 provider: same link as before, behind the port
+    std::shared_ptr<IAdapterProvider> ch = reg.provider("ch341");
+    AdapterId cid;
+    cid.type = "ch341";
+    cid.index = 2;
+    std::unique_ptr<I2cLink> cl = ch->makeLink(cid, 400);
+    check(cl && cl->label() == "CH341 #2" && !cl->reportsNack() && !cl->isOpen(), "the CH341 provider makes a closed CH341 link that reports no NACK");
+    AdapterId wrong = cid;
+    wrong.type = "ft4222";
+    check(!ch->makeLink(wrong, 400), "a provider makes no link for another type");
+    check(!ch->list(found, why) && found.empty() && why.find("not offered") != std::string::npos, "the CH341 provider does not list (it would open every index)");
+    check(ch->unavailable() == ch341Unavailable(), "the CH341 provider's availability is the CH341 driver's");
+#ifndef _WIN32
+    check(ch->unavailable().find("Windows only") != std::string::npos, "off Windows the CH341 is unavailable, and says why");
+#endif
+    // a registry of its own: add, replace, remove
+    LinkRegistry own;
+    registerBuiltInProviders(own);
+    check(own.types() == reg.types(), "registerBuiltInProviders builds the IDE's set");
+    auto p1 = std::make_shared<CountingProvider>("fake");
+    auto p2 = std::make_shared<CountingProvider>("fake");
+    check(!own.add(p1) && own.add(p2) == p1 && own.provider("fake") == p2, "add returns the provider it replaced");
+    std::unique_ptr<I2cLink> fl = own.makeLink("fake", 3, 100);
+    check(fl && p2->made == 1 && p2->lastIndex == 3 && fl->label() == "fake #3", "makeLink passes the index to the provider");
+    own.remove("fake");
+    check(!own.has("fake") && !own.makeLink("fake", 0, 100), "a removed type is not served");
+    AdapterId k1, k2;
+    k1.type = k2.type = "ch347";
+    k1.index = 0;
+    k2.index = 1;
+    check(k1.key() == "ch347:#0" && k1 != k2, "an adapter without a serial is known by its index");
+    k1.serial = k2.serial = "A1B2";
+    check(k1.key() == "ch347:A1B2" && k1 == k2, "with a serial, the serial identifies it whatever the index");
+    // the relay's scan and test read reach a provider through the registry
+    auto fp = std::make_shared<CountingProvider>("fake");
+    reg.add(fp);
+    HwConnection fc;
+    fc.name = "bench";
+    fc.type = "fake";
+    fc.speed = 100;
+    std::vector<uint8_t> out;
+    const std::string e = testLinkRead(fc, 1, 0x48, 0x00, 1, out);
+    check(e.empty() && out.size() == 1 && out[0] == 0x12 && fp->made == 1 && fp->lastIndex == 1, "testLinkRead goes through the registry to the provider");
+    reg.remove("fake");
+    fc.type = "nope";
+    check(testLinkRead(fc, 0, 0x48, 0, 1, out) == "connection type 'nope' is not supported", "an unserved type: the same message as before");
+    // hot-plug ports
+    NullHotplug nh;
+    check(!nh.unavailable().empty() && !nh.start([] {}), "NullHotplug never starts and says why");
+    ManualHotplug mh;
+    int fired = 0;
+    check(mh.start([&] { fired++; }) && mh.running(), "ManualHotplug starts");
+    mh.fire();
+    mh.stop();
+    mh.fire();
+    check(fired == 1 && !mh.running(), "ManualHotplug calls back until stopped, not after");
+    // the core's table and the checks (messages unchanged)
+    const HwConnectionType* t = findHwConnectionType("ch341");
+    check(t && t->title == "CH341" && t->speeds == std::vector<int>({20, 100, 400, 750}) && !t->reportsNack && t->maxIndex == 3 && !findHwConnectionType("x"),
+          "the core's table: ch341 at 20/100/400/750 kHz, no NACK, index 0..3");
+    auto problems = [](const char* text) {
+        Hardware h;
+        std::vector<std::string> errs;
+        parseHardware(text, h, errs);
+        std::vector<std::string> v;
+        for (const HwProblem& p : validateHardware(h)) if (p.where.rfind("connection", 0) == 0) v.push_back((p.error ? "E " : "W ") + p.message);
+        return v;
+    };
+    const std::string base = "[hardware]\nname = t\n[connection bench]\n";
+    std::vector<std::string> v = problems((base + "type = ch341\nspeed = 400\n").c_str());
+    check(v == std::vector<std::string>({"W a CH341 does not report NACK: a device that is not connected reads 0xFF (docs/EDGE_SENSORS.md R-13)"}),
+          "a ch341 connection: the R-13 warning only");
+    v = problems((base + "type = ch341\nspeed = 300\n").c_str());
+    check(v.size() == 2 && v[0] == "E a CH341 runs at 20, 100, 400 or 750 kHz", "a CH341 speed it cannot run: the same error as before");
+    v = problems((base + "type = serial\n").c_str());
+    check(v == std::vector<std::string>({"E type 'serial' is not supported (ch341)"}), "an unknown type: the same error as before, nothing else");
+}
+
 static void t_session() {
     std::printf("\nSimulator session\n");
     using namespace asmcore;
@@ -2899,6 +3031,7 @@ int main() {
     t_session();
     t_session_devices();
     t_live_relay();
+    t_adapter_layer();
     t_live_run();
     t_auto_debug();
     t_auto_fix();

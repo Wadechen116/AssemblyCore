@@ -945,7 +945,7 @@ void HardwareDesigner::loadSources() {
         const int row = (int)i;
         srcConns_->setItem(row, 0, new QTableWidgetItem(q(c.name)));
         auto* type = new QComboBox;
-        type->addItem("ch341");
+        for (const asmcore::HwConnectionType& t : asmcore::hwConnectionTypes()) type->addItem(q(t.name));
         if (type->findText(q(c.type)) < 0) type->addItem(q(c.type));
         type->setCurrentText(q(c.type));
         srcConns_->setCellWidget(row, 1, type);
@@ -955,7 +955,8 @@ void HardwareDesigner::loadSources() {
             edited();
         });
         auto* idx = new QSpinBox;
-        idx->setRange(0, 3);
+        const asmcore::HwConnectionType* ct = asmcore::findHwConnectionType(c.type);
+        idx->setRange(0, ct ? ct->maxIndex : 3);
         idx->setValue(ctx_.debugger.liveIndex(c.name));
         idx->setToolTip(tr("Which CH341 on this PC (0 = the first one plugged in). Kept in the IDE settings, not in the project."));
         srcConns_->setCellWidget(row, 2, idx);
@@ -1149,7 +1150,8 @@ QString HardwareDesigner::scanConnection(int row) {
     if (!err.empty()) t = tr("Scan of connection %1 (%2 #%3) failed: %4").arg(q(c.name)).arg(q(c.type).toUpper()).arg(index).arg(q(err));
     else {
         t = tr("Connection %1 (%2 #%3): %n address(es) answered", "", (int)hits.size()).arg(q(c.name)).arg(q(c.type).toUpper()).arg(index);
-        if (c.type == "ch341")
+        const asmcore::HwConnectionType* ct = asmcore::findHwConnectionType(c.type);
+        if (ct && !ct->reportsNack)
             t += tr(" -- a CH341 cannot see a NACK: an address counts when registers 0x00/0x01 do not both read 0xFF, or when a sensor's identity "
                     "matches; a device whose registers read 0xFF there is missed");
     }

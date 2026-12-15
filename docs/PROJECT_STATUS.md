@@ -87,7 +87,7 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 
 ### 2.5 工具（md2pdf）
 
-`AssemblyCoreIDE/tools/md2pdf.cpp`：只用 Qt 把 Markdown 轉成 A4 PDF（支援中文與表格）。用法 `md2pdf INPUT.md OUTPUT.pdf [--title 標題] [--font-size 點數] [--chapter-pages] [--no-header] [--no-outline]`。支援圖片（`![說明](檔)`，路徑相對於 Markdown；SVG 以 1800 像素寬讀入、圖寬等於版面寬；點陣圖一個像素對一個輸出像素（144 dpi），比版面寬才縮小、絕不放大），圖下方置中印出說明文字（alt），圖與說明不分頁；標題不會單獨留在頁尾；短的程式碼區塊不被切開；`--font-size` 設定內文字級（預設 10，印出來約 7 pt；14.5 約 10 pt）。2026-12-14 起：**頁首**（標題，右邊是該頁所在的 # 章）與**頁尾頁碼**（「12 / 102」，第 1 頁不印；`--no-header` 關掉，版面同舊版）；**PDF 書籤**（# 與 ## 標題；Qt 6.5 的 QPdfWriter 沒有這個 API，md2pdf 寫完 PDF 後以「增量更新」附加 /Outlines 物件與新的 catalog）；連到標題的連結（`[文字](#錨點)`，錨點與 GitHub 相同）在 PDF 裡可點、跳到該頁；**目錄**（每項只有一個連到標題的連結的清單）自動補上靠右的頁碼與點線（`--no-outline` 關掉書籤與連結）；程式碼區塊有淺灰底色與邊框（相鄰兩個區塊是兩個框，指令與輸出分得開），長行任意處折行、續行縮排並加小箭頭，`$ ` 開頭的指令行為藍色；一般文字與表格裡的長字、長路徑也會折行，不會超出右邊界；段落或清單項目裡以「→」開頭的行照原樣換行；表格的標題列在每一頁重複；放不下的表格只有在該頁剩不到 40% 時才整張移到下一頁（上方以冒號結尾的引言或標題跟著走），否則就地分頁；修正 Qt 在部分表格第一格前多插一個空行（標題列「碼」「選項」偏低）與清單內程式碼區塊後的段落被當成程式碼（不折行）的問題；`--chapter-pages`：每個 # 標題（第一個除外）從新的一頁開始（操作手冊用）。結尾會報告頁數、加了幾個分頁、幾張表格分頁、書籤與連結數。MSVC 上需要專案已有的 `ui/msvc_stdext_compat.h`（已加進 CMake）。
+`AssemblyCoreIDE/tools/md2pdf.cpp`：只用 Qt 把 Markdown 轉成 A4 PDF（支援中文與表格）。用法 `md2pdf INPUT.md OUTPUT.pdf [--title 標題] [--font-size 點數] [--code-size 點數] [--chapter-pages] [--no-header] [--no-outline]`。支援圖片（`![說明](檔)`，路徑相對於 Markdown；SVG 以 1800 像素寬讀入、圖寬等於版面寬；點陣圖一個像素對一個輸出像素（144 dpi），比版面寬才縮小、絕不放大），圖下方置中印出說明文字（alt），圖與說明不分頁；標題不會單獨留在頁尾；短的程式碼區塊不被切開；`--font-size` 設定內文字級（預設 10，印出來約 7 pt；14.5 約 10 pt）。2026-12-14 起：**頁首**（標題，右邊是該頁所在的 # 章）與**頁尾頁碼**（「12 / 102」，第 1 頁不印；`--no-header` 關掉，版面同舊版）；**PDF 書籤**（# 與 ## 標題；Qt 6.5 的 QPdfWriter 沒有這個 API，md2pdf 寫完 PDF 後以「增量更新」附加 /Outlines 物件與新的 catalog）；連到標題的連結（`[文字](#錨點)`，錨點與 GitHub 相同）在 PDF 裡可點、跳到該頁；**目錄**（每項只有一個連到標題的連結的清單）自動補上靠右的頁碼與點線（`--no-outline` 關掉書籤與連結）；程式碼區塊有淺灰底色與邊框（相鄰兩個區塊是兩個框，指令與輸出分得開），長行任意處折行、續行縮排並加小箭頭，`$ ` 開頭的指令行為藍色；一般文字與表格裡的長字、長路徑也會折行，不會超出右邊界；段落或清單項目裡以「→」開頭的行照原樣換行；表格的標題列在每一頁重複；放不下的表格只有在該頁剩不到 40% 時才整張移到下一頁（上方以冒號結尾的引言或標題跟著走），否則就地分頁；修正 Qt 在部分表格第一格前多插一個空行（標題列「碼」「選項」偏低）與清單內程式碼區塊後的段落被當成程式碼（不折行）的問題；`--chapter-pages`：每個 # 標題（第一個除外）從新的一頁開始（操作手冊用）。結尾會報告頁數、加了幾個分頁、幾張表格分頁、書籤與連結數。MSVC 上需要專案已有的 `ui/msvc_stdext_compat.h`（已加進 CMake）。
 
 ### 2.6 計時器、Status Flag 與長時間執行（2026-11-04，`2bb63fa`、`f0ee607`）
 
@@ -388,6 +388,17 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 程式：`AssemblyCoreIDE/services/project_edit.*`（不含 Qt）、`Workspace::renameFile`、`IFileSystem::rename`、`ui/project_panel.cpp`（專案面板從 `panels.cpp` 移出）。
 * 測試：services 新增 16 項（加入、移除、排序、改名、找 `.include`、檔案系統改名）；UI 測試 `theProjectTreeEditsTheProject`。新增 50 段繁中翻譯。
 * 尚未確認：實際用滑鼠拖曳（測試直接呼叫拖放的處理函式，Qt 的拖放事件在 offscreen 測試送不到）。
+
+### 2.43 Edge 自動偵測 P1：轉接器層（2026-12-14）
+
+* 目標（`AssemblyCoreIDE/docs/IDE_PLAN.md`「Edge 自動偵測」）：插上 USB-I2C 轉接器就自動產生真實 I2C Edge 裝置。P1 只做架構，行為不變。
+* `AssemblyCoreIDE/services/adapters/`：連線介面 `I2cLink` 移到 `i2c_link.h`；一種轉接器的埠 `IAdapterProvider` 與 `NullProvider`；插拔偵測的埠 `IHotplugSource`（與 provider 分開）與 `NullHotplug`、`ManualHotplug`；登錄表 `LinkRegistry`（連線類型 → provider）；CH341 驅動原封不動移到 `Ch341SdkProvider`。`LiveRelay`、匯流排掃描、測試讀取改經登錄表取得連線，不再寫死 `ch341`。
+* 核心新增連線類型表 `hwConnectionTypes()`／`findHwConnectionType()`（名稱、顯示名、速度、能否看到 NACK、index 上限）；`.achw` 檢查與硬體設計器的類型選單、index 範圍、NACK 說明改查表。檢查訊息一字未改。
+* 依賴規則（`ARCHITECTURE.md`）：只有 provider 的實作檔可以 include 廠商 SDK 或偵測函式庫；AutoDetectDevice 函式庫若採用，只用其發佈包、不修改。
+* 測試：services 新增轉接器層測試（登錄表與核心類型表一致、未知類型、provider 的替換與移除、`AdapterId`、測試讀取經由登錄表、插拔埠、檢查訊息不變）。
+* 同一分支一併處理（使用者 2026-12-14 指示）：
+  - 換行：Windows 的 git（`core.autocrlf=true`）checkout 時把 `guide/` 的檔案轉成 CRLF，手冊重播與指令比對測試因此失敗（`acide_guide_a` 甚至當掉）。`.gitattributes` 加上 `guide/** -text`、`Guide_Manual.md -text`，照 repo 內容（LF）取出。
+  - 手冊 PDF 字太小：`md2pdf` 新增 `--code-size`（程式碼框的字級，預設仍是內文的 0.92 倍）；`guide/build_manual.py` 改用 `--font-size 16 --code-size 13` 產生 `Guide_Manual.pdf`（md2pdf 的字級印出來約為設定值的 2/3：內文約 10.7 pt、程式碼約 8.7 pt；原本 10／9.2，約 6.7／6.1 pt），共 191 頁。
 
 ### 2.42 操作手冊 Guide_Manual（2026-12-14）
 

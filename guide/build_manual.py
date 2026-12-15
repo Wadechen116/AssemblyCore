@@ -9,7 +9,9 @@ Edit the chapters, never Guide_Manual.md. Chapter files are taken in name order 
 become `guide/figures/x.png` (the manual sits two folders up from the chapters). A table of contents is built from the
 chapter (#) and section (##) headings outside code blocks; each entry links to its heading (the anchor GitHub gives it), so the
 entries work on GitHub and md2pdf prints their page numbers and makes them clickable. The PDF is made with --chapter-pages
-(every chapter starts on a new page).
+(every chapter starts on a new page), body text at --font-size 16 and code blocks at --code-size 13 (FONT_PT, CODE_PT). md2pdf's sizes print at about 2/3 of the
+number (its layout is 96 dpi on a 144 dpi page), so that is about 10.7 pt and 8.7 pt on paper; its defaults 10 / 9.2 (about
+6.7 / 6.1 pt) read too small.
 """
 import os, re, subprocess, sys, unicodedata
 
@@ -17,6 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(ROOT, "Guide_Manual.md")
 TITLE = "AssemblyCoreIDE 操作手冊"
+FONT_PT = "16"                                          # body text of the PDF (md2pdf size; about 10.7 pt printed)
+CODE_PT = "13"                                          # code blocks of the PDF (md2pdf size; about 8.7 pt printed)
 
 def headings(text, deepest=2):
     fence = False
@@ -80,7 +84,7 @@ def main():
     if "--pdf" in args:
         tool = args[args.index("--pdf") + 1]
         pdf = os.path.join(ROOT, "Guide_Manual.pdf")
-        r = subprocess.run([tool, OUT, pdf, "--title", TITLE, "--chapter-pages"])
+        r = subprocess.run([tool, OUT, pdf, "--title", TITLE, "--chapter-pages", "--font-size", FONT_PT, "--code-size", CODE_PT])
         if r.returncode != 0:
             return r.returncode
         print("wrote " + pdf)

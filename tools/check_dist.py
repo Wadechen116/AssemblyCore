@@ -27,7 +27,7 @@ import sys
 CRT_PREFIXES = ("msvcp140", "vcruntime140", "concrt140", "vccorlib140")
 # DLLs the programs load at run time (LoadLibrary: not in the import tables), which the folder deliberately does not carry.
 RUNTIME_LOADED = [
-    ("CH341DLLA64.DLL", "live relay through a CH341 (AssemblyCoreIDE/services/live_relay.cpp): comes with the WCH CH341 driver (CH341PAR); "
+    ("CH341DLLA64.DLL", "live relay through a CH341 (AssemblyCoreIDE/services/adapters/ch341_sdk_provider.cpp): comes with the WCH CH341 driver (CH341PAR); "
                         "without it the IDE says so when a CH341 connection is used, everything else works"),
 ]
 

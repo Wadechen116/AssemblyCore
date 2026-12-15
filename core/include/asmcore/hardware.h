@@ -88,10 +88,22 @@ struct HwEqu {
 // The adapter index (which CH341 on this PC) is a local setting of the IDE, not part of the file.
 struct HwConnection {                                // [connection NAME]: one adapter between the PC and a real I2C bus
     std::string name;
-    std::string type = "ch341";                      // ch341 (the first version; serial / sc18im / ch347 later)
+    std::string type = "ch341";                      // one of hwConnectionTypes() (ch341 for now)
     int speed = 100;                                 // I2C clock in kHz: ch341 20 / 100 / 400 / 750
     std::string description;
 };
+// The connection types a description may name, with what the checks and the designer need to know about each (docs/HARDWARE.md, "Device
+// data sources"). Data only: which code reaches an adapter of a type is the IDE's business (AssemblyCoreIDE/services/adapters).
+struct HwConnectionType {
+    std::string name;                                // the type as written: ch341
+    std::string title;                               // as shown: CH341
+    std::vector<int> speeds;                         // the I2C clocks it runs at, kHz, ascending
+    bool reportsNack = true;                         // false: a device that is not there reads 0xFF instead of a NACK (R-13)
+    int maxIndex = 3;                                // adapters of this type on one PC are numbered 0..maxIndex
+};
+const std::vector<HwConnectionType>& hwConnectionTypes();
+const HwConnectionType* findHwConnectionType(const std::string& name);    // null: not a known type
+
 // One line of [datasource]:
 //   DEVICE = live CONNECTION [addr=0x68] [on_mismatch=stop|virtual|live]   a real sensor over a connection (W-9g)
 //   DEVICE = replay FILE [on_mismatch=stop|virtual]                        answers from a recording (.rec, docs/SIM.md 4e; W-9a)

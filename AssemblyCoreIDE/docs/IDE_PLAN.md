@@ -115,6 +115,16 @@ CMake 與 QMake 都能建置、低耦合高彈性、**不做**寫入板子（F4�
 | 問題面板的 Kind 欄（建置／解碼／執行） | ✅ | |
 | IDE 組譯器的 WCET 與週期數跟隨模擬器的硬體參數 | ✅（2026-11-20） | 週期模型的參數（`latency.*`、`clock.*_hz`）蓋在 profile 上；WCET 另計入取指時間（依 `fetch.source` 等參數，分開報執行與取指）；改這類參數會重建；F7 的輸出列出來源與算法。未含等另一個 sequencer 的時間；不跟隨環境檔的 `[latency]`／`[params]` |
 
+## Edge 自動偵測（插上 USB-I2C 轉接器 → 自動產生真實 I2C Edge 裝置，2026-12-14 起）
+
+| 階段 | 內容 | 狀態 |
+|---|---|---|
+| P1 | 轉接器層重構：`services/adapters/`（`I2cLink`、`IAdapterProvider`、`IHotplugSource`、`LinkRegistry`、`NullProvider`／`NullHotplug`／`ManualHotplug`、CH341 移到 `Ch341SdkProvider`）；核心連線類型表 `hwConnectionTypes()`，檢查與設計器改查表。行為不變 | ✅（2026-12-14） |
+| P2 | 其他轉接器的 provider（方法 1：AutoDetectDevice 0.3.1 發佈包原樣使用、不修改；方法 2：沁恆官方 SDK），防腐層、交易對應、錯誤對應、契約測試、廠商 DLL 發佈 | 待定（方法未選） |
+| P3 | 插拔監看 `AdapterWatch`（`IHotplugSource` 的實作可用函式庫的 `adm::HotplugWatcher`）、每台轉接器的狀態機、Lease、畫面上的連接狀態 | 待做 |
+| P4 | 自動產生 Edge 裝置：掃描 → 比對 WHO_AM_I → `EdgePlan` → 確認 → 套用（`[connection]`／`[device]`／`[datasource] live`），ISA Top 出現卡片 | 待做 |
+| P5 | 文件、手冊、翻譯 | 待做 |
+
 ## 目前測試（Linux，2026-11-20）
 
 | 套件 | 項數 |

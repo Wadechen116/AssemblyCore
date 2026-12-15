@@ -65,7 +65,8 @@
 | `sim_compare.*` | 在獨立的模擬器裡跑一段、留下軌跡，並比較兩份軌跡（基準線、標記、連結、統計） |
 | `exec_values.*` | 一道指令剛做了什麼的簡短文字（積木上的執行值） |
 | `auto_debug.*` | 自動除錯：在獨立的模擬器全速跑一段，找出 fault、overrun、空轉、I2C 無回應等 |
-| `live_relay.*` | 即時轉送（`docs/EDGE_SENSORS.md` 10.15，W-9g）：連線驅動介面 `I2cLink`（CH341 實作、測試用 `FakeLink`）、`LiveRelay`（由 `.achw` 的 `[connection]`／`[datasource]` 建立，開啟連線、註冊裝置種類 `live`、連線失敗時改用虛擬模組）。`Debugger::start` 建立它，經 `SimSession::load` 的 `DeviceHooks` 交給模擬器；連線失敗時問 `Debugger::onLiveFailed`（UI 彈出視窗） |
+| `live_relay.*` | 即時轉送（`docs/EDGE_SENSORS.md` 10.15，W-9g）：測試用連線 `FakeLink`、`LiveRelay`（由 `.achw` 的 `[connection]`／`[datasource]` 建立，開啟連線、註冊裝置種類 `live`、連線失敗時改用虛擬模組）。`Debugger::start` 建立它，經 `SimSession::load` 的 `DeviceHooks` 交給模擬器；連線失敗時問 `Debugger::onLiveFailed`（UI 彈出視窗） |
+| `adapters/*` | 轉接器層（Ports and Adapters，Edge 自動偵測計畫 P1，見 `IDE_PLAN.md`）：`i2c_link.h` 連線介面 `I2cLink`；`adapter_types.h` 值物件 `AdapterId`（`key()` = 類型 + 序號或 index）、`AdapterInfo`；`adapter_port.h` 一種轉接器的埠 `IAdapterProvider`（`unavailable`／`list`／`makeLink`）與 `NullProvider`；`hotplug_port.h` 插拔偵測的埠 `IHotplugSource`（與 provider 分開，只說「USB 有變化」，是哪一台由重新列出比對得知）、`NullHotplug`、測試用 `ManualHotplug`；`link_registry.*` 連線類型 → provider 的登錄表（`LiveRelay`、掃描、測試讀取都經由它取得連線，未知類型得到說明原因的 `NullProvider`）；`ch341_sdk_provider.*` 以沁恆 SDK（`CH341DLLA64.DLL`）實作 `ch341`。**依賴規則**：只有 provider 的實作檔可以 include 廠商 SDK 或偵測函式庫的標頭；`services` 其他部分與 `ui/` 只認得這些介面與值物件 |
 | `isa_layout.*` | 架構圖（ISA Top）的**資料**：方塊、方塊內的列、連線、每種指令點亮哪些線與方塊（`touch`）、裝置卡片區（`devslot`）；預設內建，可由設定 `isatop.layout` 換成檔案 |
 
 積木（`services/blocks/`，不含 Qt、不繪圖）：
@@ -107,6 +108,7 @@
 | 一個硬體參數 | 在核心的 `sim_params.cpp` 加（見 `../../docs/EXTENDING.md`）；IDE 的參數介面由目錄產生。要讓它出現在某個方塊或某道指令的右鍵選單，再改佈局的 `params=` 或 `instr_params.cpp` |
 | 一種積木 | 在核心的積木定義加（見 `../../docs/EXTENDING.md`）；外形在 `block_shapes`，譯名在 `ui/block_texts.cpp` |
 | 一種介面語言 | `ui/translations/README.md` |
+| 一種 USB-I2C 轉接器（連線類型） | 在核心 `hwConnectionTypes()`（`core/src/hardware.cpp`）加一列（名稱、顯示名、速度、能否看到 NACK、index 上限），檢查與硬體設計器的下拉選單隨之改變；再寫一個 `IAdapterProvider`（廠商 SDK 或函式庫只出現在它的 `.cpp`），在 `adapters/registerBuiltInProviders` 註冊。`LiveRelay` 與 UI 不必改 |
 
 ## 介面語言
 
@@ -118,6 +120,6 @@
 
 - CMake：頂層 `ASMCORE_BUILD_IDE`（預設 ON）；找不到 Qt6 時只建服務層與其測試。
 - QMake：`AssemblyCoreIDE.pro` 與 `sources.pri`（檔案清單）；`tests/check_build_files.py` 檢查兩邊的清單一致。
-- 平台差異：唯一的平台程式是 `services/live_relay.cpp` 的 CH341 驅動（`#ifdef _WIN32`：`LoadLibraryW` 載入廠商 DLL；其他平台回報「只支援 Windows」）；`ui/` 沒有 `Q_OS_*`；唯一的編譯器條件是 `ui/msvc_stdext_compat.h`（VS 2026 的 STL 配 Qt 6.5 所需）。原先規劃的 `ui/platform/` 目錄並不存在，目前也不需要。
+- 平台差異：唯一的平台程式是 `services/adapters/ch341_sdk_provider.cpp` 的 CH341 驅動（`#ifdef _WIN32`：`LoadLibraryW` 載入廠商 DLL；其他平台回報「只支援 Windows」）；`ui/` 沒有 `Q_OS_*`；唯一的編譯器條件是 `ui/msvc_stdext_compat.h`（VS 2026 的 STL 配 Qt 6.5 所需）。原先規劃的 `ui/platform/` 目錄並不存在，目前也不需要。
 - 工具：`tools/md2pdf.cpp`（Markdown 轉 PDF，只用 Qt；支援圖片與圖說、頁首頁碼、書籤與可點的目錄頁碼（寫完後增量更新 PDF）、程式碼框與自動折行、表格標題列跨頁重複、`--font-size`、`--chapter-pages`、`--no-header`、`--no-outline`）。
 - 測試：`tests/services_tests.cpp`、`tests/blocks_tests.cpp`（無 Qt）、`tests/ui_tests.cpp`（Qt Test，offscreen）。

@@ -31,6 +31,8 @@ SERVICE_SOURCES = \
     $$IDE_DIR/services/sim_compare.cpp \
     $$IDE_DIR/services/trace_ring.cpp \
     $$IDE_DIR/services/live_relay.cpp \
+    $$IDE_DIR/services/adapters/link_registry.cpp \
+    $$IDE_DIR/services/adapters/ch341_sdk_provider.cpp \
     $$IDE_DIR/services/blocks/block_theme.cpp \
     $$IDE_DIR/services/blocks/block_shapes.cpp \
     $$IDE_DIR/services/blocks/block_layout.cpp \
