@@ -264,9 +264,10 @@ protected:
         for (size_t i = 0; i < v_.cards_.size(); i++) {
             const IsaTopView::Card& c = v_.cards_[i];
             // virtual (simulated): blue; a real sensor: green; virtual after its connection failed: amber
-            const QColor fill(c.source == 1 ? "#2e6e4a" : c.source == 2 ? "#7a5c1c" : c.source == 3 ? "#57407e" : c.source == 4 ? "#7a2e2e" : "#2f5d8a");
+            const QColor fill = IsaTopView::cardColour(c.source, "fill", dark);
             const QRectF r(S.cardX((int)i), S.cardY((int)i), S.w, S.h);
-            p.setPen(QPen(fill.darker(150), 1));
+            const bool real = c.source == 1 || c.source == 4;                               // a real Edge device: a thick outline of its own colour
+            p.setPen(QPen(IsaTopView::cardColour(c.source, "outline", dark), real ? 2.5 : 1));
             p.setBrush(fill);
             p.drawRoundedRect(r, 6, 6);
             QPainterPath bar;
@@ -281,7 +282,7 @@ protected:
             const QString badge = QString::fromUtf8(c.badge.c_str());
             const int bw = std::min((int)(r.width() / 2), QFontMetrics(sf).horizontalAdvance(badge) + 10);
             const QRectF tag(r.right() - bw - 6, r.y() + 4, bw, 16);
-            p.setBrush(QColor(c.source == 1 ? "#5fd38a" : c.source == 2 ? "#ffc44d" : c.source == 3 ? "#b98cff" : c.source == 4 ? "#ff6b6b" : "#4fa3ff"));
+            p.setBrush(IsaTopView::cardColour(c.source, "tag", dark));
             p.drawRoundedRect(tag, 4, 4);
             p.setFont(sf);
             p.setPen(QColor(10, 20, 40));
@@ -366,10 +367,13 @@ protected:
             QPainterPath path;
             path.moveTo(lines[i][0]);
             for (size_t k = 1; k < lines[i].size(); k++) path.lineTo(lines[i][k]);
+            // the branch to a real Edge device's card has the real devices' colour; the trunk, the bus and virtual branches stay grey
+            const int src = i >= 2 && i - 2 < v_.cards_.size() ? v_.cards_[i - 2].source : 0;
+            const QColor own = src == 1 || src == 4 ? IsaTopView::cardColour(src, "wire", dark) : wire;
             p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(wire, kWireWidth));
+            p.setPen(QPen(own, kWireWidth));
             p.drawPath(path);
-            if (i >= 2) arrow(p, lines[i][lines[i].size() - 2], lines[i].back(), wire);   // (the branches end in an arrow at their card)
+            if (i >= 2) arrow(p, lines[i][lines[i].size() - 2], lines[i].back(), own);   // (the branches end in an arrow at their card)
             const qint64 age = now - when[i].first;
             if (age >= kLitMs) continue;
             QColor c = when[i].second ? kNackColour : domainColour(true);
@@ -1074,6 +1078,40 @@ void IsaTopView::refreshCards(const SimView* view) {
 }
 
 // The cards' line: [0] trunk (from the bottom of the devslot's box down to the bus), [1] the bus, [2..] one branch per card; with when each was lit.
+QColor IsaTopView::cardColour(int source, const std::string& part, bool dark) {
+    switch (source) {
+    case 1:                                                                          // a real Edge device (live): green
+        if (part == "fill") return QColor("#2e6e4a");
+        if (part == "tag") return QColor("#5fd38a");
+        if (part == "outline") return QColor("#5fd38a");
+        return dark ? QColor("#4fc27e") : QColor("#2f9a5c");
+    case 4:                                                                          // a real Edge device whose adapter was pulled out: red
+        if (part == "fill") return QColor("#7a2e2e");
+        if (part == "tag") return QColor("#ff6b6b");
+        if (part == "outline") return QColor("#ff6b6b");
+        return dark ? QColor("#e05a5a") : QColor("#c03a3a");
+    case 2:                                                                          // virtual after its connection failed: amber
+        if (part == "fill") return QColor("#7a5c1c");
+        if (part == "tag") return QColor("#ffc44d");
+        break;
+    case 3:                                                                          // replay: purple
+        if (part == "fill") return QColor("#57407e");
+        if (part == "tag") return QColor("#b98cff");
+        break;
+    default:                                                                         // virtual (the simulator's module): blue
+        if (part == "fill") return QColor("#2f5d8a");
+        if (part == "tag") return QColor("#4fa3ff");
+        break;
+    }
+    if (part == "outline") return cardColour(source, "fill", dark).darker(150);
+    return dark ? QColor("#8794a6") : QColor("#6b7686");                            // the wire of a virtual device: grey, as the bus
+}
+
+int IsaTopView::cardSource(const std::string& device) const {
+    for (const Card& c : cards_) if (c.name == device) return c.source;
+    return -1;
+}
+
 bool IsaTopView::cardLines(std::vector<std::vector<QPointF>>& lines, std::vector<std::pair<qint64, bool>>& when) const {
     const IsaDevSlot& S = layout_.devslot;
     const IsaBox* from = S.present && !S.from.empty() ? layout_.box(S.from) : nullptr;

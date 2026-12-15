@@ -1130,7 +1130,7 @@ PC 本身沒有 I2C bus，所以 PC 和 sensor 之間一定要有一個 **I2C ma
 | 安全 | IDE 啟動時 `SetDllDirectoryW(L"")`：函式庫以檔名載入廠商 DLL，先把「目前資料夾」移出 DLL 搜尋路徑。 |
 | 發佈 | `dist\msvc2026` 附 10 個廠商 DLL；`tools/check_dist.py` 缺任何一個就報 MISSING。清單與來源見 `third_party/README.md`。 |
 | 測試 | services：交易對應表的每一種情況；`AdmLink` 對函式庫公開介面 `adm::IUsbI2cAdapter` 的替身做契約測試（位址、送出的位元組、NACK／斷線／其他錯誤、例外不外洩、開不起來的原因）；7 種類型都已登錄；CH341 驅動切換。 |
-| 未做 | 插拔偵測與轉接器清單（P3，已於 10.18 完成）、自動產生 Edge 裝置（P4）；CH341 以外的轉接器都沒有實機驗證過。 |
+| 未做 | 插拔偵測與轉接器清單（P3，已於 10.18 完成）、自動產生 Edge 裝置（P4，已於 10.19 完成）；CH341 以外的轉接器都沒有實機驗證過。 |
 
 ### 10.18 已實作：插拔偵測、轉接器清單與使用權（Edge 自動偵測 P3，2026-12-15）
 
@@ -1147,7 +1147,27 @@ PC 本身沒有 I2C bus，所以 PC 和 sensor 之間一定要有一個 **I2C ma
 | 畫面 | 狀態列「USB-I2C：2」（有被拔除的：「USB-I2C：1，1 已拔除」），提示列出每台與狀態；按一下重新列出。硬體設計器連線表：第 2 欄「轉接器（本機）」選單（偵測到的這個類型的轉接器與狀態、綁定但沒插的序號、`#n（依 index）`），新增第 5 欄「狀態」；速度選單改為該類型的速度。輸出面板：`[adapters] … 插上`／`… 拔除`。 |
 | 設定 | `live.hotplug`（預設開）：關掉時只在按狀態列時重新列出。 |
 | 測試 | services：序號比對、lease book、清單（插入、拔除、使用中被拔除再插回、列不出來的類型、停止、清單銷毀後才到的通知、沒有插拔監看）、連線帶 lease、`adapterRemoved`、本機設定；UI：狀態列、設計器選單與狀態欄、類型改變、拔除與使用中被拔除。 |
-| 未做／之後的版本 | 自動產生 Edge 裝置（P4）。**Linux 版需要驅動（.ko）的 USB-I2C 模組**：使用者決定（2026-12-15）等模組廠商提供官方 Linux 驅動並整合進 Linux 版 IDE 後再出新版；目前 Linux 版可手動重新列出，插拔監看說明需要 Windows 版。CH341 以外的轉接器、實際插拔都沒有接硬體實測。 |
+| 未做／之後的版本 | 自動產生 Edge 裝置（P4，已於 10.19 完成）。**Linux 版需要驅動（.ko）的 USB-I2C 模組**：使用者決定（2026-12-15）等模組廠商提供官方 Linux 驅動並整合進 Linux 版 IDE 後再出新版；目前 Linux 版可手動重新列出，插拔監看說明需要 Windows 版。CH341 以外的轉接器、實際插拔都沒有接硬體實測。 |
+
+### 10.19 已實作：插上轉接器時加入 Edge 裝置（Edge 自動偵測 P4，2026-12-15）
+
+使用者決定（2026-12-15）：(1a) 插上一台專案的連線都沒有用到的轉接器時，編輯器上方出現提示列「[Scan and add devices] [Not now]」，按了才掃描；(2b) 一律新增裝置，即使已有同一種 sensor 的模擬裝置；(3a) 有回應但對不上任何 sensor 定義的位址只列出、不加入；(4a) 除錯中不提示，除錯結束後才提示；(5a) 專案沒有 `.achw` 時提示列改為「[Create and add devices]」，先建立新的 `.achw` 再套用。
+
+| 項目 | 做法 |
+|---|---|
+| 流程 | 清單的 `arrived`（10.18）→ `MainWindow::offerEdge` → 提示列 → [Scan and add devices] → `startEdgeScan`（`EdgeScan` 在背景掃描）→ `edgeScanned` → `planEdge` → 確認視窗 `showEdgePlan` → [Add] → `applyEdgePlanNow`（`applyEdgePlan`）。 |
+| 何時提示 | 設定 `live.autodetect`：`ask`（預設，提示列）、`auto`（不問直接掃描；確認視窗照樣出現）、`off`（什麼都不做）。沒有開啟專案、或專案已有連線用這台轉接器（`edgeAdapterUsed`，以本機的 `live.serial.*`／`live.index.*` 比對）時不提示。一次只處理一台：掃描中再插上的不提示；除錯結束時排隊的轉接器逐一提示，前一台的提示列還在或還在掃描時，其餘的等下一次插入。 |
+| 除錯中（4a） | 不提示、不掃描：記下這台，輸出面板寫「[adapters] <轉接器>: looking for its sensors is offered when the debug session ends」；除錯結束後才提示（這期間又被拔掉的略過）。除錯中按確認視窗的 [Add] 也拒絕：「Stop debugging first: the hardware description is not changed while debugging」。 |
+| 沒有 `.achw`（5a） | 提示列：「<轉接器> was plugged in. This project has no hardware description: create one and add the sensors found on the adapter's bus?」＋[Create and add devices]／[Not now]。按下（或 `auto`）時在專案資料夾建立 `<專案名>.achw`（名稱已被用時加 `_2`、`_3`…）並設為專案的硬體描述，再掃描；即使之後沒有找到任何 sensor，這個新描述也留著。 |
+| 掃描 | `services/edge_scan.*`：`scanConnection`（`live_relay.h`，與硬體設計器的 [掃描匯流排] 同一個，10.4.1）在自己的執行緒上試 0x08～0x77，進度與結果經 dispatcher 回到 UI 執行緒；連線帶 lease `scan`（10.18）。比對的識別碼 `edgeProbes`：專案的 sensor 定義，再加上 sensor 函式庫（`lib/sensors/*.achw`，從安裝資料夾、再從執行檔資料夾往上最多 6 層找）裡專案沒有定義的。速度用計畫中的新連線：100 kHz，該類型沒有 100 時用它的第一個速度。提示列顯示「Looking for sensors on <轉接器>: address 0x..」與 [Stop]：位址掃描停在下一個位址，但各 sensor 預設位址的識別碼仍會讀一次（幾筆），所以停止後仍可能找到放在預設位址的 sensor；已找到的照樣規劃。 |
+| 規劃（`planEdge`） | `services/edge_plan.*`（純 C++17）。**連線**：名稱＝類型＋序號（沒有序號用 index），轉成識別字、重複時加 `_2`…（例如 `ch347_sn01`、`ch341_0`）；說明「added when <轉接器> was plugged in」。**裝置**（識別暫存器對上 sensor 定義的位址，專案的定義優先）：名稱＝sensor 名稱小寫（`mpu6050`，已有時 `mpu6050_2`…）、`kind = virtual`（連線失敗時由它的虛擬 I2C 模組回答）、`sensor` = 對上的定義、DeviceMap index＝0～7 中第一個空的、`[datasource]` 一行 `live <新連線>`。模擬位址＝實體位址；已有模擬裝置占用時改用下一個空的位址（0x08～0x77 繞回），`[datasource]` 加 `addr=<實體位址>`，並註明「simulated at 0x69: 0x68 is mpu6050's」。定義來自函式庫時連同定義一起加入。**不改任何已有的裝置**（2b）。**只列出**：有回應但識別碼不明的位址（附讀到的 0x00、0x01）（3a）。**略過並說明原因**：DeviceMap 0～7 都用了、模擬 bus 沒有空位址、專案與函式庫都沒有這個 sensor 的定義。 |
+| 確認視窗 | 標題「Add the sensors found on <轉接器>」；說明「These changes go into the hardware description (<檔名>). Untick a device to leave it out.」；表格三欄 Add／Address／What：第一列新連線「Connection <名稱> (<類型>, <速度> kHz), bound to <轉接器>」；每個裝置一列可取消勾選（預設勾選）：「`New device <名稱>: <sensor>, DeviceMap <n>, live over <連線>`」（定義來自函式庫時加「(its sensor definition is added from the library)」，換了模擬位址時加註明）；不明位址「Answers (reads 0x.. 0x..), identity not known (not added)」；略過的「`<sensor>: not added -- <原因>`」。[Add] 套用，[Cancel] 不改任何東西。全部取消勾選時 [Add] 回報「nothing to add」。 |
+| 套用（`applyEdgePlanNow`） | 重新讀 `.achw`，`applyEdgePlan` 加入連線、需要的 sensor 定義、裝置與資料來源，整份先過 `validateHardware`（有錯誤時什麼都不改，顯示原因）；存 `.achw`、產生的 `.inc` 與環境檔；新連線綁這台轉接器（`Debugger::setLivePick`，有序號綁序號，否則 index，10.18）；每項改變在輸出面板寫一行「[adapters] added to <檔名>: connection …／sensor definition … (from the library)／device … = live …」；狀態列「Added the sensors found on <轉接器> to the hardware description」；接著要求重新建置（產生的 `.inc` 變了）。**使用者的程式不改**：新裝置的 `DEV_*` 常數可用了，要不要讀它由程式決定。 |
+| 沒找到／失敗 | 沒有已知 sensor：提示列「No known sensor was found on <轉接器> (n other address(es) answered: assign them in the Hardware Designer's [Scan the bus]).」＋[Close]，不加入連線。掃描失敗：「Looking for sensors on <轉接器> failed: <原因>」，也寫進輸出面板。掃描完成時輸出面板寫一行「[adapters] <轉接器>: n known sensor(s), m other address(es) answered」。 |
+| ISA Top | 真實 Edge 裝置的卡片有自己的粗外框（2.5，虛擬的 1），連到它的分支線也用同一個顏色：live（來源 1）綠、轉接器被拔除（來源 4）紅；虛擬（藍）、失敗後改用虛擬（琥珀）、重播（紫）的卡片仍是細外框、灰色分支線（與 bus 同色）。顏色在 `IsaTopView::cardColour(source, part, dark)`（`fill`／`tag`／`outline`／`wire`）。 |
+| 設定 | `live.autodetect`（`ask`／`auto`／`off`，預設 `ask`）；設定視窗「模擬與除錯」頁的「Add sensors when an adapter is plugged in」（繁中「插入轉接器時加入 sensor」）。提示來自清單的 `arrived`，所以插拔監看關掉（`live.hotplug`）時要按狀態列重新列出，清單看到新的轉接器才會提示。 |
+| 測試 | services：`t_edge_plan`（識別碼來源、連線命名與速度、DeviceMap 與位址分配、名稱衝突、不明／略過、套用與 `validateHardware`、取消勾選、存檔往返）、`t_edge_scan`（背景掃描、進度、停止、開不起來、掃描中銷毀）；UI：提示列（ask／off、略過）、掃描→確認視窗→加入後的 `.achw` 與產生檔、同一台不再提示、沒有 `.achw` 時建立、除錯中延後、真實與虛擬卡片顏色不同（`cardColour`、`cardSource`）。 |
+| 未做 | 沒有接硬體實測（插上、掃描、套用後即時轉送）；實機驗證清單是 P5（`AssemblyCoreIDE/docs/IDE_PLAN.md`）。CH341 收不到 NACK，掃描靠讀到的內容判斷（10.4.1），識別碼剛好讀 0xFF 的 sensor 會漏掉。 |
 
 ## 11. 參考
 

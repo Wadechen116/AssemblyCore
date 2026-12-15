@@ -1,5 +1,6 @@
 // Tests of the IDE service layer: no Qt, no window.
 #include <algorithm>
+#include <atomic>
 #include <stdexcept>
 #include <cstdio>
 #include <filesystem>
@@ -34,6 +35,8 @@
 #include "debugger.h"
 #include "hardware_link.h"
 #include "live_relay.h"
+#include "edge_plan.h"
+#include "edge_scan.h"
 #include "adapters/hotplug_port.h"
 #include "adapters/link_registry.h"
 #include "adapters/adapter_watch.h"
@@ -3365,6 +3368,235 @@ static void t_trace_links() {
     }
 }
 
+// Edge auto-detection P4 (docs/EDGE_SENSORS.md 10.19): from a scan of a newly plugged-in adapter to the changes of the hardware description.
+static void t_edge_plan() {
+    std::printf("\nedge plan\n");
+    using namespace asmcore;
+    using namespace adapters;
+    Hardware hw;
+    std::vector<std::string> errs;
+    check(parseHardware("[hardware]\nname = t\n[sensor MPU6050]\ntype = gyroscope\naddr = 0x68\nid = 0x75:0x68\n"
+                        "[device mpu6050]\naddr = 0x68\nindex = 0\nkind = virtual\nsensor = MPU6050\n"
+                        "[device other]\naddr = 0x69\nindex = 3\n"
+                        "[connection ch347_sn1]\ntype = ch347\n", hw, errs), "the project's description parses", errs.empty() ? "" : errs[0]);
+    Hardware libHw;
+    parseHardware("[hardware]\nname = lib\n[sensor MPU6050]\ntype = gyroscope\naddr = 0x68\nid = 0x75:0x68\n[sensor HDC1080]\ntype = humidity\naddr = 0x40\nid = 0xFE:0x54\n", libHw, errs);
+    const std::vector<HwSensor> library = libHw.sensors;
+
+    // the probes: the project's definitions, then the library's it does not define
+    const std::vector<ScanProbe> probes = edgeProbes(hw, library);
+    check(probes.size() == 2 && probes[0].sensor == "MPU6050" && probes[1].sensor == "HDC1080" && probes[1].reg == 0xFE && probes[1].value == 0x54,
+          "edgeProbes: the project's MPU6050, the library's HDC1080 (not the library's MPU6050 again)", std::to_string(probes.size()));
+
+    AdapterInfo ad;
+    ad.id = AdapterId{"ch347", "SN1", 0};
+    ad.label = "CH347 SN1";
+    std::vector<ScanHit> hits(4);
+    hits[0].addr = 0x40; hits[0].matches = {"HDC1080"};
+    hits[1].addr = 0x48; hits[1].bytes = {0x12, 0x34};
+    hits[2].addr = 0x50; hits[2].matches = {"GHOST"};
+    hits[3].addr = 0x68; hits[3].matches = {"MPU6050"};
+    const EdgePlan plan = planEdge(hw, ad, hits, library);
+
+    // the connection
+    check(plan.connection.name == "ch347_sn1_2" && plan.connection.type == "ch347" && plan.connection.speed == 100 &&
+          plan.connection.description.find("CH347 SN1") != std::string::npos,
+          "the connection: named after type + serial (_2: ch347_sn1 is taken), the type's 100 kHz", plan.connection.name + " " + std::to_string(plan.connection.speed));
+    {
+        AdapterInfo noSerial;
+        noSerial.id = AdapterId{"ch347", "", 2};
+        const EdgePlan p2 = planEdge(Hardware(), noSerial, {}, {});
+        AdapterInfo unknownType;
+        unknownType.id = AdapterId{"nosuch", "A-1", 0};
+        const EdgePlan p3 = planEdge(Hardware(), unknownType, {}, {});
+        check(p2.connection.name == "ch347_2" && p3.connection.name == "nosuch_a_1" && p3.connection.speed == 100 && p2.empty(),
+              "no serial: named by index; the name is a valid identifier; an unknown type gets 100 kHz; no hits: an empty plan", p2.connection.name + " " + p3.connection.name);
+    }
+    // the devices
+    check(plan.devices.size() == 2, "two devices: HDC1080 and MPU6050", std::to_string(plan.devices.size()));
+    if (plan.devices.size() == 2) {
+        const EdgePlan::Device& h = plan.devices[0];
+        const EdgePlan::Device& m = plan.devices[1];
+        check(h.device.name == "hdc1080" && h.device.sensor == "HDC1080" && h.device.kind == "virtual" && h.device.simulated && h.device.index == 1 &&
+              h.device.addr == 0x40 && h.realAddr == 0x40 && h.fromLibrary && h.note.empty() && h.include,
+              "HDC1080: lower-case name, kind virtual, DeviceMap 1 (0 is taken), at its real address, from the library", h.device.name + " idx " + std::to_string(h.device.index));
+        check(h.source.device == "hdc1080" && h.source.source == "live" && h.source.connection == "ch347_sn1_2" && h.source.addr == -1,
+              "its data source: live over the new connection, no addr= (simulated where it answers)");
+        check(m.device.name == "mpu6050_2" && m.device.index == 2 && m.device.addr == 0x6A && m.realAddr == 0x68 && !m.fromLibrary &&
+              m.source.addr == 0x68 && m.note.find("simulated at 0x6A") == 0 && m.note.find("mpu6050") != std::string::npos,
+              "MPU6050: mpu6050 is taken -> mpu6050_2; next free DeviceMap entry 2; 0x68 and 0x69 are simulated already -> 0x6A, addr= keeps 0x68",
+              m.device.name + " idx " + std::to_string(m.device.index) + " addr " + std::to_string(m.device.addr) + " note " + m.note);
+    }
+    check(plan.unknown.size() == 1 && plan.unknown[0].addr == 0x48 && plan.unknown[0].bytes == std::vector<uint8_t>{0x12, 0x34},
+          "an address without a known identity is only listed, with its bytes");
+    check(plan.skipped.size() == 1 && plan.skipped[0].addr == 0x50 && plan.skipped[0].sensor == "GHOST" && plan.skipped[0].why.find("no definition") == 0,
+          "a matched sensor without a definition is skipped, with why");
+    {   // the DeviceMap is full
+        Hardware full = hw;
+        for (int i = 0; i <= 7; i++) {
+            if (i == 0 || i == 3) continue;
+            HwDevice d;
+            d.name = "d" + std::to_string(i);
+            d.addr = 0x10 + i;
+            d.index = i;
+            full.devices.push_back(d);
+        }
+        const EdgePlan pf = planEdge(full, ad, hits, library);
+        check(pf.devices.empty() && pf.skipped.size() == 3 && pf.skipped[0].sensor == "HDC1080" && pf.skipped[0].why.find("no free entry") != std::string::npos &&
+              pf.unknown.size() == 1, "no free DeviceMap entry: the matched devices are skipped, with why", pf.skipped.empty() ? "" : pf.skipped[0].why);
+    }
+    {   // a not-simulated device does not hold its address on the simulated bus
+        Hardware ns = hw;
+        for (HwDevice& d : ns.devices) if (d.name == "mpu6050") d.simulated = false;
+        for (HwDevice& d : ns.devices) if (d.name == "other") d.addr = 0x20;
+        const EdgePlan pn = planEdge(ns, ad, {hits[3]}, library);
+        check(pn.devices.size() == 1 && pn.devices[0].device.addr == 0x68 && pn.devices[0].source.addr == -1 && pn.devices[0].note.empty(),
+              "only simulated devices hold an address: the new one is simulated at the real address");
+    }
+
+    // edgePick / edgeAdapterUsed
+    const AdapterPick pk = edgePick(ad);
+    AdapterInfo byIndex;
+    byIndex.id = AdapterId{"ch347", "", 2};
+    check(pk.serial == "SN1" && pk.index == 0 && edgePick(byIndex).serial.empty() && edgePick(byIndex).index == 2, "edgePick: the serial number, or the index without one");
+    AdapterInfo other = ad;
+    other.id.index = 1;
+    other.id.serial = "SN9";
+    check(edgeAdapterUsed(hw, ad, [](const std::string& c) { return c == "ch347_sn1" ? AdapterPick(0, "SN1") : AdapterPick(); }) &&
+          !edgeAdapterUsed(hw, other, [](const std::string&) { return AdapterPick(0, "SN1"); }) &&
+          !edgeAdapterUsed(hw, other, nullptr) && edgeAdapterUsed(hw, ad, nullptr),
+          "edgeAdapterUsed: a connection whose local pick is that adapter (by serial; by index when no pick is set)");
+    AdapterInfo ft = ad;
+    ft.id.type = "ft260";
+    check(!edgeAdapterUsed(hw, ft, [](const std::string&) { return AdapterPick(0, "SN1"); }), "...never an adapter of another type");
+
+    // apply
+    {
+        Hardware h = hw;
+        std::vector<std::string> msgs;
+        std::string err;
+        check(applyEdgePlan(h, plan, msgs, err) && err.empty(), "the plan applies", err);
+        check(h.connections.size() == 2 && h.connections[1].name == "ch347_sn1_2" && h.devices.size() == 4 && h.dataSources.size() == 2 &&
+              h.findSensor("HDC1080") && h.sensors.size() == 2, "a connection, two devices, two data sources and the library's HDC1080 are added");
+        check(msgs.size() == 4 && msgs[0].find("connection ch347_sn1_2 (ch347, 100 kHz)") == 0 && msgs[1].find("sensor definition HDC1080") == 0 &&
+              msgs[2].find("device hdc1080") == 0 && msgs[3].find("device mpu6050_2") == 0 && msgs[3].find("real address 0x68") != std::string::npos,
+              "one message per change", msgs.empty() ? "" : msgs.back());
+        const std::string text = serializeHardware(h);
+        Hardware back;
+        std::vector<std::string> e2;
+        check(parseHardware(text, back, e2) && serializeHardware(back) == text && back.connections.size() == 2 && back.connections[1].type == "ch347" &&
+              back.devices.size() == 4 && back.dataSources.size() == 2 && back.dataSources[1].device == "mpu6050_2" && back.dataSources[1].source == "live" &&
+              back.dataSources[1].connection == "ch347_sn1_2" && back.dataSources[1].addr == 0x68 && back.dataSources[0].addr == -1 &&
+              text.find("[connection ch347_sn1_2]") != std::string::npos && text.find("[datasource]") != std::string::npos && text.find("[device mpu6050_2]") != std::string::npos,
+              "written out and read back: [connection], the devices and [datasource] (with addr=) survive", e2.empty() ? "" : e2[0]);
+        int errors = 0;
+        for (const HwProblem& p : validateHardware(back)) errors += p.error;
+        check(errors == 0, "the result passes validateHardware");
+        // planned again from the same scan: new names again, never a change of what is there
+        const EdgePlan again = planEdge(h, ad, hits, library);
+        check(again.connection.name == "ch347_sn1_3" && again.devices.size() == 2 && again.devices[0].device.name == "hdc1080_2" && again.devices[1].device.name == "mpu6050_3" &&
+              !again.devices[0].fromLibrary, "a second plan: new names (_2, _3); the HDC1080 definition is now the project's", again.connection.name);
+    }
+    {   // left out by the person
+        EdgePlan p = plan;
+        p.devices[0].include = false;
+        Hardware h = hw;
+        std::vector<std::string> msgs;
+        std::string err;
+        check(applyEdgePlan(h, p, msgs, err) && h.devices.size() == 3 && h.devices[2].name == "mpu6050_2" && !h.findSensor("HDC1080") && msgs.size() == 2,
+              "a device left out is not added, nor its library definition", err);
+        p.devices[1].include = false;
+        Hardware h2 = hw;
+        msgs.clear();
+        err.clear();
+        check(!applyEdgePlan(h2, p, msgs, err) && err == "nothing to add" && serializeHardware(h2) == serializeHardware(hw) && msgs.empty(),
+              "nothing included: \"nothing to add\", the description unchanged");
+    }
+    {   // the result does not pass validateHardware: nothing changes
+        EdgePlan p = plan;
+        p.connection.speed = 300;
+        Hardware h = hw;
+        std::vector<std::string> msgs{"before"};
+        std::string err;
+        check(!applyEdgePlan(h, p, msgs, err) && err.find("connection ch347_sn1_2") == 0 && serializeHardware(h) == serializeHardware(hw) &&
+              msgs == std::vector<std::string>{"before"}, "an invalid result is refused with validateHardware's error; the description and messages are unchanged", err);
+    }
+}
+
+// The scan in the background: EdgeScan runs scanConnection on a thread; progress and the result come on the owner's thread.
+static void t_edge_scan() {
+    std::printf("\nedge scan\n");
+    using namespace asmcore;
+    Hardware hw;
+    std::vector<std::string> errs;
+    parseHardware("[hardware]\nname = t\n[sensor MPU6050]\naddr = 0x68\nid = 0x75:0x68\n[connection bench]\ntype = ch347\n", hw, errs);
+    const std::vector<ScanProbe> probes = edgeProbes(hw, {});
+    std::shared_ptr<FakeLink> fake;
+    std::atomic<bool> release{true};
+    setLinkMakerForTests([&](const HwConnection&, int) {
+        while (!release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        fake = std::make_shared<FakeLink>("CH347 #0", true);
+        fake->regs[0x48][0x00] = 0x12;
+        fake->regs[0x68][0x75] = 0x68;
+        return fake;
+    });
+    auto disp = std::make_shared<QueueDispatcher>();
+    {
+        EdgeScan scan(disp);
+        std::vector<int> prog;
+        int doneCount = 0;
+        std::string doneErr = "unset";
+        std::vector<ScanHit> got;
+        check(scan.start(hw.connections[0], 0, probes, [&](int a) { prog.push_back(a); },
+                         [&](const std::string& e, const std::vector<ScanHit>& h) { doneCount++; doneErr = e; got = h; }) && scan.running(),
+              "a scan starts");
+        check(!scan.start(hw.connections[0], 0, probes, nullptr, nullptr), "a second one does not start while it runs");
+        check(disp->pumpUntil([&] { return doneCount > 0; }, 10000) && doneCount == 1 && doneErr.empty() && !scan.running(), "done comes on the owner's thread", doneErr);
+        disp->runPending();
+        check(got.size() == 2 && got[0].addr == 0x48 && got[0].matches.empty() && got[1].addr == 0x68 && got[1].matches == std::vector<std::string>{"MPU6050"},
+              "it found the unknown device and the MPU6050 by its identity");
+        check(prog.size() == 0x77 - 0x08 + 1 && prog.front() == 0x08 && prog.back() == 0x77, "progress for each address, in order", std::to_string(prog.size()));
+        // cancelled before the first address: done still comes, with nothing found
+        release = false;
+        doneCount = 0;
+        got.clear();
+        prog.clear();
+        check(scan.start(hw.connections[0], 0, probes, [&](int a) { prog.push_back(a); },
+                         [&](const std::string& e, const std::vector<ScanHit>& h) { doneCount++; doneErr = e; got = h; }), "after it, a new scan starts");
+        scan.cancel();
+        release = true;
+        const bool pumped = disp->pumpUntil([&] { return doneCount > 0; }, 10000);
+        bool at48 = false;
+        for (const ScanHit& h : got) at48 |= h.addr == 0x48;
+        check(pumped && doneCount == 1 && doneErr.empty() && !at48 && prog.size() <= 1 && !scan.running(),
+              "cancel(): the address loop stops at the next address (0x48 is never reached); done still comes, with what was found",
+              doneErr + " | hits " + std::to_string(got.size()) + " | progress " + std::to_string(prog.size()));
+        // (scanConnection still reads each probe's identity at the sensor's own address after the loop stops: the MPU6050 at 0x68 may be in it)
+        check(got.size() <= 1 && (got.empty() || (got[0].addr == 0x68 && got[0].matches == std::vector<std::string>{"MPU6050"})),
+              "...at most the identity read at the sensor's default address");
+        // a link that does not open: done says why
+        setLinkMakerForTests([&](const HwConnection&, int) { fake = std::make_shared<FakeLink>("CH347 #0", true); fake->failOpen = true; return fake; });
+        doneCount = 0;
+        scan.start(hw.connections[0], 0, probes, nullptr, [&](const std::string& e, const std::vector<ScanHit>& h) { doneCount++; doneErr = e; got = h; });
+        check(disp->pumpUntil([&] { return doneCount > 0; }, 10000) && !doneErr.empty() && got.empty(), "an adapter that does not open: done says why", doneErr);
+    }
+    {   // destroyed while scanning: it stops, waits, and delivers nothing
+        setLinkMakerForTests([&](const HwConnection&, int) {
+            fake = std::make_shared<FakeLink>("CH347 #0", true);
+            fake->regs[0x68][0x75] = 0x68;
+            return fake;
+        });
+        int called = 0;
+        {
+            EdgeScan scan(disp);
+            scan.start(hw.connections[0], 0, probes, [&](int) { called++; }, [&](const std::string&, const std::vector<ScanHit>&) { called++; });
+        }
+        disp->runPending();
+        check(called == 0, "destroyed: the thread is stopped and joined; no progress or result is delivered afterwards");
+    }
+    setLinkMakerForTests(nullptr);
+}
+
 int main() {
     t_realfs();
     t_paths();
@@ -3395,6 +3627,8 @@ int main() {
     t_adapter_layer();
     t_adm_layer();
     t_adapter_watch();
+    t_edge_plan();
+    t_edge_scan();
     t_live_run();
     t_auto_debug();
     t_auto_fix();

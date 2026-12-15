@@ -18,11 +18,15 @@
 #include <vector>
 
 #include "app_context.h"
+#include "edge_plan.h"
+#include "edge_scan.h"
 #include "code_editor.h"
 #include "find_bar.h"
 #include "panel_registry.h"
 
 class QPushButton;
+class QFrame;
+class QDialog;
 namespace acide {
 
 class HardwareDesigner;
@@ -51,6 +55,15 @@ public:
     CodeEditor* openFile(const std::string& path);
     CodeEditor* currentEditor() const;
     HardwareDesigner* openHardware(const std::string& achwPath);       // the Hardware Designer tab of a description (created if needed)
+    // ---- Edge auto-detection P4 (docs/EDGE_SENSORS.md 10.19): an adapter plugged in -> offer (bar above the editors) -> scan its bus ->
+    // the plan in a dialog -> add to the hardware description
+    void offerEdge(const adapters::AdapterInfo& a);                      // what the adapter list's `arrived` calls
+    void startEdgeScan(const adapters::AdapterInfo& a);                  // [Scan and add devices]
+    bool applyEdgePlanNow(const EdgePlan& plan, QString* error = nullptr);   // the dialog's [Add]: change, save and regenerate
+    QFrame* edgeBar() const { return edgeBar_; }
+    const EdgePlan* edgePlan() const { return edgePlan_.get(); }        // the plan of the last scan (null before one)
+    QDialog* edgeDialog() const { return edgeDialog_; }
+    std::vector<asmcore::HwSensor> sensorLibraryDefinitions() const;    // the sensor definitions of lib/sensors (ACIDE_HOME first, then up from the program)
     HardwareDesigner* currentDesigner() const;
     bool detachBlocks();                                                // the block program of the current tab becomes plain text again (see the .cpp)
     BlockEditor* openAsBlocks();                                        // the current assembler file shown as blocks (creates NAME.acblk beside it)
@@ -156,6 +169,18 @@ private:
     QPushButton* readinessChip_ = nullptr;                   // "L0" in the status bar: a click explains the level (showReadiness)
     QWidget* readinessWindow_ = nullptr;
     void refreshReadiness(const SnapshotPtr& s);
+    void showEdgeBar(const QString& text, const QString& go, const QString& no);
+    void edgeScanned(const adapters::AdapterInfo& a, const std::string& error, const std::vector<ScanHit>& hits);
+    void showEdgePlan();
+    void offerPendingEdge();                                    // after a debug session: the adapters plugged in during it
+    QFrame* edgeBar_ = nullptr;
+    QLabel* edgeText_ = nullptr;
+    QPushButton *edgeGo_ = nullptr, *edgeNo_ = nullptr;
+    std::unique_ptr<EdgeScan> edgeScan_;
+    adapters::AdapterInfo edgeAdapter_;
+    std::vector<adapters::AdapterInfo> edgePending_;           // plugged in while debugging (offered when it ends, user decision 4a)
+    std::unique_ptr<EdgePlan> edgePlan_;
+    QDialog* edgeDialog_ = nullptr;
     QPushButton* adaptersChip_ = nullptr;                    // "USB-I2C: 2" in the status bar: the adapters plugged in; a click lists them again
     void refreshAdaptersChip();
     QPushButton* paramsChip_ = nullptr;                      // "Parameters: 3 changed" in the status bar: a click opens the simulator page

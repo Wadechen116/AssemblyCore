@@ -3715,6 +3715,22 @@ The decoder made of the bytes: %4</source>
         <source>Keeps the list of USB-I2C adapters (status bar, Hardware Designer) up to date as they are plugged in and pulled out. Off: the list is refreshed only when you click the adapter count in the status bar. Needs the Windows build with the AutoDetectDevice library.</source>
         <translation>轉接器清單（狀態列、硬體設計器）隨 USB-I2C 轉接器插拔更新。關掉時，只在按狀態列的轉接器數量時重新尋找。需要有 AutoDetectDevice 函式庫的 Windows 版。</translation>
     </message>
+    <message>
+        <source>Ask first</source>
+        <translation>先詢問</translation>
+    </message>
+    <message>
+        <source>Scan without asking</source>
+        <translation>不詢問直接掃描</translation>
+    </message>
+    <message>
+        <source>Add sensors when an adapter is plugged in</source>
+        <translation>插入轉接器時加入 sensor</translation>
+    </message>
+    <message>
+        <source>When a USB-I2C adapter that no connection of the project uses is plugged in: offer to look for the sensors on its bus (a bar above the editors), look right away, or do nothing. The sensors found are added to the hardware description only after you confirm them. Not while debugging: the offer comes when the session ends.</source>
+        <translation>插入一個專案中沒有任何連線使用的 USB-I2C 轉接器時：詢問是否掃描它匯流排上的 sensor（編輯器上方的提示列）、直接掃描，或不做任何事。找到的 sensor 要經過你確認才會加入硬體描述。除錯時不會詢問：等除錯結束後才提出。</translation>
+    </message>
 </context>
 <context>
     <name>SettingsDialog</name>
@@ -7481,6 +7497,122 @@ AUTO %2 處（看一眼即可）、CHECK %3 處（請確認）、TODO %4 處（�
     <message>
         <source>Click to look for adapters again.</source>
         <translation>按一下重新尋找轉接器。</translation>
+    </message>
+    <message>
+        <source>[adapters] %1: looking for its sensors is offered when the debug session ends</source>
+        <translation>[adapters] %1：除錯結束後會詢問是否掃描它的 sensor</translation>
+    </message>
+    <message>
+        <source>%1 was plugged in. This project has no hardware description: create one and add the sensors found on the adapter&apos;s bus?</source>
+        <translation>已插入 %1。這個專案沒有硬體描述：要建立一份，並加入在這個轉接器匯流排上找到的 sensor 嗎？</translation>
+    </message>
+    <message>
+        <source>Create and add devices</source>
+        <translation>建立並加入裝置</translation>
+    </message>
+    <message>
+        <source>Not now</source>
+        <translation>略過</translation>
+    </message>
+    <message>
+        <source>%1 was plugged in: look for sensors on its bus and add them to the hardware description?</source>
+        <translation>已插入 %1：要掃描它匯流排上的 sensor 並加入硬體描述嗎？</translation>
+    </message>
+    <message>
+        <source>Scan and add devices</source>
+        <translation>掃描並加入裝置</translation>
+    </message>
+    <message>
+        <source>Cannot create a hardware description: %1</source>
+        <translation>無法建立硬體描述：%1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>The hardware description cannot be read: %1</source>
+        <translation>無法讀取硬體描述：%1</translation>
+    </message>
+    <message>
+        <source>Looking for sensors on %1 ...</source>
+        <translation>正在 %1 上尋找 sensor ...</translation>
+    </message>
+    <message>
+        <source>Looking for sensors on %1: address %2</source>
+        <translation>正在 %1 上尋找 sensor：位址 %2</translation>
+    </message>
+    <message>
+        <source>Looking for sensors on %1 failed: %2</source>
+        <translation>在 %1 上尋找 sensor 失敗：%2</translation>
+    </message>
+    <message>
+        <source>[adapters] %1: %2 known sensor(s), %3 other address(es) answered</source>
+        <translation>[adapters] %1：%2 個已知 sensor，另有 %3 個位址有回應</translation>
+    </message>
+    <message>
+        <source>Add the sensors found on %1</source>
+        <translation>加入在 %1 上找到的 sensor</translation>
+    </message>
+    <message>
+        <source>These changes go into the hardware description (%1). Untick a device to leave it out.</source>
+        <translation>以下變更會寫入硬體描述（%1）。取消勾選的裝置不會加入。</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>新增</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>位址</translation>
+    </message>
+    <message>
+        <source>What</source>
+        <translation>內容</translation>
+    </message>
+    <message>
+        <source>Connection %1 (%2, %3 kHz), bound to %4</source>
+        <translation>連線 %1（%2，%3 kHz），綁定到 %4</translation>
+    </message>
+    <message>
+        <source>New device %1: %2, DeviceMap %3, live over %4</source>
+        <translation>新裝置 %1：%2，DeviceMap %3，經由 %4 連到實體</translation>
+    </message>
+    <message>
+        <source> (its sensor definition is added from the library)</source>
+        <translation>（它的 sensor 定義會從 library 加入）</translation>
+    </message>
+    <message>
+        <source>Answers, identity not known (not added)</source>
+        <translation>有回應，無法辨識（不加入）</translation>
+    </message>
+    <message>
+        <source>Answers (reads %1), identity not known (not added)</source>
+        <translation>有回應（讀到 %1），無法辨識（不加入）</translation>
+    </message>
+    <message>
+        <source>%1: not added -- %2</source>
+        <translation>%1：不加入 -- %2</translation>
+    </message>
+    <message>
+        <source>Add devices</source>
+        <translation>加入裝置</translation>
+    </message>
+    <message>
+        <source>Stop debugging first: the hardware description is not changed while debugging</source>
+        <translation>請先停止除錯：除錯時不會修改硬體描述</translation>
+    </message>
+    <message>
+        <source>[adapters] added to %1: %2</source>
+        <translation>[adapters] 已加入 %1：%2</translation>
+    </message>
+    <message>
+        <source>Added the sensors found on %1 to the hardware description</source>
+        <translation>已把在 %1 上找到的 sensor 加入硬體描述</translation>
+    </message>
+    <message>
+        <source>No known sensor was found on %1 (%2 other address(es) answered: assign them in the Hardware Designer&apos;s [Scan the bus]).</source>
+        <translation>在 %1 上沒有找到已知的 sensor（另有 %2 個位址有回應：可在硬體設計器的 [掃描匯流排] 中指定）。</translation>
     </message>
 </context>
 <context>
