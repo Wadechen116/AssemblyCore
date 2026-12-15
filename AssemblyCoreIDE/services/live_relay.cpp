@@ -5,6 +5,7 @@
 #include <set>
 #include <cstdio>
 
+#include "adapters/lease_book.h"
 #include "adapters/link_registry.h"
 
 namespace acide {
@@ -30,20 +31,41 @@ std::map<std::string, std::weak_ptr<I2cLink>> g_pool;
 LinkMaker g_maker;
 
 // The link of a connection: null + why when its type is not served here (unknown, other platform, vendor library missing).
-std::shared_ptr<I2cLink> acquireLink(const asmcore::HwConnection& c, int index, std::string* why = nullptr) {
-    std::lock_guard<std::mutex> g(g_poolMutex);
-    if (g_maker) {
-        std::shared_ptr<I2cLink> l = g_maker(c, index);
-        if (!l && why) *why = adapters::LinkRegistry::notSupported(c.type);
-        return l;
+// The link comes with a lease in the IDE's lease book (adapters/lease_book.h) naming `holder`: what the caller gets is the shared link plus
+// its own lease, given back when the caller lets go (an aliasing shared_ptr; the pool keeps only the link).
+struct Held {
+    std::shared_ptr<I2cLink> link;
+    adapters::LeaseBook::LeasePtr lease;
+};
+std::shared_ptr<I2cLink> withLease(std::shared_ptr<I2cLink> l, const adapters::AdapterId& id, const std::string& holder) {
+    if (!l) return l;
+    std::shared_ptr<Held> h = std::make_shared<Held>();
+    h->link = l;
+    h->lease = adapters::LeaseBook::instance().take(id, holder, l->label());
+    return std::shared_ptr<I2cLink>(h, l.get());
+}
+std::shared_ptr<I2cLink> acquireLink(const asmcore::HwConnection& c, const adapters::AdapterPick& pick, const std::string& holder,
+                                     std::string* why = nullptr) {
+    const adapters::AdapterId id = pick.idOf(c.type);
+    std::shared_ptr<I2cLink> l;
+    {
+        std::lock_guard<std::mutex> g(g_poolMutex);
+        if (g_maker) {
+            l = g_maker(c, pick.index);
+            if (!l && why) *why = adapters::LinkRegistry::notSupported(c.type);
+        } else {
+            const std::string key = id.key();
+            l = g_pool[key].lock();
+            if (l) l->setSpeed(c.speed);
+            else {
+                std::string w;
+                l.reset(adapters::LinkRegistry::instance().makeLink(id, c.speed, &w).release());   // null: not served here
+                if (!l && why) *why = w;
+                if (l) g_pool[key] = l;
+            }
+        }
     }
-    const std::string key = c.type + "#" + std::to_string(index);
-    if (auto l = g_pool[key].lock()) { l->setSpeed(c.speed); return l; }
-    std::string w;
-    std::shared_ptr<I2cLink> l(adapters::LinkRegistry::instance().makeLink(c.type, index, c.speed, &w).release());   // null: not served here
-    if (!l && why) *why = w;
-    if (l) g_pool[key] = l;
-    return l;
+    return withLease(l, id, holder);                          // outside the pool lock: the book's hooks may post to the UI
 }
 
 std::vector<uint8_t> regBytes(uint32_t reg, int addrLen) {        // the register address as sent on the wire, high byte first
@@ -80,6 +102,7 @@ public:
     }
     std::string source() const override {
         if (virt()) return "virtual (" + linkLabel() + " failed)";
+        if (conn && conn->unplugged.load()) return linkLabel() + " (unplugged)";
         return linkLabel();
     }
     std::string sourceNow(const std::vector<int64_t>& st) const override {
@@ -246,9 +269,10 @@ void setLinkMakerForTests(LinkMaker m) {
 }
 
 std::string liveIndexKey(const std::string& projectFile, const std::string& connection) { return "live.index." + projectFile + "." + connection; }
+std::string liveSerialKey(const std::string& projectFile, const std::string& connection) { return "live.serial." + projectFile + "." + connection; }
 
 // ---- LiveRelay ---------------------------------------------------------------------------------------------------------------------------
-std::shared_ptr<LiveRelay> LiveRelay::fromHardware(const asmcore::Hardware& hw, std::function<int(const std::string&)> index) {
+std::shared_ptr<LiveRelay> LiveRelay::fromHardware(const asmcore::Hardware& hw, std::function<adapters::AdapterPick(const std::string&)> index) {
     std::shared_ptr<LiveRelay> r(new LiveRelay());
     for (const asmcore::HwDataSource& d : hw.dataSources) {
         if (d.source != "live") continue;
@@ -261,8 +285,10 @@ std::shared_ptr<LiveRelay> LiveRelay::fromHardware(const asmcore::Hardware& hw, 
             cn->name = c->name;
             cn->type = c->type;
             cn->speed = c->speed;
-            cn->index = index ? index(c->name) : 0;
-            cn->link = acquireLink(*c, cn->index, &cn->noLink);
+            const adapters::AdapterPick pick = index ? index(c->name) : adapters::AdapterPick();
+            cn->index = pick.index;
+            cn->serial = pick.serial;
+            cn->link = acquireLink(*c, pick, "debug", &cn->noLink);
             r->conns_.push_back(std::move(cn));
         }
         Device x;
@@ -310,6 +336,16 @@ bool LiveRelay::usingVirtual(const std::string& name) const {
 bool LiveRelay::anyLive() const {
     for (auto& c : conns_) if (!c->useVirtual) return true;
     return false;
+}
+
+std::vector<std::string> LiveRelay::adapterRemoved(const adapters::AdapterId& id) {
+    std::vector<std::string> v;
+    for (auto& c : conns_) {
+        if (c->unplugged || !adapters::sameAdapter(c->adapter(), id)) continue;
+        c->unplugged = true;
+        v.push_back(c->name);
+    }
+    return v;
 }
 
 std::vector<std::string> LiveRelay::devicesOn(const std::string& name) const {
@@ -436,11 +472,11 @@ std::vector<ScanProbe> scanProbesOf(const asmcore::Hardware& hw) {
     return v;
 }
 
-std::string scanConnection(const asmcore::HwConnection& c, int index, const std::vector<ScanProbe>& probes, std::vector<ScanHit>& out,
-                           std::function<bool(int)> progress) {
+std::string scanConnection(const asmcore::HwConnection& c, const adapters::AdapterPick& pick, const std::vector<ScanProbe>& probes,
+                           std::vector<ScanHit>& out, std::function<bool(int)> progress) {
     out.clear();
     std::string noLink;
-    std::shared_ptr<I2cLink> l = acquireLink(c, index, &noLink);
+    std::shared_ptr<I2cLink> l = acquireLink(c, pick, "scan", &noLink);
     if (!l) return noLink.empty() ? adapters::LinkRegistry::notSupported(c.type) : noLink;
     std::string err;
     const bool wasOpen = l->isOpen();
@@ -481,9 +517,9 @@ std::string scanConnection(const asmcore::HwConnection& c, int index, const std:
     return std::string();
 }
 
-std::string testLinkRead(const asmcore::HwConnection& c, int index, int addr7, int reg, int len, std::vector<uint8_t>& out) {
+std::string testLinkRead(const asmcore::HwConnection& c, const adapters::AdapterPick& pick, int addr7, int reg, int len, std::vector<uint8_t>& out) {
     std::string noLink;
-    std::shared_ptr<I2cLink> l = acquireLink(c, index, &noLink);
+    std::shared_ptr<I2cLink> l = acquireLink(c, pick, "test", &noLink);
     if (!l) return noLink.empty() ? adapters::LinkRegistry::notSupported(c.type) : noLink;
     std::string err;
     const bool wasOpen = l->isOpen();

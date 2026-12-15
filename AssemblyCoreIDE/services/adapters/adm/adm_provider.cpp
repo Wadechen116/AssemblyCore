@@ -70,6 +70,7 @@ public:
                 a.id.serial = e.info->serial();
                 a.id.index = e.info->index();
                 a.label = title_ + " #" + std::to_string(a.id.index);
+                a.description = e.info->description();
                 a.reportsNack = nack_;
                 out.push_back(a);
             }
@@ -98,7 +99,9 @@ public:
             why = "no " + title + " " + (id.serial.empty() ? "#" + std::to_string(id.index) : id.serial) + " is plugged in";
             return nullptr;
         };
-        return std::unique_ptr<I2cLink>(new AdmLink(title_ + " #" + std::to_string(id.index), f_.family, khz, nack_, std::move(opener)));
+        // the label names the adapter the way the connection does: by serial number when it is bound to one
+        const std::string label = id.serial.empty() ? title_ + " #" + std::to_string(id.index) : title_ + " " + id.serial;
+        return std::unique_ptr<I2cLink>(new AdmLink(label, f_.family, khz, nack_, std::move(opener)));
     }
 
 private:

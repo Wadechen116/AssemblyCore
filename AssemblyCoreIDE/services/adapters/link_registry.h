@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "adapters/adapter_port.h"
+#include "adapters/hotplug_port.h"
 
 namespace acide {
 namespace adapters {
@@ -29,6 +30,8 @@ public:
 
     // A link of `type` to the adapter with this index on this PC; null + why when the type is not served.
     std::unique_ptr<I2cLink> makeLink(const std::string& type, int index, int khz, std::string* why = nullptr) const;
+    // A link to this adapter (by its serial number when the id has one, otherwise by index); null + why when the type is not served.
+    std::unique_ptr<I2cLink> makeLink(const AdapterId& id, int khz, std::string* why = nullptr) const;
 
     static std::string notSupported(const std::string& type);           // "connection type 'x' is not supported"
 
@@ -42,6 +45,10 @@ private:
 //     through the library too (selectCh341Driver switches it to WCH's SDK)
 //   otherwise: ch341 through WCH's SDK (it says itself when it cannot work here); the other types get a NullProvider that says why
 void registerBuiltInProviders(LinkRegistry& r);
+
+// Where the IDE learns that a USB device was plugged in or pulled out: the library's watcher (adm::HotplugWatcher) in a build with it,
+// otherwise a NullHotplug that says why (the adapter list is then refreshed by hand).
+std::shared_ptr<IHotplugSource> makeBuiltInHotplug();
 
 // Whether this build has the AutoDetectDevice library (ACIDE_WITH_ADM).
 bool builtWithAdapterLibrary();

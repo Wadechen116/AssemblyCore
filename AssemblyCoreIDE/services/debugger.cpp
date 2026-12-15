@@ -81,7 +81,7 @@ bool Debugger::start(std::string& why) {
             hooks = std::make_shared<DeviceHooks>();
             hooks->replays = replays;
         }
-        std::shared_ptr<LiveRelay> r = LiveRelay::fromHardware(hw, [this](const std::string& c) { return liveIndex(c); });
+        std::shared_ptr<LiveRelay> r = LiveRelay::fromHardware(hw, [this](const std::string& c) { return livePick(c); });
         if (r) {
             const auto failed = r->openAll();
             if (!failed.empty()) {
@@ -160,8 +160,29 @@ bool Debugger::environmentAndProfile(std::string& env, Profile& pf, std::string&
 int Debugger::liveIndex(const std::string& connection) const {
     return settings_ ? settings_->getInt(liveIndexKey(ws_.project().file, connection), 0) : 0;
 }
-void Debugger::setLiveIndex(const std::string& connection, int index) {
-    if (settings_) settings_->setInt(liveIndexKey(ws_.project().file, connection), index);
+void Debugger::setLiveIndex(const std::string& connection, int index) { setLivePick(connection, adapters::AdapterPick(index)); }
+
+adapters::AdapterPick Debugger::livePick(const std::string& connection) const {
+    if (!settings_) return adapters::AdapterPick();
+    return adapters::AdapterPick(liveIndex(connection), settings_->get(liveSerialKey(ws_.project().file, connection)));
+}
+void Debugger::setLivePick(const std::string& connection, const adapters::AdapterPick& pick) {
+    if (!settings_) return;
+    settings_->setInt(liveIndexKey(ws_.project().file, connection), pick.index);
+    const std::string k = liveSerialKey(ws_.project().file, connection);
+    if (pick.serial.empty()) settings_->remove(k);
+    else settings_->set(k, pick.serial);
+}
+
+void Debugger::setAdapterWatch(adapters::AdapterWatch* w) {
+    if (watch_ == w) return;
+    watchConns_.reset(new ConnectionBag());
+    watch_ = w;
+    if (!w) return;
+    watchConns_->add(w->removed, [this](const adapters::AdapterInfo& a) {
+        if (!relay_) return;
+        for (const std::string& c : relay_->adapterRemoved(a.id)) liveUnplugged.fire(c, a.label);
+    });
 }
 
 bool Debugger::recordLive() const { return !settings_ || settings_->getBool("live.record", true); }

@@ -3,7 +3,8 @@
 //
 //   .achw  [connection bench] type = ch341, speed = 400        which adapter, how fast       (the project)
 //          [datasource]       imu = live bench addr=0x68        which device goes over it      (the project)
-//   settings  live.index.<project>.<connection> = 0           which CH341 on this PC         (local, not in the project)
+//   settings  live.serial.<project>.<connection> = A1B2C3      which adapter on this PC: by its serial number when it has one,
+//             live.index.<project>.<connection> = 0             otherwise by index            (local, not in the project; 10.18)
 //
 // The IDE builds one LiveRelay per debug session. It opens the connections, registers the device kind "live" and names the relayed devices in
 // SimConfig::deviceKinds, so the environment file stays as it is (asmsim and the samples check never see a real sensor, R-7). A relayed device
@@ -23,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "adapters/adapter_types.h"
 #include "adapters/ch341_sdk_provider.h"
 #include "adapters/i2c_link.h"
 #include "asmcore/hardware.h"
@@ -57,8 +59,9 @@ private:
 using LinkMaker = std::function<std::shared_ptr<I2cLink>(const asmcore::HwConnection& c, int index)>;
 void setLinkMakerForTests(LinkMaker m);                // empty = the real drivers
 
-// The local setting that says which adapter a connection uses on this PC.
+// The local settings that say which adapter a connection uses on this PC: its serial number (when it has one) and its index.
 std::string liveIndexKey(const std::string& projectFile, const std::string& connection);
+std::string liveSerialKey(const std::string& projectFile, const std::string& connection);
 
 class LiveRelay : public std::enable_shared_from_this<LiveRelay> {
 public:
@@ -69,6 +72,9 @@ public:
         std::atomic<bool> useVirtual{false};           // the person chose the virtual module after a failure (this session only, F-3)
         std::string failure;                           // why it failed (shown in the log and on the card)
         std::string noLink;                            // why there is no link (type not served here: platform, vendor library)
+        std::string serial;                            // the adapter's serial number when the connection is bound to one (10.18)
+        std::atomic<bool> unplugged{false};            // its adapter was pulled out during this session (it is not taken back, 10.18)
+        adapters::AdapterId adapter() const { return adapters::AdapterPick(index, serial).idOf(type); }
     };
     struct Device {
         std::string device, connection;
@@ -77,9 +83,10 @@ public:
         std::string onMismatch;                        // [datasource] on_mismatch: stop (""), virtual, live
     };
 
-    // The devices the description relays and their connections; `index` gives each connection's adapter index (local setting). Null when
-    // the description relays nothing.
-    static std::shared_ptr<LiveRelay> fromHardware(const asmcore::Hardware& hw, std::function<int(const std::string& connection)> index);
+    // The devices the description relays and their connections; `index` gives each connection's adapter (local settings: serial number or
+    // index). Null when the description relays nothing. The links carry a lease "debug" (adapters/lease_book.h) while the relay lives.
+    static std::shared_ptr<LiveRelay> fromHardware(const asmcore::Hardware& hw,
+                                                   std::function<adapters::AdapterPick(const std::string& connection)> index);
 
     // Opens every connection that is not open yet; the ones that failed: connection -> why.
     std::vector<std::pair<std::string, std::string>> openAll();
@@ -89,6 +96,9 @@ public:
     bool usingVirtual(const std::string& connection) const;
     // True while some device still answers from a real sensor (a restart or rewind would read and write it again).
     bool anyLive() const;
+    // The adapter `id` was pulled out (adapters/adapter_watch.h): its connections are marked unplugged -- their cards say so, the next transfer
+    // fails as any USB failure does (10.6.1). Returns the connections newly marked. Plugging it back in does not take it back this session.
+    std::vector<std::string> adapterRemoved(const adapters::AdapterId& id);
 
     std::vector<std::string> devicesOn(const std::string& connection) const;
     std::string connectionOf(const std::string& device) const;
@@ -138,13 +148,13 @@ struct ScanHit {
 };
 // "" when the scan ran (hits in `out`, by address), otherwise why not (the adapter could not be opened, a USB error). `progress(addr)` is called
 // before each address; returning false stops the scan (what was found so far is kept).
-std::string scanConnection(const asmcore::HwConnection& c, int index, const std::vector<ScanProbe>& probes, std::vector<ScanHit>& out,
-                           std::function<bool(int addr)> progress = nullptr);
+std::string scanConnection(const asmcore::HwConnection& c, const adapters::AdapterPick& pick, const std::vector<ScanProbe>& probes,
+                           std::vector<ScanHit>& out, std::function<bool(int addr)> progress = nullptr);
 // The identities of the description's sensor definitions (those that have one).
 std::vector<ScanProbe> scanProbesOf(const asmcore::Hardware& hw);
 
 // A test read through a connection for the Hardware Designer's [Test connection]: open, read `len` bytes from register `reg` of `addr7`, close.
 // "" when it worked (bytes in `out`), otherwise why not.
-std::string testLinkRead(const asmcore::HwConnection& c, int index, int addr7, int reg, int len, std::vector<uint8_t>& out);
+std::string testLinkRead(const asmcore::HwConnection& c, const adapters::AdapterPick& pick, int addr7, int reg, int len, std::vector<uint8_t>& out);
 
 }  // namespace acide

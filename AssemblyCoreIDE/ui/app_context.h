@@ -30,6 +30,7 @@ struct AppContext {
     BuildService& build;
     Settings& settings;
     Debugger& debugger;                                // the simulator session is reached through it (debugger.session())
+    adapters::AdapterWatch* adapters = nullptr;        // the USB-I2C adapters plugged into this PC (null in tests that do not set one)
     std::shared_ptr<const asmcore::lang::Language> language;
 
     SnapshotPtr snapshot;                              // the newest finished build (may be null before the first one)

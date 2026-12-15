@@ -1130,7 +1130,24 @@ PC 本身沒有 I2C bus，所以 PC 和 sensor 之間一定要有一個 **I2C ma
 | 安全 | IDE 啟動時 `SetDllDirectoryW(L"")`：函式庫以檔名載入廠商 DLL，先把「目前資料夾」移出 DLL 搜尋路徑。 |
 | 發佈 | `dist\msvc2026` 附 10 個廠商 DLL；`tools/check_dist.py` 缺任何一個就報 MISSING。清單與來源見 `third_party/README.md`。 |
 | 測試 | services：交易對應表的每一種情況；`AdmLink` 對函式庫公開介面 `adm::IUsbI2cAdapter` 的替身做契約測試（位址、送出的位元組、NACK／斷線／其他錯誤、例外不外洩、開不起來的原因）；7 種類型都已登錄；CH341 驅動切換。 |
-| 未做 | 插拔偵測與轉接器清單（P3）、自動產生 Edge 裝置（P4）；CH341 以外的轉接器都沒有實機驗證過。 |
+| 未做 | 插拔偵測與轉接器清單（P3，已於 10.18 完成）、自動產生 Edge 裝置（P4）；CH341 以外的轉接器都沒有實機驗證過。 |
+
+### 10.18 已實作：插拔偵測、轉接器清單與使用權（Edge 自動偵測 P3，2026-12-15）
+
+使用者決定（2026-12-15）：(1b) 連線有序號就綁序號，沒有才用 index；(2a) 除錯中轉接器被拔除時，卡片立即顯示「已拔除」，下一筆交易照 10.6.1 處理；(3a) 重新插回不自動接回，下次除錯才用；(4a) 先確認 AutoDetectDevice 0.3.1 已包含 CH341 列舉修正（`bff92f4`「CH341/CH347 enumerators no longer close the handle of the adapter in use」是 0.3.1 `7e13e0c` 的祖先，已確認），所以照常列舉 CH341。
+
+| 項目 | 做法 |
+|---|---|
+| 插拔監看 | `services/adapters/adm/adm_hotplug.*`：函式庫的 `adm::HotplugWatcher` 包成 `IHotplugSource`（不開啟裝置、合併連續事件、等 250 ms 讓驅動就緒，都是函式庫做的）。沒有函式庫的建置（Linux、Debug）是 `NullHotplug`，說明需要 Windows 版。 |
+| 轉接器清單 | `services/adapters/adapter_watch.*`（純 C++）：收到插拔通知就在通知的執行緒對每種類型 `list()`，結果經 dispatcher 回到 UI 執行緒，與上一份比較：`arrived`、`removed`、`changed`。第一次列出不算「插入」。列不出來的類型（沒有 vendor DLL、平台不支援、CH341 走 SDK）列在 `problems()`。 |
+| 狀態 | 可用（插著、沒人用）、使用中（除錯、測試連線或掃描持有）、使用中被拔除（有人持有但已不在清單）。沒插也沒人持有的不列出。列不出來的類型，持有中的轉接器不判定為被拔除（不知道在不在）。 |
+| 使用權 | `services/adapters/lease_book.*`：`live_relay.cpp` 發出的每條連線都附一個 lease（`debug`／`test`／`scan`），持有者放開連線時自動歸還。同一台可多個持有者共用一條連線（連線本身一次一筆交易）。不拒絕任何人：重複開啟由函式庫拒絕，列舉不碰使用中的 index（0.3.1）。`live.ch341_driver = sdk` 時連線由 WCH SDK 開啟、函式庫不知道，但 SDK provider 不列舉，所以清單不會碰它。 |
+| 綁定轉接器 | 本機設定 `live.serial.<專案檔>.<連線>`（有序號時）與 `live.index.<專案檔>.<連線>`。綁序號的連線在任何插孔、任何順序都找同一台；那台沒插時開啟失敗：「no CH347 SNX is plugged in」，不會改接別台。連線標籤也用序號（`CH347 SNX`）。 |
+| 除錯中被拔除 | `Debugger` 收到 `removed` → `LiveRelay::adapterRemoved()` 標記該連線（只標一次）→ 卡片紅色「CH347 #0（已拔除）」，輸出面板寫一行；下一筆交易失敗時照 10.6.1 詢問（改用虛擬模組或停止）。插回時輸出面板寫「下次除錯才用」，這次不接回。 |
+| 畫面 | 狀態列「USB-I2C：2」（有被拔除的：「USB-I2C：1，1 已拔除」），提示列出每台與狀態；按一下重新列出。硬體設計器連線表：第 2 欄「轉接器（本機）」選單（偵測到的這個類型的轉接器與狀態、綁定但沒插的序號、`#n（依 index）`），新增第 5 欄「狀態」；速度選單改為該類型的速度。輸出面板：`[adapters] … 插上`／`… 拔除`。 |
+| 設定 | `live.hotplug`（預設開）：關掉時只在按狀態列時重新列出。 |
+| 測試 | services：序號比對、lease book、清單（插入、拔除、使用中被拔除再插回、列不出來的類型、停止、清單銷毀後才到的通知、沒有插拔監看）、連線帶 lease、`adapterRemoved`、本機設定；UI：狀態列、設計器選單與狀態欄、類型改變、拔除與使用中被拔除。 |
+| 未做／之後的版本 | 自動產生 Edge 裝置（P4）。**Linux 版需要驅動（.ko）的 USB-I2C 模組**：使用者決定（2026-12-15）等模組廠商提供官方 Linux 驅動並整合進 Linux 版 IDE 後再出新版；目前 Linux 版可手動重新列出，插拔監看說明需要 Windows 版。CH341 以外的轉接器、實際插拔都沒有接硬體實測。 |
 
 ## 11. 參考
 

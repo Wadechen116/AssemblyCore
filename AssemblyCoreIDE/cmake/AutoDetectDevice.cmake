@@ -62,7 +62,8 @@ set(ACIDE_ADM_DLLS CH341DLLA64.DLL CH347DLLA64.DLL ftd2xx.dll FTD2XX64.dll libmp
     mcp2221_dll_um_x64.dll LibFT260.dll)
 if(ACIDE_ADM_USABLE)
   message(STATUS "AutoDetectDevice 0.3.1: used (${_adm_checked} files match MANIFEST.txt)")
-  target_sources(acide_services PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../services/adapters/adm/adm_provider.cpp)
+  target_sources(acide_services PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../services/adapters/adm/adm_provider.cpp
+                                        ${CMAKE_CURRENT_LIST_DIR}/../services/adapters/adm/adm_hotplug.cpp)
   target_compile_definitions(acide_services PUBLIC ACIDE_WITH_ADM)
   target_link_libraries(acide_services PUBLIC "${_adm_lib}" "${_adm_cy}" cfgmgr32 setupapi)
 else()

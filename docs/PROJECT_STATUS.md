@@ -389,6 +389,14 @@ M1–M6（畫布、拖放、欄位編輯、工具箱、專案整合、效能與�
 * 測試：services 新增 16 項（加入、移除、排序、改名、找 `.include`、檔案系統改名）；UI 測試 `theProjectTreeEditsTheProject`。新增 50 段繁中翻譯。
 * 尚未確認：實際用滑鼠拖曳（測試直接呼叫拖放的處理函式，Qt 的拖放事件在 offscreen 測試送不到）。
 
+### 2.45 Edge 自動偵測 P3：插拔偵測、轉接器清單與使用權（2026-12-15）
+
+* 使用者決定：(1b) 有序號綁序號；(2a) 除錯中被拔除→卡片「已拔除」、下一筆交易照 10.6.1；(3a) 插回不自動接回；(4a) 已確認 AutoDetectDevice 0.3.1 含 CH341 列舉修正（`bff92f4` 是 `7e13e0c` 的祖先）。
+* `services/adapters/`：`adm/adm_hotplug`（函式庫的 `HotplugWatcher`）、`adapter_watch`（清單、`arrived`／`removed`／`changed`、狀態可用／使用中／使用中被拔除）、`lease_book`（連線附 lease：`debug`／`test`／`scan`）。`live_relay` 連線池改以轉接器 id（序號或 index）為鍵並附 lease；`LiveRelay::adapterRemoved()`；`Debugger::livePick`／`setLivePick`／`setAdapterWatch`／`liveUnplugged`。
+* 畫面：狀態列「USB-I2C：n」（按一下重新列出）；硬體設計器第 2 欄「轉接器（本機）」選單、第 5 欄「狀態」、速度依類型；ISA Top 卡片紅色「（已拔除）」；輸出面板 `[adapters]`／`[live]` 訊息。設定 `live.hotplug`、本機設定 `live.serial.*`。
+* Linux 版需要 .ko 驅動的 USB-I2C 模組：延後到廠商提供官方驅動並整合後的新版（使用者決定 2026-12-15）。
+* 細節：`docs/EDGE_SENSORS.md` 10.18。
+
 ### 2.44 Edge 自動偵測 P2：經 AutoDetectDevice 的 7 種轉接器（2026-12-14）
 
 * 使用者決定：方法 1（AutoDetectDevice 0.3.1 發佈包原樣使用、不修改）；只設指標的寫入回報不支援；CH341 預設走函式庫、設定可切回 SDK；廠商 DLL 隨 dist 發佈。函式庫是私有、專有授權，本 repo 公開，所以**不放進 repo**（`.gitignore` 排除 `third_party/AutoDetectDevice-*/`），以 `ACIDE_ADM_ROOT` 指向本機發佈包（`third_party/README.md`）。

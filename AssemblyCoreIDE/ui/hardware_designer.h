@@ -96,6 +96,10 @@ private:
     QWidget* buildEnv();
     QWidget* buildSources();
     void loadSources();
+    // The adapter choice (column 2) and the state (column 5) of every connection, from the IDE's adapter list (docs/EDGE_SENSORS.md 10.18)
+    void refreshAdapterCells();
+    QString adapterRef(const asmcore::HwConnection& c) const;  // "CH347 #0" / "CH347 A1B2C3": the adapter the connection uses on this PC
+    std::unique_ptr<ConnectionBag> watchConns_;
     void loadSourceDevices();
     QWidget* buildRaw();
     QWidget* buildGroup();

@@ -38,6 +38,7 @@ IDE_PLAN A7（v31 易用性項目 U8）。所有使用者設定集中在一個�
 | `simulator.timeline` | 在模擬器分頁的架構圖下方顯示執行控制、週期滑桿與 sequencer | `1` | `1` / `0` | 隱藏時架構圖占滿整頁；與架構圖上的「Time line」按鈕是同一個開關 |
 | `autodebug.auto` | 每次建置成功後自動執行 Auto debug（只看不改） | `0` | `1` / `0` | 可及早發現執行期錯誤，但每次建置多花時間 |
 | `autodebug.cycles` | Auto debug 執行程式的週期數 | `200000` cycles | 1000 .. 200000000 | 程式要跑很久才到關鍵處時調高 |
+| `live.hotplug` | 監看 USB-I2C 轉接器插拔 | 開 | 開／關 | 轉接器清單（狀態列、硬體設計器）隨插拔更新；關掉時只在按狀態列的轉接器數量時重新列出。需要有 AutoDetectDevice 的 Windows 版（`docs/EDGE_SENSORS.md` 10.18） |
 | `live.ch341_driver` | CH341 驅動 | `library` | `library`（AutoDetectDevice 函式庫）／`sdk`（WCH 的 CH341DLLA64.DLL） | 真實 I2C 裝置經 CH341 時用哪一套程式；之後開啟的連線生效。只有 Windows 版有函式庫，其他情況一律用 SDK（`docs/EDGE_SENSORS.md` 10.17） |
 
 ## 目前專案（寫入 .acproj）

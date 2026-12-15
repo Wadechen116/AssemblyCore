@@ -264,7 +264,7 @@ protected:
         for (size_t i = 0; i < v_.cards_.size(); i++) {
             const IsaTopView::Card& c = v_.cards_[i];
             // virtual (simulated): blue; a real sensor: green; virtual after its connection failed: amber
-            const QColor fill(c.source == 1 ? "#2e6e4a" : c.source == 2 ? "#7a5c1c" : c.source == 3 ? "#57407e" : "#2f5d8a");
+            const QColor fill(c.source == 1 ? "#2e6e4a" : c.source == 2 ? "#7a5c1c" : c.source == 3 ? "#57407e" : c.source == 4 ? "#7a2e2e" : "#2f5d8a");
             const QRectF r(S.cardX((int)i), S.cardY((int)i), S.w, S.h);
             p.setPen(QPen(fill.darker(150), 1));
             p.setBrush(fill);
@@ -281,7 +281,7 @@ protected:
             const QString badge = QString::fromUtf8(c.badge.c_str());
             const int bw = std::min((int)(r.width() / 2), QFontMetrics(sf).horizontalAdvance(badge) + 10);
             const QRectF tag(r.right() - bw - 6, r.y() + 4, bw, 16);
-            p.setBrush(QColor(c.source == 1 ? "#5fd38a" : c.source == 2 ? "#ffc44d" : c.source == 3 ? "#b98cff" : "#4fa3ff"));
+            p.setBrush(QColor(c.source == 1 ? "#5fd38a" : c.source == 2 ? "#ffc44d" : c.source == 3 ? "#b98cff" : c.source == 4 ? "#ff6b6b" : "#4fa3ff"));
             p.drawRoundedRect(tag, 4, 4);
             p.setFont(sf);
             p.setPen(QColor(10, 20, 40));
@@ -1020,7 +1020,12 @@ void IsaTopView::refreshCards(const SimView* view) {
         if (live && (d.kind == "live" || d.kind == "replay")) {
             const bool virt = d.source.compare(0, 7, "virtual") == 0;
             c.source = virt ? 2 : d.kind == "replay" ? 3 : 1;
-            if (!virt) c.badge = d.source;
+            const std::string unplugged = " (unplugged)";
+            if (!virt && d.source.size() > unplugged.size() && d.source.compare(d.source.size() - unplugged.size(), unplugged.size(), unplugged) == 0) {
+                c.source = 4;                                                     // its adapter was pulled out (docs/EDGE_SENSORS.md 10.18)
+                c.badge = QCoreApplication::translate("IsaTopView", "%1 (pulled out)")
+                              .arg(QString::fromStdString(d.source.substr(0, d.source.size() - unplugged.size()))).toStdString();
+            } else if (!virt) c.badge = d.source;
             else if (d.source.find(" failed)") != std::string::npos)
                 c.badge = QCoreApplication::translate("IsaTopView", "virtual (%1 failed)").arg(QString::fromStdString(d.source.substr(d.source.find('(') + 1, d.source.find(" failed") - d.source.find('(') - 1))).toStdString();
             else c.badge = QCoreApplication::translate("IsaTopView", "virtual (left the recording)").toStdString();
@@ -1046,12 +1051,12 @@ void IsaTopView::refreshCards(const SimView* view) {
         }
         c.tip = d.name + " @ " + hexOf((uint32_t)d.addr, 2) + "  [" + c.sensor + "]  " + c.badge + "\n" +
                 (c.source == 3 ? QCoreApplication::translate("IsaTopView", "Recording: the values are the bytes recorded up to this point, decoded:").toStdString()
-                 : c.source == 1 ? QCoreApplication::translate("IsaTopView", "Real sensor: the values are the bytes it gave last, decoded:").toStdString()
+                 : c.source == 1 || c.source == 4 ? QCoreApplication::translate("IsaTopView", "Real sensor: the values are the bytes it gave last, decoded:").toStdString()
                                : QCoreApplication::translate("IsaTopView", "What a read in this cycle would give (before it becomes register bytes):").toStdString());
         for (const asmcore::sim::DeviceFieldValue& f : d.fields) {
             std::string v = !live ? "- " + f.unit
                             : f.valid ? numberText(f.value) + (f.unit.empty() ? std::string() : " " + f.unit)
-                            : c.source == 1 || c.source == 3 ? QCoreApplication::translate("IsaTopView", "- (not read yet)").toStdString()
+                            : c.source == 1 || c.source == 3 || c.source == 4 ? QCoreApplication::translate("IsaTopView", "- (not read yet)").toStdString()
                                             : QCoreApplication::translate("IsaTopView", "- (not measured yet)").toStdString();
             while (!v.empty() && v.back() == ' ') v.pop_back();
             c.fields.push_back({f.name, v});
