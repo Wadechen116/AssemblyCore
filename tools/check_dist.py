@@ -10,8 +10,9 @@ decides where it comes from:
                       Redistributable does not have them, even when this PC does (System32 is not looked at for these)
   Windows             api-ms-win-* / ext-ms-* (part of Windows 10 and later) and the DLLs in the Windows system folder
   missing             none of the above
-DLLs loaded at run time (LoadLibrary) are not in the import tables; the ones the programs use are listed in RUNTIME_LOADED and reported
-as a NOTE when the folder does not carry them (CH341DLLA64.DLL comes with the WCH driver).
+DLLs loaded at run time (LoadLibrary) are not in the import tables; the ones the programs use are listed in RUNTIME_LOADED and must be in
+the folder too: the USB-I2C vendor DLLs the AutoDetectDevice library loads (third_party/AutoDetectDevice-0.3.1/bin/Release/x64; the
+build copies them next to the IDE). Their own imports are checked like any other DLL of the folder.
 --fix copies the missing VC++ runtime DLLs from the Visual Studio redist folder (Microsoft.VC14x.CRT, the newest one installed, or
 --redist DIR) into DIST, then checks again. Nothing is downloaded or installed.
 Exit code: 0 = nothing missing, 1 = something is missing, 2 = bad arguments / DIST not found.
@@ -26,9 +27,17 @@ import sys
 
 CRT_PREFIXES = ("msvcp140", "vcruntime140", "concrt140", "vccorlib140")
 # DLLs the programs load at run time (LoadLibrary: not in the import tables), which the folder deliberately does not carry.
+_ADM = "USB-I2C adapters through the AutoDetectDevice library (AssemblyCoreIDE/services/adapters/adm): "
 RUNTIME_LOADED = [
-    ("CH341DLLA64.DLL", "live relay through a CH341 (AssemblyCoreIDE/services/adapters/ch341_sdk_provider.cpp): comes with the WCH CH341 driver (CH341PAR); "
-                        "without it the IDE says so when a CH341 connection is used, everything else works"),
+    ("CH341DLLA64.DLL", _ADM + "CH341 (WCH)"),
+    ("CH347DLLA64.DLL", _ADM + "CH347 (WCH)"),
+    ("libmpsse.dll", _ADM + "FT2232H/FT4232H (FTDI MPSSE)"),
+    ("ftd2xx.dll", _ADM + "FTDI D2XX, under libmpsse.dll and LibFT4222-64.dll"),
+    ("LibFT4222-64.dll", _ADM + "FT4222 (FTDI)"),
+    ("LibFT260.dll", _ADM + "FT260 (FTDI)"),
+    ("SLABHIDtoSMBus.dll", _ADM + "CP2112 (Silicon Labs)"),
+    ("SLABHIDDevice.dll", _ADM + "CP2112 (Silicon Labs), under SLABHIDtoSMBus.dll"),
+    ("mcp2221_dll_um_x64.dll", _ADM + "MCP2221 (Microchip)"),
 ]
 
 
@@ -201,9 +210,11 @@ def main():
     for n in r["missing"]:
         bad += 1
         print("MISSING  %s -- needed by %s" % (n, ", ".join(sorted(needs[n])[:3])))
+    here = set(f.lower() for f in os.listdir(dist))
     for n, why in RUNTIME_LOADED:
-        if n.lower() not in set(f.lower() for f in os.listdir(dist)):
-            print("NOTE     %s is not in the folder (loaded at run time, not shipped): %s" % (n, why))
+        if n.lower() not in here:
+            bad += 1
+            print("MISSING  %s (loaded at run time) -- %s" % (n, why))
     if bad:
         print("FAIL     %d DLL(s) missing" % bad)
         return 1

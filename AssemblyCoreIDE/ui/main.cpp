@@ -8,9 +8,22 @@
 #include "settings_catalog.h"
 #include "text_util.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 using namespace acide;
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    // The USB-I2C vendor DLLs are loaded by bare name (LoadLibraryW("CH341DLLA64.DLL") in the AutoDetectDevice library, which is used as
+    // released and not changed): take the current folder out of the DLL search so a file planted there is never loaded in their place.
+    // They come from the IDE's own folder (shipped next to it) or the system's.
+    ::SetDllDirectoryW(L"");
+#endif
     QApplication app(argc, argv);
     QApplication::setApplicationName("AssemblyCoreIDE");
     QApplication::setOrganizationName("AssemblyCore");

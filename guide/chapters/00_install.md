@@ -46,7 +46,7 @@ IDE 與命令列工具是用 Visual Studio 2026（MSVC）編譯的，執行時�
 注意事項：
 
 - 這 5 個檔案必須和 exe 放在同一個資料夾，不可刪除或搬走。
-- 只有在使用 CH341 USB 轉接器接真實感測器時，才需要 `CH341DLLA64.DLL`；它隨沁恆（WCH）的驅動程式安裝，發佈資料夾**不附**。沒有接 CH341 的使用者不必理會。
+- 發佈資料夾另外附上 10 個 USB 轉 I2C 轉接器的廠商 DLL（`CH341DLLA64.DLL`、`CH347DLLA64.DLL`、`ftd2xx.dll`、`FTD2XX64.dll`、`libmpsse.dll`、`LibFT4222-64.dll`、`LibFT260.dll`、`SLABHIDtoSMBus.dll`、`SLABHIDDevice.dll`、`mcp2221_dll_um_x64.dll`），只有接真實感測器（第 6 章）時才會用到；同樣要和 exe 放在同一個資料夾。轉接器本身的 USB 驅動仍要另外安裝（第 6 章 C-3）。
 - （未確認）在完全沒有安裝過 Visual Studio 或 VC++ 可轉散發套件的電腦上實際開啟，開發團隊尚未測試過。如果雙擊後跳出「找不到 MSVCP140.dll」之類的訊息，請確認上面 5 個檔案確實在 exe 旁邊。
 
 ### 0.1.4 確認命令列工具可用（可選）

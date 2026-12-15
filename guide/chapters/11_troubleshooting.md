@@ -480,7 +480,7 @@ MISMATCH: 139 byte(s) compared, 1 differ, 1 instruction(s) differ
 ### CH341 連線失敗
 
 - **症狀**：F5 後跳出「連線失敗」對話框，列出「連線 名稱（類型）：原因」與「受影響的裝置：…」，問「要讓這些裝置改用虛擬 I2C 模組繼續模擬嗎？」，按鈕「改用虛擬 I2C 模組」／「停止模擬」。
-- **原因**：沒接 CH341、驅動沒裝，或 `CH341DLLA64.DLL` 不在（IDE **不附**這個 DLL，它隨沁恆 CH341 驅動安裝）。
+- **原因**：沒接 CH341、驅動沒裝，或發佈資料夾裡的 `CH341DLLA64.DLL` 被刪掉（第 0 章 0.1.3）。
 - **解法**：安裝驅動並接上轉接器；或選「改用虛擬 I2C 模組」繼續（卡片變琥珀色，標籤「虛擬（CH341 #0 失敗）」）。已經寫到真實 sensor 的設定不會帶過去。（本手冊撰寫時沒有接硬體實測（未確認）。）
 
 ### Windows：缺少 DLL、程式打不開
@@ -494,14 +494,13 @@ MISMATCH: 139 byte(s) compared, 1 differ, 1 instruction(s) differ
 <!-- check: run repo excerpt rc=0 -->
 ```
 $ python3 tools/check_dist.py
-/mnt/d/swork/AssemblyCore/dist/msvc2026: 25 program(s) and DLL(s) read, 55 DLL name(s) imported
-  in the folder: 9
-  Windows:       46
-...
+/mnt/d/swork/AssemblyCore/dist/msvc2026: 35 program(s) and DLL(s) read, 60 DLL name(s) imported
+  in the folder: 11
+  Windows:       49
 OK       every DLL is in the folder or part of Windows
 ```
 
-（省略的一行說 `CH341DLLA64.DLL` 不在資料夾裡：它隨沁恆 CH341 驅動安裝，只有接 CH341 時才需要，見第 6 章。）有缺的時候，`python3 tools/check_dist.py --fix` 會從本機 Visual Studio 的 redist 資料夾補上（本手冊撰寫時沒有缺，未實際執行 `--fix`）。
+它也檢查 10 個轉接器廠商 DLL（第 0 章 0.1.3）都在，少一個就列為 MISSING。有缺 VC++ 執行階段的時候，`python3 tools/check_dist.py --fix` 會從本機 Visual Studio 的 redist 資料夾補上（本手冊撰寫時沒有缺，未實際執行 `--fix`）。
 
 ### 開發用：Windows 上自動化測試（offscreen）的畫面文字都是方框
 

@@ -1,4 +1,5 @@
 #include "debugger.h"
+#include "adapters/link_registry.h"
 
 #include <algorithm>
 #include <ctime>
@@ -20,6 +21,12 @@ Debugger::Debugger(SimSession& s, Workspace& w, Settings* settings, std::functio
         ws_.setBuildParams(effectiveParams());                                         // ... and the builds: the WCET counts with the same cycle model
     });
     conns_.add(ws_.projectChanged, [this] { params_.syncWithProject(); });             // the project's .simparams file is the values of the parameters
+    if (settings_) {                                                                    // which code reaches a CH341 (adapters/link_registry.h)
+        adapters::selectCh341Driver(adapters::LinkRegistry::instance(), settingValue(*settings_, "live.ch341_driver"));
+        conns_.add(settings_->changed, [this](const std::string& key) {
+            if (key == "live.ch341_driver") adapters::selectCh341Driver(adapters::LinkRegistry::instance(), settingValue(*settings_, key));
+        });
+    }
     if (settings_) {                                                                    // the user's default fetch model
         const std::string f = settingValue(*settings_, "sim.fetch_default");
         if (f == "frontend") { fetchDefault_ = f; ws_.setBuildParams(effectiveParams()); }

@@ -88,8 +88,8 @@ struct HwEqu {
 // The adapter index (which CH341 on this PC) is a local setting of the IDE, not part of the file.
 struct HwConnection {                                // [connection NAME]: one adapter between the PC and a real I2C bus
     std::string name;
-    std::string type = "ch341";                      // one of hwConnectionTypes() (ch341 for now)
-    int speed = 100;                                 // I2C clock in kHz: ch341 20 / 100 / 400 / 750
+    std::string type = "ch341";                      // one of hwConnectionTypes(): ch341 ch347 ftdi ft4222 cp2112 mcp2221 ft260
+    int speed = 100;                                 // I2C clock in kHz, one of the type's speeds (ch341 20 / 100 / 400 / 750)
     std::string description;
 };
 // The connection types a description may name, with what the checks and the designer need to know about each (docs/HARDWARE.md, "Device

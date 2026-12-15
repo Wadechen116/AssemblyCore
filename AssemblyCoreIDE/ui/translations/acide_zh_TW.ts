@@ -3660,6 +3660,22 @@ The decoder made of the bytes: %4</source>
         <source>cycles</source>
         <translation>週期</translation>
     </message>
+    <message>
+        <source>AutoDetectDevice library</source>
+        <translation>AutoDetectDevice 函式庫</translation>
+    </message>
+    <message>
+        <source>WCH SDK (CH341DLLA64.DLL)</source>
+        <translation>WCH SDK（CH341DLLA64.DLL）</translation>
+    </message>
+    <message>
+        <source>CH341 driver</source>
+        <translation>CH341 驅動</translation>
+    </message>
+    <message>
+        <source>Which code talks to a CH341 for the real I2C devices: the AutoDetectDevice library (like the other USB-I2C adapters) or WCH&apos;s own SDK directly (the driver of earlier versions). Connections opened after the change use it. Only the Windows build has the library; elsewhere the SDK is used.</source>
+        <translation>真實 I2C 裝置經 CH341 時用哪一套程式：AutoDetectDevice 函式庫（和其他 USB-I2C 轉接器相同），或直接用 WCH 自己的 SDK（舊版用的驅動）。變更後新開啟的連線才使用。只有 Windows 版有函式庫，其他情況一律用 SDK。</translation>
+    </message>
 </context>
 <context>
     <name>SettingsDialog</name>
@@ -6033,10 +6049,6 @@ fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</trans
         <translation>真實 bus 上的位址</translation>
     </message>
     <message>
-        <source>Which CH341 on this PC (0 = the first one plugged in). Kept in the IDE settings, not in the project.</source>
-        <translation>這台電腦上的第幾個 CH341（0 = 第一個插上的）。存在 IDE 設定，不在專案裡。</translation>
-    </message>
-    <message>
         <source>%1 at %2, kind %3</source>
         <translation>%1，位址 %2，種類 %3</translation>
     </message>
@@ -6201,6 +6213,10 @@ fault nack_every／stuck／jump；seed、autoinc、default、extra_cycles</trans
         <translation>
             <numerusform>連線 %1（%2 #%3）：%n 個位址有回應</numerusform>
         </translation>
+    </message>
+    <message>
+        <source>Which adapter of this type on this PC (0 = the first one plugged in). Kept in the IDE settings, not in the project.</source>
+        <translation>這台電腦上的第幾個此類轉接器（0 = 第一個插上的）。記在 IDE 設定，不寫進專案。</translation>
     </message>
 </context>
 <context>

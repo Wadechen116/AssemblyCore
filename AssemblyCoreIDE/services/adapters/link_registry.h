@@ -38,7 +38,18 @@ private:
 };
 
 // The built-in providers: what instance() starts with. A function of its own so a test can build a registry like the IDE's.
+//   built with ACIDE_WITH_ADM (Windows + third_party/AutoDetectDevice-0.3.1): every type of the core's table through the library, CH341
+//     through the library too (selectCh341Driver switches it to WCH's SDK)
+//   otherwise: ch341 through WCH's SDK (it says itself when it cannot work here); the other types get a NullProvider that says why
 void registerBuiltInProviders(LinkRegistry& r);
+
+// Whether this build has the AutoDetectDevice library (ACIDE_WITH_ADM).
+bool builtWithAdapterLibrary();
+// Which code reaches a CH341 (setting live.ch341_driver): "library" (AutoDetectDevice; only in a build with it) or "sdk" (WCH's
+// CH341DLLA64.DLL directly). Links opened from then on use it. Any value but "sdk" means the library (the default); a build without the
+// library always uses the SDK.
+// Returns the driver now in use.
+std::string selectCh341Driver(LinkRegistry& r, const std::string& driver);
 
 }  // namespace adapters
 }  // namespace acide

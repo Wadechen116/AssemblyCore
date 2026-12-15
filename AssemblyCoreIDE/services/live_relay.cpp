@@ -29,12 +29,19 @@ std::mutex g_poolMutex;
 std::map<std::string, std::weak_ptr<I2cLink>> g_pool;
 LinkMaker g_maker;
 
-std::shared_ptr<I2cLink> acquireLink(const asmcore::HwConnection& c, int index) {
+// The link of a connection: null + why when its type is not served here (unknown, other platform, vendor library missing).
+std::shared_ptr<I2cLink> acquireLink(const asmcore::HwConnection& c, int index, std::string* why = nullptr) {
     std::lock_guard<std::mutex> g(g_poolMutex);
-    if (g_maker) return g_maker(c, index);
+    if (g_maker) {
+        std::shared_ptr<I2cLink> l = g_maker(c, index);
+        if (!l && why) *why = adapters::LinkRegistry::notSupported(c.type);
+        return l;
+    }
     const std::string key = c.type + "#" + std::to_string(index);
     if (auto l = g_pool[key].lock()) { l->setSpeed(c.speed); return l; }
-    std::shared_ptr<I2cLink> l(adapters::LinkRegistry::instance().makeLink(c.type, index, c.speed).release());   // null: a type nobody serves
+    std::string w;
+    std::shared_ptr<I2cLink> l(adapters::LinkRegistry::instance().makeLink(c.type, index, c.speed, &w).release());   // null: not served here
+    if (!l && why) *why = w;
     if (l) g_pool[key] = l;
     return l;
 }
@@ -255,7 +262,7 @@ std::shared_ptr<LiveRelay> LiveRelay::fromHardware(const asmcore::Hardware& hw, 
             cn->type = c->type;
             cn->speed = c->speed;
             cn->index = index ? index(c->name) : 0;
-            cn->link = acquireLink(*c, cn->index);
+            cn->link = acquireLink(*c, cn->index, &cn->noLink);
             r->conns_.push_back(std::move(cn));
         }
         Device x;
@@ -275,7 +282,7 @@ std::vector<std::pair<std::string, std::string>> LiveRelay::openAll() {
     for (auto& c : conns_) {
         if (c->useVirtual) continue;
         std::string err;
-        if (!c->link) err = "connection type '" + c->type + "' is not supported";
+        if (!c->link) err = c->noLink.empty() ? adapters::LinkRegistry::notSupported(c->type) : c->noLink;
         else if (!c->link->isOpen() && !c->link->open(err)) {}
         else { c->link->setSpeed(c->speed); continue; }
         c->failure = err;
@@ -432,8 +439,9 @@ std::vector<ScanProbe> scanProbesOf(const asmcore::Hardware& hw) {
 std::string scanConnection(const asmcore::HwConnection& c, int index, const std::vector<ScanProbe>& probes, std::vector<ScanHit>& out,
                            std::function<bool(int)> progress) {
     out.clear();
-    std::shared_ptr<I2cLink> l = acquireLink(c, index);
-    if (!l) return "connection type '" + c.type + "' is not supported";
+    std::string noLink;
+    std::shared_ptr<I2cLink> l = acquireLink(c, index, &noLink);
+    if (!l) return noLink.empty() ? adapters::LinkRegistry::notSupported(c.type) : noLink;
     std::string err;
     const bool wasOpen = l->isOpen();
     if (!wasOpen && !l->open(err)) return err;
@@ -474,8 +482,9 @@ std::string scanConnection(const asmcore::HwConnection& c, int index, const std:
 }
 
 std::string testLinkRead(const asmcore::HwConnection& c, int index, int addr7, int reg, int len, std::vector<uint8_t>& out) {
-    std::shared_ptr<I2cLink> l = acquireLink(c, index);
-    if (!l) return "connection type '" + c.type + "' is not supported";
+    std::string noLink;
+    std::shared_ptr<I2cLink> l = acquireLink(c, index, &noLink);
+    if (!l) return noLink.empty() ? adapters::LinkRegistry::notSupported(c.type) : noLink;
     std::string err;
     const bool wasOpen = l->isOpen();
     if (!wasOpen && !l->open(err)) return err;

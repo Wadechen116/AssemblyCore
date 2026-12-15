@@ -944,8 +944,16 @@ std::vector<HwProblem> validateHardware(const Hardware& hw) {
 
 const std::vector<HwConnectionType>& hwConnectionTypes() {
     // CH341: CH341SetStream selects 20 / 100 / 400 / 750 kHz; it cannot see a NACK (R-13); the WCH driver numbers up to 4 of them.
+    // The others are reached through the AutoDetectDevice library (Windows; AssemblyCoreIDE/services/adapters/adm): the speeds are the
+    // ones its adapters set exactly (CH347: modes 100 / 400 only; CP2112, MCP2221: up to 400; the FTDI parts and FT260 also 1000).
     static const std::vector<HwConnectionType> types = {
         {"ch341", "CH341", {20, 100, 400, 750}, false, 3},
+        {"ch347", "CH347", {100, 400}, true, 7},
+        {"ftdi", "FT2232H/FT4232H", {100, 400, 1000}, true, 7},
+        {"ft4222", "FT4222", {100, 400, 1000}, true, 7},
+        {"cp2112", "CP2112", {100, 400}, true, 7},
+        {"mcp2221", "MCP2221", {100, 400}, true, 7},
+        {"ft260", "FT260", {100, 400, 1000}, true, 7},
     };
     return types;
 }

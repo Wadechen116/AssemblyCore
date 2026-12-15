@@ -68,6 +68,7 @@ public:
         std::shared_ptr<I2cLink> link;
         std::atomic<bool> useVirtual{false};           // the person chose the virtual module after a failure (this session only, F-3)
         std::string failure;                           // why it failed (shown in the log and on the card)
+        std::string noLink;                            // why there is no link (type not served here: platform, vendor library)
     };
     struct Device {
         std::string device, connection;

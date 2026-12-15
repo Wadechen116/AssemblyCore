@@ -9,6 +9,7 @@ target_link_libraries(acide_services PUBLIC asmcore)
 target_compile_features(acide_services PUBLIC cxx_std_17)
 find_package(Threads REQUIRED)
 target_link_libraries(acide_services PUBLIC Threads::Threads)
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/AutoDetectDevice.cmake)     # USB-I2C adapters through AutoDetectDevice (Windows)
 
 add_executable(acide_services_tests tests/services_tests.cpp)
 target_link_libraries(acide_services_tests PRIVATE acide_services)
@@ -18,6 +19,7 @@ target_compile_definitions(acide_blocks_tests PRIVATE ACIDE_SAMPLE_DIR="${CMAKE_
 add_test(NAME acide_blocks_tests COMMAND acide_blocks_tests)
 target_compile_definitions(acide_services_tests PRIVATE ACIDE_SAMPLE_DIR="${CMAKE_CURRENT_LIST_DIR}/../sample")
 add_test(NAME acide_services_tests COMMAND acide_services_tests)
+acide_copy_adm_dlls(acide_services_tests)
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_FOUND)

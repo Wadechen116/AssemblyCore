@@ -1114,6 +1114,24 @@ PC 本身沒有 I2C bus，所以 PC 和 sensor 之間一定要有一個 **I2C ma
 
 其他未做的 W-9 項目：W-9e 自動偵測與掃描（CH341 收不到 NACK，掃描結果不一定準）、CH347（能收 NACK，但使用者手邊沒有，無法實測）。
 
+### 10.17 已實作：經 AutoDetectDevice 的轉接器（Edge 自動偵測 P2，2026-12-14）
+
+使用者決定（2026-12-14）：採方法 1（AutoDetectDevice 函式庫，發佈包原樣使用、不修改）；只設定暫存器指標的寫入回報不支援；函式庫**不放進本 repo**（它是私有、專有授權，本 repo 公開），以 `ACIDE_ADM_ROOT` 指向本機的發佈包；CH341 預設也走函式庫，設定可切回 WCH SDK；廠商 DLL 隨 Windows 發佈資料夾附上。
+
+| 項目 | 做法 |
+|---|---|
+| 連線類型 | `ch341`、`ch347`、`ftdi`（FT2232H／FT4232H；FT232H 函式庫不支援）、`ft4222`、`cp2112`、`mcp2221`、`ft260`。名稱、速度、能否看到 NACK、index 上限在核心的 `hwConnectionTypes()`；速度只列函式庫確實設得出來的值（CH347 只有 100／400；CP2112、MCP2221 最高 400；FTDI 系列與 FT260 另有 1000）。 |
+| 建置 | `AssemblyCoreIDE/cmake/AutoDetectDevice.cmake`：Windows、64-bit MSVC、非 Debug 組態，且 `ACIDE_ADM_ROOT` 的每個檔案都與其 `MANIFEST.txt` 的 SHA256 相符，才連結函式庫並定義 `ACIDE_WITH_ADM`；建置後把 10 個廠商 DLL 複製到 IDE 與 services 測試旁邊。只有標頭檔時（任何平台）編譯連線程式與它的契約測試。沒有發佈包時照常建置，其他類型回報「需要 Windows 版與 AutoDetectDevice」。 |
+| 防腐層 | `services/adapters/adm/`：`AdmLink`（`I2cLink`）與 `adm_provider`（每種類型一個 provider，全程序共用一個 `adm::DeviceManager`）；只有這兩組檔案 include `<adm/...>`。函式庫的 `burstRead`／`burstWrite` 收 8-bit 位址，IDE 用 7-bit，在 `AdmLink` 轉換。 |
+| 交易對應 | `services/adapters/xfer_plan.*`（純 C++）：寫 1 byte 再讀＝8-bit 暫存器讀；寫 2 byte 再讀＝16-bit 暫存器讀；寫 2 byte 以上＝暫存器＋資料。匯流排上的位元組和原交易相同。**送不出去的交易**：只寫暫存器位址（只設指標）、不帶位址的讀（`addrlen = 0`，讀目前指標）、超過 2 byte 位址後的讀、只送裝置位址。這些回報「無法送出」並說明，照 10.6.1 處理（連線失敗：改用虛擬模組或停止）。 |
+| NACK 與斷線 | 函式庫在位址階段失敗一律回報 `AckError`（NACK 或 USB 失敗都是）。`AdmLink` 收到後再問 `isConnected()`：轉接器還在＝NACK（`ack = false`），不在＝斷線（交易失敗）。CH341 看不到 NACK（R-13），它的 `AckError` 一律是交易失敗。 |
+| 穩定性 | 每個函式庫呼叫都包在 catch-all 裡；每條連線一次一筆交易；開不起來時說明原因（沒插、被別的程式占用、廠商 DLL 不在）。 |
+| CH341 用哪個驅動 | 設定 `live.ch341_driver`：`library`（預設，函式庫）或 `sdk`（WCH 的 `CH341DLLA64.DLL`，舊版的驅動）；之後開啟的連線生效。沒有函式庫的建置一律用 SDK。 |
+| 安全 | IDE 啟動時 `SetDllDirectoryW(L"")`：函式庫以檔名載入廠商 DLL，先把「目前資料夾」移出 DLL 搜尋路徑。 |
+| 發佈 | `dist\msvc2026` 附 10 個廠商 DLL；`tools/check_dist.py` 缺任何一個就報 MISSING。清單與來源見 `third_party/README.md`。 |
+| 測試 | services：交易對應表的每一種情況；`AdmLink` 對函式庫公開介面 `adm::IUsbI2cAdapter` 的替身做契約測試（位址、送出的位元組、NACK／斷線／其他錯誤、例外不外洩、開不起來的原因）；7 種類型都已登錄；CH341 驅動切換。 |
+| 未做 | 插拔偵測與轉接器清單（P3）、自動產生 Edge 裝置（P4）；CH341 以外的轉接器都沒有實機驗證過。 |
+
 ## 11. 參考
 
 | 文件／程式 | 內容 |
